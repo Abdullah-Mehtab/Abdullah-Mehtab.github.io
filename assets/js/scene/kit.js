@@ -280,10 +280,26 @@ export function nameplate(text, sub, accent, deep, worldWidth, fit, subPx = 30) 
     g.textAlign = "center";
     g.font = "600 46px Archivo, 'Segoe UI', sans-serif";
     g.fillText(text, w / 2, sub ? 46 : h / 2 - 3);
+    // On a pale ground the title is traced in its own ink as well, for the reason the second line is below: a title drawn about
+    // 12px tall on screen measured 3.8 to 4.1:1 as filled type alone.
+    if (pale) {
+      g.lineWidth = 2.6;
+      g.strokeStyle = g.fillStyle;
+      g.strokeText(text, w / 2, sub ? 46 : h / 2 - 3);
+    }
     if (sub) {
-      g.globalAlpha = 0.78;
+      // A little quieter than the title on a dark ground. At 0.78 the home lab's "Home PC" second line read 4.15:1 there. On a pale
+      // ground the line is drawn at full strength, because any less and its thin strokes came out grey on screen.
+      g.globalAlpha = pale ? 1 : 0.9;
       g.font = `400 ${subPx}px 'IBM Plex Mono', ui-monospace, monospace`;
       g.fillText(sub, w / 2, 81 + subPx / 2);
+      // Thin dark strokes on a pale ground are lost when the plate is drawn small: the line measured 3:1 at full strength. Traced
+      // in its own ink, the line is heavier without a second weight of the face, which not every page loads.
+      if (pale) {
+        g.lineWidth = 2.4;
+        g.strokeStyle = g.fillStyle;
+        g.strokeText(sub, w / 2, 81 + subPx / 2);
+      }
       g.globalAlpha = 1;
     }
   });
@@ -291,10 +307,22 @@ export function nameplate(text, sub, accent, deep, worldWidth, fit, subPx = 30) 
   const plateWidth = (worldWidth * width) / 640;
   const plate = panel(texture, plateWidth, (plateWidth * height) / width, 0);
   plate.renderOrder = LAYER.plate;
+  // On the light themes two things greyed the dark ink, each by about the same amount, and the plate opts out of both. A painted
+  // texture with no colour space is read as linear and brightened on output, which lifted the ink #0b0f14 to about 59,69,79; and
+  // fog mixes toward the room's colour with distance, which on a pale room is toward white. Titles measured 1.9 to 2.8:1 in Light
+  // mode (checkFilmLabelContrast, 2026-10-30). The dark themes keep both, because they were tuned by eye under them and pass:
+  // setting the colour space on every painted texture took the default theme's "$" plate to 3.63:1.
+  if (deep.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5) {
+    texture.colorSpace = THREE.SRGBColorSpace;
+    plate.material.fog = false;
+  }
   plate.userData.caption = text;
   // The title is painted at 46px into a canvas this many pixels tall, so the plate's height on
   // screen times this is the size of its type on screen. The engine hides a plate under the floor.
   plate.userData.typeShare = 46 / height;
+  // Where the second line is painted, as shares of the plate: its width about the middle, and its top and bottom from the plate's
+  // top. checkFilmLabelContrast reads that line on its own, because measured with the title it passes on the title's ink.
+  if (sub) plate.userData.subBox = { width: subWidth / width, top: 81 / height, bottom: (81 + subPx) / height };
   return plate;
 }
 

@@ -1,0 +1,32 @@
+/*
+  ABOUTME: The Expression Parser Compiler page's own adjustments to the film layout in film.css.
+  ABOUTME: Loaded by that page only, after film.css. Every other film page is untouched.
+
+  The program's own printed lines are shown as it printed them: the assembly it wrote in act four and its last line above the
+  closing address. Spacing is part of the text, so both are set as preformatted mono and never wrapped.
+*/
+body.film .run-output {
+  font-family: var(--face-mono);
+  font-size: 1rem;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: pre;
+  margin: var(--s3) 0 0;
+  overflow-x: auto;
+}
+
+/* The title is set smaller while the scene runs. With the scene live the copy narrows to seven of twelve columns, and at the
+   shared size "Expression Parser Compiler" wrapped to three lines, so the opening frame was 165px taller than a 1440x900 screen
+   (26px at 1366x768, 7px at 1280x720). The same size the home lab's and linear regression's titles take for the same reason (owner
+   ruling on the home lab, 2026-10-18, chosen over shortening the copy). The words are unchanged. */
+@media (min-width: 901px) {
+  body.film.scene-live .case-hero h1 {
+    font-size: clamp(3rem, 4.6vw, 4.5rem);
+  }
+}
+
+/* The program's last line opens the closing address, across the whole row, before the words "More work". */
+body.film [data-frame="coda"] > .last-line {
+  grid-column: 1 / -1;
+  margin: 0 0 var(--s5);
+}

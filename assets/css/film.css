@@ -106,6 +106,8 @@
 
   --film-grain: 0.05;
   --film-vignette: 0.5;
+  /* The colour the edges shade toward, as r, g, b. */
+  --film-vignette-rgb: 0, 0, 0;
 }
 
 /*
@@ -167,11 +169,20 @@ body.film {
   --stage-brightness: 1;
 }
 
-/* The two light themes need more grain and far less vignette to read as film rather than mud. */
+/* The two light themes need more grain and far less vignette to read as film rather than mud.
+   The vignette shades toward the theme's own ink rather than black, and it holds in every act:
+   with the scene's selector alone, each act's scene rule below came later at the same weight and
+   put back its black vignette of 0.34 to 0.74, a grey smear over a pale page that took the
+   labels near the edges under 4.5:1 (checkFilmLabelContrast in Light mode, 2026-10-30). */
 body.film[data-theme="light"],
-body.film[data-theme="paper"] {
+body.film[data-theme="paper"],
+body.film[data-theme="light"][data-scene],
+body.film[data-theme="paper"][data-scene] {
   --film-grain: 0.075;
   --film-vignette: 0.2;
+  --film-vignette-rgb: var(--veil-rgb);
+  /* The scrim behind the copy; see body.scene-live .act > section. */
+  --film-scrim: 20%;
 }
 
 /*
@@ -279,7 +290,7 @@ body.film [data-frame] {
   pointer-events: none;
   perspective: var(--stage-perspective);
   perspective-origin: 50% 63%;
-  background: radial-gradient(ellipse at 50% 63%, transparent 34%, rgba(0, 0, 0, var(--film-vignette)) 100%);
+  background: radial-gradient(ellipse at 50% 63%, transparent 34%, rgba(var(--film-vignette-rgb), var(--film-vignette)) 100%);
 }
 
 /*
@@ -2159,11 +2170,17 @@ body.scene-live .film-stage-glow {
   Decided by the assistant after research, at the owner's delegation,
   2026-10-05; measured by checkFilmLabelContrast and checkFilmTextClear.
 */
+/*
+  Half that on the light themes, set with them near the top of this file. There the scrim is a
+  pale veil, and over the labels beside the copy it lightens their dark ink: in Light mode
+  alerts.json's ink went from 19 to 40 under it and read 3.94:1 (checkFilmLabelContrast,
+  2026-10-30). Dark copy on a pale scene needs less ground behind it.
+*/
 body.scene-live .act > section {
   background-image: radial-gradient(
     ellipse 46% 64% at 28% 49%,
-    color-mix(in srgb, var(--bg-deep, #060b12) 40%, transparent) 0%,
-    color-mix(in srgb, var(--bg-deep, #060b12) 20%, transparent) 56%,
+    color-mix(in srgb, var(--bg-deep, #060b12) var(--film-scrim, 40%), transparent) 0%,
+    color-mix(in srgb, var(--bg-deep, #060b12) calc(var(--film-scrim, 40%) / 2), transparent) 56%,
     transparent 82%
   );
 }

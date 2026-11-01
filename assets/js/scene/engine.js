@@ -463,6 +463,25 @@ float textClearAmount() {
 }
 `;
 
+// On the light themes, the type painted into a set's canvases is drawn as painted. A canvas texture given no colour space is
+// read as linear and brightened on output, and fog mixes toward the room's colour, which on a pale room is toward white: between
+// them the dark rows of boards and screens came out pale grey in Light mode (the Expression Parser's stack table, Cyber Sentinel's
+// Kibana panel, 2026-10-30). The dark themes were tuned by eye under both and keep them. A texture a set already gave a colour
+// space, the nameplates' included, is the set's own decision and is left alone.
+function settlePaintedType(group) {
+  group.traverse((node) => {
+    const materials = Array.isArray(node.material) ? node.material : node.material ? [node.material] : [];
+    for (const material of materials) {
+      const map = material.map;
+      if (!map || !map.isCanvasTexture || map.colorSpace !== THREE.NoColorSpace) continue;
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.needsUpdate = true;
+      material.fog = false;
+      material.needsUpdate = true;
+    }
+  });
+}
+
 // Patches every material in a group except the nameplates, which have their own pass for
 // staying off the words. A material that blends loses opacity; one that does not is mixed
 // toward the room's colour, which is what the fog already does with distance. Decided when the
@@ -1310,6 +1329,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
       // time the window is measured again.
       station.group.userData.baseScale = station.group.scale.x || 1;
       scene.add(station.group);
+      if (palette.lightRoom) settlePaintedType(station.group);
     });
     ambience = buildTrackAmbience(scene, palette, stations.length);
     for (const station of stations) clearBehindText(station.group, Boolean(station.contained));

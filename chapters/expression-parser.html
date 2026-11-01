@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Expression Parser Compiler by Abdullah Mehtab: three C programs that cut an arithmetic expression into tokens, parse it by a rewritten grammar and write the assembly that computes it.">
+    <meta name="theme-color" content="#0e1116">
+    <meta name="robots" content="index, follow">
+    <meta property="og:title" content="Expression Parser Compiler | Abdullah Mehtab">
+    <meta property="og:description" content="Three C programs that cut an arithmetic expression into tokens, parse it by a rewritten grammar and write the assembly that computes it.">
+    <meta property="og:type" content="article">
+    <meta property="og:url" content="https://abdullah-mehtab.github.io/chapters/expression-parser.html">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Expression Parser Compiler | Abdullah Mehtab">
+    <meta name="twitter:description" content="Three C programs that cut an arithmetic expression into tokens, parse it by a rewritten grammar and write the assembly that computes it.">
+    <link rel="canonical" href="https://abdullah-mehtab.github.io/chapters/expression-parser.html">
+    <title>Expression Parser Compiler | Abdullah Mehtab</title>
+    <link rel="icon" href="../assets/images/icon.png" type="image/png">
+    <link rel="stylesheet" href="../assets/css/animations.css">
+    <link rel="stylesheet" href="../assets/css/portfolio-v2.css">
+    <link rel="stylesheet" href="../assets/css/film.css">
+    <link rel="stylesheet" href="../assets/css/film-expression-parser.css">
+    <script type="importmap">{ "imports": { "three": "../assets/vendor/three/three.module.min.js" } }</script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "TechArticle",
+        "headline": "Expression Parser Compiler",
+        "author": {
+          "@type": "Person",
+          "name": "Abdullah Mehtab",
+          "url": "https://abdullah-mehtab.github.io/"
+        },
+        "about": ["C", "Compiler construction", "Recursive descent parsing", "Context-free grammars", "Code generation"],
+        "url": "https://abdullah-mehtab.github.io/chapters/expression-parser.html"
+      }
+    </script>
+  </head>
+  <body class="portfolio-v2 film">
+    <canvas id="chapter-scene" class="chapter-scene" aria-hidden="true"></canvas>
+    <div class="film-grade" aria-hidden="true">
+      <div class="film-room">
+        <div class="film-stage-ceiling"></div>
+        <div class="film-stage-floor"></div>
+        <div class="film-stage-wall" data-side="left"></div>
+        <div class="film-stage-wall" data-side="right"></div>
+      </div>
+      <div class="film-stage-glow"></div>
+    </div>
+    <a class="skip-link" href="#top">Skip to content</a>
+    <header class="site-header">
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a class="brand" href="../index.html">Abdullah Mehtab</a>
+        <div class="nav-links">
+          <a href="../index.html">Home</a>
+          <a href="../projects.html">Projects</a>
+          <a href="../cv.html">CV</a>
+          <a href="../todo.html">Never-Ending List</a>
+          <a href="../play/">Portfolio Drive</a>
+          <a href="../kali/">Kali Box</a>
+        </div>
+        <div class="style-control" data-style-control>
+          <button class="style-toggle" type="button" aria-expanded="false" aria-controls="style-panel" data-style-toggle>Style</button>
+          <div class="style-panel" id="style-panel" data-style-panel>
+            <label>
+              <span>Theme</span>
+              <select data-theme-select aria-label="Theme"></select>
+            </label>
+            <label>
+              <span>Cursor Trail</span>
+              <select data-cursor-select aria-label="Cursor trail"></select>
+            </label>
+            <label>
+              <span>Motion Intensity</span>
+              <select data-motion-select aria-label="Motion intensity"></select>
+            </label>
+            <label>
+              <span>Autoplay</span>
+              <select data-autoplay-select aria-label="Play the film when idle"></select>
+            </label>
+            <button class="style-reset" type="button" data-style-reset>Reset Style</button>
+          </div>
+        </div>
+        <button class="nav-toggle" type="button" aria-label="Open navigation" aria-expanded="false" data-nav-toggle>Menu</button>
+      </nav>
+      <div class="mobile-nav" data-mobile-nav>
+        <a href="../index.html">Home</a>
+        <a href="../projects.html">Projects</a>
+        <a href="../cv.html">CV</a>
+        <a href="../todo.html">Never-Ending List</a>
+        <a href="../play/">Portfolio Drive</a>
+        <a href="../kali/">Kali Box</a>
+      </div>
+    </header>
+
+    <main id="top" data-chapter="Expression Parser Compiler">
+      <div class="act" id="overview" data-act-name="Overview" data-scene="horizon">
+        <section class="case-hero act-pin" data-act="01">
+          <div class="section-inner" data-frame="title">
+            <p class="eyebrow chapter-meta">Compiler construction in C &middot; Course project</p>
+            <h1>Expression Parser Compiler</h1>
+            <p class="chapter-line">One line of arithmetic, taken apart and rebuilt as assembly.</p>
+            <p class="page-lede">
+              Built in May 2024 for a compiler construction course: three C programs that cut an expression into tokens, parse it by a rewritten grammar, and write the assembly that computes it.
+            </p>
+            <div class="hero-actions">
+              <a class="button primary" href="https://github.com/Abdullah-Mehtab/Expression-Parser-Compiler-Construction" target="_blank" rel="noopener">Repository</a>
+              <a class="button" href="../projects.html">Back to projects</a>
+            </div>
+            <div class="case-metrics">
+              <article class="stat-card">
+                <strong>C</strong>
+                <span>No parser library underneath</span>
+              </article>
+              <article class="stat-card">
+                <strong>3 programs</strong>
+                <span>Tokenizer, parser, code generator</span>
+              </article>
+              <article class="stat-card">
+                <strong>3 levels</strong>
+                <span>The grammar, rewritten</span>
+              </article>
+              <article class="stat-card">
+                <strong>Assembly</strong>
+                <span>One register for every value</span>
+              </article>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="act" id="meanings" data-act-name="Two meanings" data-scene="streams">
+        <section class="section act-pin" data-act="02">
+          <div class="section-inner" data-frame="pair">
+            <article class="case-panel reveal">
+              <p class="eyebrow">The problem</p>
+              <h2>One expression, two answers.</h2>
+              <p>
+                The course gave the grammar E &rarr; E+E | E-E | E*E | E/E | id. It lets a+b*c be read two ways: (a+b)&times;c or a+(b&times;c). With a, b and c set to 2, 3 and 4, that is 20 or 14.
+              </p>
+            </article>
+            <article class="case-panel reveal">
+              <p class="eyebrow">The rewrite</p>
+              <h2>Three levels, one meaning.</h2>
+              <p>
+                The grammar was rewritten without its left recursion and its ambiguity: E for + and -, T for * and /, F for a single name. Each level only reaches the one below it, so * always binds tighter and 14 is the only reading left.
+              </p>
+            </article>
+          </div>
+        </section>
+      </div>
+
+      <div class="act" id="descent" data-act-name="The stack" data-scene="lattice">
+        <section class="section act-pin" data-act="03">
+          <div class="section-inner" data-frame="sequence">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">The stack table</p>
+                <h2>One push or pop for every row.</h2>
+              </div>
+            </div>
+            <div class="case-flow">
+              <article class="case-step reveal">
+                <span>01</span>
+                <h3>Push and pop</h3>
+                <p>A name goes on the stack and straight back off, leaving its value: 2, then 3, then 4.</p>
+              </article>
+              <article class="case-step reveal">
+                <span>02</span>
+                <h3>Operators wait</h3>
+                <p>+ stays on the stack while the parser reads on, and * goes on top of it.</p>
+              </article>
+              <article class="case-step reveal">
+                <span>03</span>
+                <h3>Back out</h3>
+                <p>The top comes off first: * makes 3*4 = 12, then + makes 2+12 = 14.</p>
+              </article>
+              <article class="case-step reveal">
+                <span>04</span>
+                <h3>Accepted</h3>
+                <p>Only the end marks are left, $ on the stack and $ in the input.</p>
+              </article>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="act" id="assembly" data-act-name="The assembly" data-scene="strata">
+        <section class="section act-pin" data-act="04">
+          <div class="section-inner" data-frame="split">
+            <article class="case-panel reveal">
+              <p class="eyebrow">Code generation</p>
+              <h2>Written in the order they left.</h2>
+              <p>
+                The third program writes one instruction per step, in the order the parse finishes them: a load for each name, then each operation into a fresh register.
+              </p>
+<pre class="run-output" aria-label="Generated assembly for a+b*c: load a, b and c into R0, R1 and R2, multiply R1 by R2 into R3, add R0 and R3 into R4">LI R0, a
+LI R1, b
+LI R2, c
+MUL R3, R1, R2
+ADD R4, R0, R3</pre>
+            </article>
+            <article class="case-panel reveal">
+              <p class="eyebrow">Outcome</p>
+              <h2>Checked against a separate evaluator.</h2>
+              <p>
+                Each operation reads the two registers that hold its own operands, so a+b*c ends on ADD R4, R0, R3. In 2026 the generator was checked on 311 expressions, with the assembly it wrote run on a register machine.
+              </p>
+              <div class="tag-list">
+                <span class="tag">C</span>
+                <span class="tag">Grammars</span>
+                <span class="tag">Code generation</span>
+              </div>
+            </article>
+          </div>
+        </section>
+      </div>
+
+      <section class="section chapter-close">
+        <div class="section-inner" data-frame="coda">
+<pre class="run-output last-line" aria-label="The program's last line: The output of the given expression is: 14">The output of the given expression is: 14</pre>
+          <p class="chapter-meta">More work</p>
+          <h2>Next: the rest of the range.</h2>
+          <p class="chapter-close-links">
+            <a class="button primary" href="../projects.html">All projects</a>
+            <a class="button" href="../cv.html">Full CV</a>
+          </p>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-inner" data-frame="single">
+          <p class="eyebrow">Responses</p>
+          <div data-comments data-type="project" data-slug="expression-parser-compiler-blog" data-title="Comments on the expression parser"></div>
+        </div>
+      </section>
+
+      <div class="loop-wrapper" aria-hidden="true">
+        <div class="mountain"></div><div class="hill"></div><div class="tree"></div><div class="tree"></div><div class="tree"></div><div class="rock"></div><div class="truck"></div><div class="wheels"></div>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="site-footer-inner">
+        <div>
+          <h2>Between the keystroke and the answer.</h2>
+          <p class="footer-note">What happens between typing a+b*c and seeing 14: characters to tokens, tokens to a structure, the structure to instructions.</p>
+          <p class="footer-note">&copy; 2023-<span data-year></span> Abdullah Mehtab.</p>
+        </div>
+        <div class="footer-section">
+          <h3>Contact</h3>
+          <a href="mailto:abdullahmehtab666@gmail.com">Email</a>
+          <a href="https://github.com/Abdullah-Mehtab" target="_blank" rel="me noopener">GitHub</a>
+          <a href="https://linkedin.com/in/abdullah-mehtab" target="_blank" rel="me noopener">LinkedIn</a>
+        </div>
+        <div class="footer-section">
+          <h3>Navigate</h3>
+          <a href="../index.html">Home</a>
+          <a href="../projects.html">Projects</a>
+          <a href="../cv.html">CV</a>
+          <a href="../todo.html">Never-Ending List</a>
+          <a href="../classic/index.html">Classic Site</a>
+          <a href="../play/">Portfolio Drive</a>
+          <a href="../kali/">Kali Box</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="../assets/js/site-config.js"></script>
+    <script src="../assets/js/portfolio-v2.js"></script>
+    <script src="../assets/js/film.js"></script>
+    <script src="../assets/js/comments.js"></script>
+    <script src="../assets/js/visitor-proof.js"></script>
+    <!-- The page's 3D layer. A module, so it is deferred by definition and a browser that
+         cannot parse it simply never runs it, leaving the typographic page above. -->
+    <script type="module" src="../assets/js/scene/expression-parser.js"></script>
+  </body>
+</html>

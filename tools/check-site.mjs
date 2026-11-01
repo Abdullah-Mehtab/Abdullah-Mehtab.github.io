@@ -22,6 +22,7 @@ const protectedRoutes = [
   { route: '/chapters/cyber-sentinel.html', file: 'chapters/cyber-sentinel.html' },
   { route: '/chapters/offensive-security-home-lab.html', file: 'chapters/offensive-security-home-lab.html' },
   { route: '/chapters/linear-regression.html', file: 'chapters/linear-regression.html' },
+  { route: '/chapters/expression-parser.html', file: 'chapters/expression-parser.html' },
   { route: '/play/', file: 'play/index.html' },
   { route: '/kali/', file: 'kali/index.html' },
   { route: '/classic/', file: 'classic/index.html' },
@@ -2974,7 +2975,13 @@ async function checkFilmNameplates(baseUrl) {
 // keeps every plate off them and checkFilmNameplates fails if it does not. Measured on
 // 2026-10-05 with the scrim at 92% and 72%: "alerts.json" 2.99:1 and "Elasticsearch" 3.60:1 in
 // act three, both passing with the scrim at 40% and 20%.
+//
+// Read in Light mode as well as the default theme, and the second line read on its own as well as
+// the plate's middle. A review of the Expression Parser page on 2026-10-29 found Light mode's
+// second lines faint under a grey edge shade, where this check, reading the default theme only and
+// the title's ink with the second line, had passed them.
 const LABEL_CONTRAST_FLOOR = 4.5;
+const LABEL_CONTRAST_THEMES = [null, 'light'];
 const LABEL_CONTRAST_DEPTHS = [0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95];
 // Fewer pixels than this inside a plate's middle and it is too small to measure; the size check
 // owns that fault.
@@ -2999,121 +3006,141 @@ async function checkFilmLabelContrast(baseUrl) {
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
   });
   try {
-    const page = await browser.newPage();
-    await page.setCacheEnabled(false);
-    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-    for (const route of routes) {
-      await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
-      await page.evaluate(() => new Promise((done) => setTimeout(done, 1800)));
-      if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
-        failures.push(`${route} did not publish its scene through ?scene-debug, so its labels could not be read against the room.`);
-        continue;
+    for (const theme of LABEL_CONTRAST_THEMES) {
+      const page = await browser.newPage();
+      await page.setCacheEnabled(false);
+      await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+      if (theme) {
+        await page.evaluateOnNewDocument((value) => { localStorage.setItem('abdullah-portfolio-theme', value); }, theme);
       }
-      const bands = await page.evaluate(() => {
-        document.documentElement.style.scrollBehavior = 'auto';
-        return [...document.querySelectorAll('main > .act')].map((act) => ({
-          top: Math.round(act.getBoundingClientRect().top + window.scrollY),
-          span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
-        }));
-      });
-      let measured = 0;
-      const low = [];
-      for (let a = 0; a < bands.length; a++) {
-        for (const depth of LABEL_CONTRAST_DEPTHS) {
-          await page.evaluate((to) => window.scrollTo(0, to), Math.round(bands[a].top + bands[a].span * depth));
-          await page.evaluate(() => new Promise((done) => {
-            let n = 0;
-            const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
-            requestAnimationFrame(tick);
+      const themeName = theme ? ` in ${theme} mode` : '';
+      for (const route of routes) {
+        await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
+        await page.evaluate(() => new Promise((done) => setTimeout(done, 1800)));
+        if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+          failures.push(`${route}${themeName} did not publish its scene through ?scene-debug, so its labels could not be read against the room.`);
+          continue;
+        }
+        const bands = await page.evaluate(() => {
+          document.documentElement.style.scrollBehavior = 'auto';
+          return [...document.querySelectorAll('main > .act')].map((act) => ({
+            top: Math.round(act.getBoundingClientRect().top + window.scrollY),
+            span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
           }));
-          // Every plate drawn at a strength the engine calls legible, by the middle of its
-          // ground: the inner two thirds across, where the ground is opaque at full strength and
-          // the words are, and the band the words sit in.
-          const plates = await page.evaluate((solid) => {
-            const film = window.chapterFilm;
-            const camera = film.camera;
-            camera.updateMatrixWorld();
-            const out = [];
-            film.stations.forEach((station, si) => {
-              if (!station.group.visible) return;
-              station.group.traverse((node) => {
-                if (!node.userData || !node.userData.caption || !node.material) return;
-                if (node.material.opacity < solid) return;
-                // Atmosphere, by the owner's ruling of 2026-09-16, and skipped by the size check
-                // for the same reason: act two's attack classes crossing the room are a swarm of
-                // words a few pixels tall, not names to read.
-                if (node.userData.swarm) return;
-                const params = node.geometry && node.geometry.parameters;
-                if (!params) return;
-                node.updateWorldMatrix(true, false);
-                let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
-                for (const [u, v] of [[-1 / 3, -0.4], [1 / 3, -0.4], [1 / 3, 0.4], [-1 / 3, 0.4]]) {
-                  const p = new (camera.position.constructor)(u * (params.width || 1), v * (params.height || 1), 0);
-                  p.applyMatrix4(node.matrixWorld);
-                  if (p.clone().applyMatrix4(camera.matrixWorldInverse).z > -0.1) return;
-                  p.project(camera);
-                  x0 = Math.min(x0, (p.x * 0.5 + 0.5) * innerWidth);
-                  x1 = Math.max(x1, (p.x * 0.5 + 0.5) * innerWidth);
-                  y0 = Math.min(y0, (-p.y * 0.5 + 0.5) * innerHeight);
-                  y1 = Math.max(y1, (-p.y * 0.5 + 0.5) * innerHeight);
-                }
-                if (x0 < 0 || y0 < 0 || x1 > innerWidth || y1 > innerHeight) return;
-                out.push({ act: si + 1, text: node.userData.caption, rect: [x0, y0, x1, y1] });
+        });
+        let measured = 0;
+        const low = [];
+        for (let a = 0; a < bands.length; a++) {
+          for (const depth of LABEL_CONTRAST_DEPTHS) {
+            await page.evaluate((to) => window.scrollTo(0, to), Math.round(bands[a].top + bands[a].span * depth));
+            await page.evaluate(() => new Promise((done) => {
+              let n = 0;
+              const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
+              requestAnimationFrame(tick);
+            }));
+            // Every plate drawn at a strength the engine calls legible, by the middle of its
+            // ground: the inner two thirds across, where the ground is opaque at full strength and
+            // the words are, and the band the words sit in.
+            const plates = await page.evaluate((solid) => {
+              const film = window.chapterFilm;
+              const camera = film.camera;
+              camera.updateMatrixWorld();
+              const out = [];
+              film.stations.forEach((station, si) => {
+                if (!station.group.visible) return;
+                station.group.traverse((node) => {
+                  if (!node.userData || !node.userData.caption || !node.material) return;
+                  if (node.material.opacity < solid) return;
+                  // Atmosphere, by the owner's ruling of 2026-09-16, and skipped by the size check
+                  // for the same reason: act two's attack classes crossing the room are a swarm of
+                  // words a few pixels tall, not names to read.
+                  if (node.userData.swarm) return;
+                  const params = node.geometry && node.geometry.parameters;
+                  if (!params) return;
+                  node.updateWorldMatrix(true, false);
+                  let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+                  for (const [u, v] of [[-1 / 3, -0.4], [1 / 3, -0.4], [1 / 3, 0.4], [-1 / 3, 0.4]]) {
+                    const p = new (camera.position.constructor)(u * (params.width || 1), v * (params.height || 1), 0);
+                    p.applyMatrix4(node.matrixWorld);
+                    if (p.clone().applyMatrix4(camera.matrixWorldInverse).z > -0.1) return;
+                    p.project(camera);
+                    x0 = Math.min(x0, (p.x * 0.5 + 0.5) * innerWidth);
+                    x1 = Math.max(x1, (p.x * 0.5 + 0.5) * innerWidth);
+                    y0 = Math.min(y0, (-p.y * 0.5 + 0.5) * innerHeight);
+                    y1 = Math.max(y1, (-p.y * 0.5 + 0.5) * innerHeight);
+                  }
+                  if (x0 < 0 || y0 < 0 || x1 > innerWidth || y1 > innerHeight) return;
+                  out.push({ act: si + 1, text: node.userData.caption, rect: [x0, y0, x1, y1] });
+                  // The second line alone, across its own width and band.
+                  const box = node.userData.subBox;
+                  if (!box) return;
+                  let s0 = Infinity; let t0 = Infinity; let s1 = -Infinity; let t1 = -Infinity;
+                  for (const [u, v] of [[-box.width / 2, 0.5 - box.top], [box.width / 2, 0.5 - box.top], [box.width / 2, 0.5 - box.bottom], [-box.width / 2, 0.5 - box.bottom]]) {
+                    const p = new (camera.position.constructor)(u * (params.width || 1), v * (params.height || 1), 0);
+                    p.applyMatrix4(node.matrixWorld).project(camera);
+                    s0 = Math.min(s0, (p.x * 0.5 + 0.5) * innerWidth);
+                    s1 = Math.max(s1, (p.x * 0.5 + 0.5) * innerWidth);
+                    t0 = Math.min(t0, (-p.y * 0.5 + 0.5) * innerHeight);
+                    t1 = Math.max(t1, (-p.y * 0.5 + 0.5) * innerHeight);
+                  }
+                  out.push({ act: si + 1, text: `${node.userData.caption}" second line "`, rect: [s0, t0, s1, t1] });
+                });
               });
-            });
-            return out;
-          }, PLATE_SOLID);
-          if (!plates.length) continue;
-          const shot = await page.screenshot({ encoding: 'base64' });
-          const reads = await page.evaluate(async (data, rects, floorPixels) => {
-            const img = new Image();
-            img.src = 'data:image/png;base64,' + data;
-            await img.decode();
-            const canvas = document.createElement('canvas');
-            canvas.width = img.width;
-            canvas.height = img.height;
-            const ctx = canvas.getContext('2d', { willReadFrequently: true });
-            ctx.drawImage(img, 0, 0);
-            const pixels = ctx.getImageData(0, 0, img.width, img.height).data;
-            const channel = (v) => {
-              const s = v / 255;
-              return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-            };
-            // Ink is the lightest tenth of the plate's middle on a dark theme and the darkest on a
-            // light one, so both ends are taken and the ratio between them is the reading.
-            return rects.map((rect) => {
-              const values = [];
-              for (let y = Math.ceil(rect[1]); y < Math.floor(rect[3]); y++) {
-                for (let x = Math.ceil(rect[0]); x < Math.floor(rect[2]); x++) {
-                  const i = (y * img.width + x) * 4;
-                  values.push(0.2126 * channel(pixels[i]) + 0.7152 * channel(pixels[i + 1]) + 0.0722 * channel(pixels[i + 2]));
+              return out;
+            }, PLATE_SOLID);
+            if (!plates.length) continue;
+            const shot = await page.screenshot({ encoding: 'base64' });
+            const reads = await page.evaluate(async (data, rects, floorPixels) => {
+              const img = new Image();
+              img.src = 'data:image/png;base64,' + data;
+              await img.decode();
+              const canvas = document.createElement('canvas');
+              canvas.width = img.width;
+              canvas.height = img.height;
+              const ctx = canvas.getContext('2d', { willReadFrequently: true });
+              ctx.drawImage(img, 0, 0);
+              const pixels = ctx.getImageData(0, 0, img.width, img.height).data;
+              const channel = (v) => {
+                const s = v / 255;
+                return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+              };
+              // Ink is the lightest tenth of the plate's middle on a dark theme and the darkest on a
+              // light one, so both ends are taken and the ratio between them is the reading.
+              return rects.map((rect) => {
+                const values = [];
+                for (let y = Math.ceil(rect[1]); y < Math.floor(rect[3]); y++) {
+                  for (let x = Math.ceil(rect[0]); x < Math.floor(rect[2]); x++) {
+                    const i = (y * img.width + x) * 4;
+                    values.push(0.2126 * channel(pixels[i]) + 0.7152 * channel(pixels[i + 1]) + 0.0722 * channel(pixels[i + 2]));
+                  }
                 }
+                if (values.length < floorPixels) return null;
+                values.sort((p, q) => p - q);
+                const tenth = Math.max(1, Math.round(values.length * 0.1));
+                const mean = (from, to) => values.slice(from, to).reduce((s, v) => s + v, 0) / (to - from);
+                return (mean(values.length - tenth, values.length) + 0.05) / (mean(0, tenth) + 0.05);
+              });
+            }, shot, plates.map((plate) => plate.rect), LABEL_CONTRAST_PIXELS);
+            plates.forEach((plate, i) => {
+              if (reads[i] === null) return;
+              measured++;
+              if (reads[i] < LABEL_CONTRAST_FLOOR) {
+                low.push(`"${plate.text}" in act ${plate.act} at ${reads[i].toFixed(2)}:1, act ${a + 1} at ${Math.round(depth * 100)}%`);
               }
-              if (values.length < floorPixels) return null;
-              values.sort((p, q) => p - q);
-              const tenth = Math.max(1, Math.round(values.length * 0.1));
-              const mean = (from, to) => values.slice(from, to).reduce((s, v) => s + v, 0) / (to - from);
-              return (mean(values.length - tenth, values.length) + 0.05) / (mean(0, tenth) + 0.05);
             });
-          }, shot, plates.map((plate) => plate.rect), LABEL_CONTRAST_PIXELS);
-          plates.forEach((plate, i) => {
-            if (reads[i] === null) return;
-            measured++;
-            if (reads[i] < LABEL_CONTRAST_FLOOR) {
-              low.push(`"${plate.text}" in act ${plate.act} at ${reads[i].toFixed(2)}:1, act ${a + 1} at ${Math.round(depth * 100)}%`);
-            }
-          });
+          }
+        }
+        if (measured === 0) {
+          failures.push(`${route}${themeName} drew no label large and strong enough to measure at any sampled depth, so the label contrast check measured nothing.`);
+          continue;
+        }
+        if (low.length) {
+          failures.push(
+            `${route}${themeName} draws labels a reader cannot separate from what is behind them: ${low.slice(0, 8).join('; ')}${low.length > 8 ? `, and ${low.length - 8} more` : ''}, floor ${LABEL_CONTRAST_FLOOR}:1. Two things take a plate under it: a plate drawn below full strength lets the room through its ground, and the scrim behind the copy in film.css darkens the words of any plate on the copy's side of the frame. Anchor the label somewhere else, or look at the scrim.`
+          );
         }
       }
-      if (measured === 0) {
-        failures.push(`${route} drew no label large and strong enough to measure at any sampled depth, so the label contrast check measured nothing.`);
-        continue;
-      }
-      if (low.length) {
-        failures.push(
-          `${route} draws labels a reader cannot separate from what is behind them: ${low.slice(0, 8).join('; ')}${low.length > 8 ? `, and ${low.length - 8} more` : ''}, floor ${LABEL_CONTRAST_FLOOR}:1. Two things take a plate under it: a plate drawn below full strength lets the room through its ground, and the scrim behind the copy in film.css darkens the words of any plate on the copy's side of the frame. Anchor the label somewhere else, or look at the scrim.`
-        );
-      }
+      await page.close();
     }
   } finally {
     await browser.close();
@@ -3643,13 +3670,21 @@ async function checkFilmBodyClash(baseUrl) {
               return { child, label, centre, axes, half };
             };
             g.children.forEach((child, ci) => {
-              let ambient = false;
-              child.traverse((n) => { if (n.userData && (n.userData.ambient || n.userData.caption)) ambient = true; });
-              if (ambient || !child.visible) return;
+              if (!child.visible) return;
               child.updateWorldMatrix(true, true);
               child.traverse((n) => {
                 if (!n.isMesh && !n.isInstancedMesh) return;
-                if (!n.visible || !n.geometry) return;
+                if (!n.geometry) return;
+                // Air and labels are skipped one by one, with anything hung inside them. Skipping the whole part a label hangs in
+                // skipped the body it names too: a name hung from one of the Expression Parser's weights took that weight out of the
+                // check (2026-10-28).
+                let skip = false;
+                for (let p = n; p && p !== g; p = p.parent) {
+                  if (!p.visible || (p.userData && (p.userData.ambient || p.userData.caption))) skip = true;
+                }
+                if (skip) return;
+                // A material that is switched off draws nothing, so it is not a body: the stand-in for an act not yet built is one.
+                if (n.material && n.material.visible === false) return;
                 if (n.material && n.material.opacity !== undefined && n.material.opacity < 0.05) return;
                 if (!n.geometry.boundingBox) n.geometry.computeBoundingBox();
                 if (!n.geometry.boundingBox) return;
@@ -3673,6 +3708,9 @@ async function checkFilmBodyClash(baseUrl) {
           measured += bodies.length;
           for (let a = 0; a < bodies.length; a++) {
             for (let b = a + 1; b < bodies.length; b++) {
+              // Each child of a set is one model, compared with the others and never with its own parts: a Blender model is many
+              // meshes inside one another by design. So separate objects have to be separate children of the set. Comparing every
+              // mesh under one child was tried on 2026-10-28 and reported the home lab's desk models' own construction as 26 clashes.
               if (bodies[a].child === bodies[b].child) continue;
               const deep = bodyOverlap(bodies[a], bodies[b]);
               if (deep < BODY_CLASH) continue;
@@ -3693,6 +3731,97 @@ async function checkFilmBodyClash(baseUrl) {
           route + ' draws solid bodies inside each other at ' + caught.length + ' sampled pairs: ' + shown.join('; ')
           + '. A body standing inside another is two models at one address, and a body that turns sweeps through the one it is inside.'
         );
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+// How far, in world units, a string may start from the thing it hangs from before it is hanging from the air.
+const HANGER_SLACK = 0.5;
+
+// Nothing a set hangs on a string hangs from thin air. A set marks its strings, a LineSegments, with userData.hangsFrom (the
+// object they hang from) and userData.hangFirst (the first segment that hangs from it; earlier ones hang from somewhere else,
+// such as the ceiling). Every one of those segments has to start on that object at every depth of every act.
+//
+// The owner found the Expression Parser's first screen with two weights hanging from strings that started past the ends of a rod
+// drawn shorter than the row it carried (2026-10-29). The string and the rod were each right on their own, so no check that looks
+// at one object at a time could see it.
+async function checkFilmHangers(baseUrl) {
+  const executablePath = findChromeExecutable();
+  if (!executablePath) {
+    warnings.push('Skipping the chapter hanger check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
+    return;
+  }
+  const routes = await filmRoutes();
+  if (routes.length === 0) {
+    failures.push('The chapter hanger check found no page carrying the film body class, so it measured nothing.');
+    return;
+  }
+
+  const { default: puppeteer } = await import('puppeteer-core');
+  const browser = await puppeteer.launch({
+    executablePath,
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
+  });
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    for (const route of routes) {
+      await openPage(page, `${baseUrl}${route}?scene-debug`, { scene: true });
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 1800)));
+      await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
+      if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+        failures.push(route + ' did not publish its scene through ?scene-debug, so its strings could not be checked.');
+        continue;
+      }
+      const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act, i) => ({
+        act: i + 1,
+        top: Math.round(act.getBoundingClientRect().top + window.scrollY),
+        span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
+      })));
+      const caught = [];
+      for (const band of bands) {
+        for (let d = 0; d < BODY_DEPTHS; d++) {
+          const depth = d / (BODY_DEPTHS - 1);
+          await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
+          await page.evaluate(() => new Promise((done) => {
+            let n = 0;
+            const tick = () => (++n > 40 ? done() : requestAnimationFrame(tick));
+            requestAnimationFrame(tick);
+          }));
+          const loose = await page.evaluate(([index, slack]) => {
+            const film = window.chapterFilm;
+            if (!film.stations[index]) return [];
+            const g = film.stations[index].group;
+            g.updateMatrixWorld(true);
+            const out = [];
+            g.traverse((n) => {
+              if (!n.isLineSegments || !n.userData || !n.userData.hangsFrom || !n.visible) return;
+              const anchor = n.userData.hangsFrom;
+              if (!anchor.geometry.boundingBox) anchor.geometry.computeBoundingBox();
+              const box = anchor.geometry.boundingBox.clone().applyMatrix4(anchor.matrixWorld).expandByScalar(slack);
+              const pos = n.geometry.attributes.position;
+              const V = n.position.constructor;
+              for (let s = n.userData.hangFirst || 0; s * 2 < pos.count; s++) {
+                const start = new V(pos.getX(s * 2), pos.getY(s * 2), pos.getZ(s * 2)).applyMatrix4(n.matrixWorld);
+                if (!box.containsPoint(start)) {
+                  const off = Math.max(box.min.x - start.x, start.x - box.max.x, box.min.y - start.y, start.y - box.max.y, box.min.z - start.z, start.z - box.max.z);
+                  out.push('string ' + s + ' starts ' + off.toFixed(1) + ' units off what it hangs from');
+                }
+              }
+            });
+            return out;
+          }, [band.act - 1, HANGER_SLACK]);
+          for (const line of loose) caught.push('act ' + band.act + ' at ' + Math.round(depth * 100) + '%: ' + line);
+        }
+      }
+      if (caught.length) {
+        failures.push(route + ' hangs things from thin air at ' + caught.length + ' sampled strings: ' + [...new Set(caught)].slice(0, 5).join('; ')
+          + '. A string that does not start on what it hangs from leaves its weight floating.');
       }
     }
   } finally {
@@ -4353,8 +4482,21 @@ async function captureScreenshots(baseUrl) {
 // The ceiling is a line drawn through two measurements, not a derived number: the worst line in
 // a sweep of four acts read 0.043 with the scene drawn at full strength behind the
 // words, and 0.009 with the fade and the darker scrim. It sits between them.
+//
+// A lit body behind light words takes edge away rather than adding it, so a line washed out is
+// held to a ceiling of its own, drawn the same way through two measurements (2026-10-30): the
+// Expression Parser's act one closed in until a pale wagon sat behind a stat card's words, and
+// that line read -0.163; the home lab's act four, looked at and accepted by the owner, puts a
+// faded lamp's glow behind "~/lab/outcome" and reads -0.030.
 const TEXT_EDGE_CEILING = 0.02;
+const TEXT_WASH_CEILING = 0.08;
 const TEXT_EDGE_DEPTHS = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+// An act that holds past the last depth above is sampled on through its own hold at this step.
+// Act one of the Expression Parser holds to 75% and closes in over the last part of it, and with
+// depths stopping at 60% the train crossing the stat cards at 72 to 76% was never sampled. Not a
+// longer fixed list: past an act's hold the next set flies in behind the words, and that is the
+// flight, which checkFilmTransitWeight judges.
+const TEXT_EDGE_HOLD_STEP = 0.05;
 
 // No line of the page's copy has much of the scene drawn behind it.
 async function checkFilmTextClear(baseUrl) {
@@ -4397,10 +4539,17 @@ async function checkFilmTextClear(baseUrl) {
         const tick = () => (++n > 40 ? done() : requestAnimationFrame(tick));
         requestAnimationFrame(tick);
       }));
+      const holds = await page.evaluate(() => window.chapterFilm.stations.map((s) => (typeof s.hold === 'number' ? s.hold : null)));
       let lines = 0;
       let worst = null;
-      for (const band of bands) {
-        for (const depth of TEXT_EDGE_DEPTHS) {
+      let washed = null;
+      for (const [b, band] of bands.entries()) {
+        const depths = [...TEXT_EDGE_DEPTHS];
+        const last = TEXT_EDGE_DEPTHS[TEXT_EDGE_DEPTHS.length - 1];
+        for (let step = 1; holds[b] && last + step * TEXT_EDGE_HOLD_STEP <= holds[b] + 1e-9; step++) {
+          depths.push(Math.round((last + step * TEXT_EDGE_HOLD_STEP) * 100) / 100);
+        }
+        for (const depth of depths) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
           await settle();
           // One box per rendered line, tight to the glyphs. A block box runs the full width of
@@ -4486,6 +4635,7 @@ async function checkFilmTextClear(baseUrl) {
             if (row.share === null) continue;
             lines++;
             if (!worst || row.share > worst.share) worst = { ...row, act: band.act, depth };
+            if (!washed || row.share < washed.share) washed = { ...row, act: band.act, depth };
           }
         }
       }
@@ -4496,6 +4646,11 @@ async function checkFilmTextClear(baseUrl) {
       if (worst.share > TEXT_EDGE_CEILING) {
         failures.push(
           `${route} puts ${worst.share.toFixed(3)} of a line's own edge inside "${worst.text}" (act ${worst.act} at ${Math.round(worst.depth * 100)}%), ceiling ${TEXT_EDGE_CEILING}, over ${lines} lines. The scene is being drawn behind the copy at full strength: see clearBehindText in engine.js and the scrim in film.css.`
+        );
+      }
+      if (washed.share < -TEXT_WASH_CEILING) {
+        failures.push(
+          `${route} washes out ${(-washed.share).toFixed(3)} of a line's own edge in "${washed.text}" (act ${washed.act} at ${Math.round(washed.depth * 100)}%), ceiling ${TEXT_WASH_CEILING}, over ${lines} lines. A lit body of the set sits behind the words: a contained set keeps its bodies whole behind copy (clearBehindText in engine.js), so keep the set out of the copy's column while the copy is on screen.`
         );
       }
     }
@@ -5692,6 +5847,7 @@ async function main() {
     await checkFilmJumpLanding(baseUrl);
     await checkVideoDialog(baseUrl);
     await checkFilmBodyClash(baseUrl);
+    await checkFilmHangers(baseUrl);
     await checkFilmActColour(baseUrl);
     await checkFilmMotionOff(baseUrl);
     await checkFilmWithoutWebGL(baseUrl);
