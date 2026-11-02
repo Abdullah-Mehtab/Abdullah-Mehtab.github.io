@@ -39,6 +39,13 @@ createServer(async (request, response) => {
 
   try {
     const info = await stat(filePath);
+    // A folder asked for without its slash (/kali) is sent to /kali/, as GitHub Pages does, so the page's
+    // relative links resolve inside the folder.
+    if (info.isDirectory() && !url.pathname.endsWith('/')) {
+      response.writeHead(301, { location: `${url.pathname}/${url.search}` });
+      response.end();
+      return;
+    }
     if (!info.isFile()) throw new Error('not a file');
     response.writeHead(200, {
       'content-length': info.size,

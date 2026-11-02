@@ -1,0 +1,11 @@
+#!/bin/sh
+# ABOUTME: who and users for the /kali box: Kali's coreutils ask systemd-logind for sessions when no file is named, and
+# ABOUTME: this machine has no logind, so they read the session record kali-term-mux writes to /run/utmp instead.
+name=$(basename "$0")
+for arg; do
+  case $arg in
+    -*) ;;
+    *) exec "/usr/bin/$name" "$@" ;;
+  esac
+done
+exec "/usr/bin/$name" "$@" /run/utmp

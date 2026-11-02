@@ -11,3 +11,9 @@
 *.jpeg binary
 *.webp binary
 *.rar binary
+# /kali/'s machine: a compressed file with no zero byte would look like text to git, which would then rewrite its
+# line endings and corrupt it.
+*.zst binary
+*.wasm binary
+*.bin binary
+*.woff2 binary

@@ -1,0 +1,64 @@
+#!/bin/sh
+# ABOUTME: PID 1 of the /kali box: mounts the kernel filesystems, brings up eth0 and the clock, and runs the
+# ABOUTME: terminal multiplexer that carries every terminal window of the page over ttyS0.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /dev/shm
+# As on Kali (Debian since trixie): /tmp is in memory, so a restart empties it.
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp
+mkdir -p /run/lock /run/sudo
+touch /run/utmp
+# The session's runtime folder (XDG_RUNTIME_DIR), which logind makes for a desktop login on Kali.
+install -d -m 0700 -o kali -g kali /run/user/1000
+# ping sends ICMP through the kernel's ping sockets, which only the groups in this range may open. The kernel's default
+# lets no one; systemd (50-default.conf) opens it to everyone at boot on Kali, and there is no systemd here.
+echo '0 2147483647' > /proc/sys/net/ipv4/ping_group_range
+
+# Docker owns these three files while the image builds, so the first boot writes them; later boots keep a name set
+# with hostnamectl. The nameserver refuses at once, so a lookup with no network fails straight away instead of
+# waiting out a timeout; when the page attaches its network, kali-term-mux points it at the gateway.
+if [ ! -e /etc/kali-box-named ]; then
+  echo kali > /etc/hostname
+  printf '127.0.0.1\tlocalhost\n127.0.1.1\tkali\n::1\t\tlocalhost ip6-localhost ip6-loopback\n' > /etc/hosts
+  touch /etc/kali-box-named
+fi
+hostname "$(cat /etc/hostname)"
+echo 'nameserver 127.0.0.1' > /etc/resolv.conf
+
+# eth0 is v86's NE2000 card, addressed as VirtualBox's NAT would address it. When the build turns the page's network
+# on, v86's fetch network is on the other end, and the visitor's browser makes the requests; otherwise nothing is.
+ip link set lo up
+insmod /usr/local/lib/kali-box/8390.ko* 2>/dev/null
+insmod /usr/local/lib/kali-box/ne2k-pci.ko* 2>/dev/null
+ip addr add 10.0.2.15/24 dev eth0 2>/dev/null
+ip link set eth0 up 2>/dev/null
+ip route add default via 10.0.2.2 2>/dev/null
+
+# The emulated hardware clock follows the visitor's real clock, including after a saved machine is
+# restored; the system clock is set from it every few seconds. The page sends the time zone through the
+# multiplexer.
+( while :; do hwclock -s --utc 2>/dev/null; sleep 5; done ) &
+
+# Services turned on with "systemctl enable" start here, through their packages' init scripts.
+for unit in /etc/systemd/system/multi-user.target.wants/*.service; do
+  [ -e "$unit" ] || continue
+  script=/etc/init.d/$(basename "$unit" .service)
+  [ -x "$script" ] && "$script" start >/dev/null 2>&1
+done
+
+# The proxy that carries programs' web requests to the page (unused while the page's network is off).
+( while :; do /usr/bin/python3 /usr/local/sbin/kali-web-bridge 2>>/var/log/kali-web-bridge.log; sleep 1; done ) &
+
+# Restarted if it ever stops; on start it tells the page, which then closes the windows of the old shells.
+( while :; do /usr/bin/python3 /usr/local/sbin/kali-term-mux; sleep 1; done ) &
+
+while :; do
+  wait
+  sleep 5
+done

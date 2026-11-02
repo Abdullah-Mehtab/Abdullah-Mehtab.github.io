@@ -1,0 +1,399 @@
+#!/usr/bin/python3
+# ABOUTME: The /kali box's way out to the web: a proxy on 127.0.0.1:3128 that passes each request to v86's fetch network
+# ABOUTME: (an HTTP proxy at 10.0.2.2:80), so the visitor's browser fetches it. HTTPS is opened here with the box's own CA.
+#
+# v86's fetch network only answers HTTP on port 80: a request line with an absolute URL ("GET https://host/path") is
+# fetched by the browser as that URL. Programs speak HTTPS through a proxy with CONNECT, so for each CONNECT this
+# answers TLS itself with a certificate for that host, signed by the box's CA (trusted in /etc/ssl/certs), reads the
+# plain request and sends it on as an absolute https:// URL. The browser makes the real HTTPS connection.
+#
+# The browser only lets the page read answers from servers that allow it (CORS), and asks the server first (a
+# preflight) for any header outside the CORS "safelisted" set, which many servers refuse. So only safelisted headers,
+# plus Authorization and Content-Type, are passed on: those two change what the request means, so dropping them
+# would send a different request, and a server that refuses them in its preflight is a visible failure. When the
+# browser cannot fetch a URL, v86 answers "502 Fetch Error" with a JavaScript stack trace as the body; here that
+# becomes a reset connection, which programs report as their usual connection error.
+#
+# Run as root by kali-init. The CA is made inside each visitor's own machine, never in the build, so no private key is
+# published with the site: kali-term-mux runs "kali-web-bridge make-ca" when the page turns the network on and finds no
+# CA, and "kali-web-bridge forget-ca" when it turns it off (the build turns it off before saving the machine). Until a
+# CA exists the bridge resets every HTTPS connection.
+import datetime
+import ipaddress
+import os
+import re
+import shutil
+import socket
+import socketserver
+import ssl
+import struct
+import sys
+import threading
+from http import HTTPStatus
+
+LISTEN = ("127.0.0.1", 3128)
+GATEWAY = ("10.0.2.2", 80)
+STATE = os.environ.get("KALI_BRIDGE_DIR", "/etc/kali-web-bridge")
+CA_CERT = os.environ.get("KALI_BRIDGE_CA", "/usr/local/share/ca-certificates/kali-web-bridge.crt")
+# The system's list of trusted CAs, which curl, wget, Python and pip read, and the link update-ca-certificates keeps
+# for each CA it installs; writing both directly is what update-ca-certificates would do, without its minute in v86.
+BUNDLE = os.environ.get("KALI_BRIDGE_BUNDLE", "/etc/ssl/certs/ca-certificates.crt")
+BUNDLE_LINK = os.path.join(os.path.dirname(BUNDLE), "kali-web-bridge.pem")
+CA_KEY = os.path.join(STATE, "ca.key")
+HOST_KEY = os.path.join(STATE, "host.key")
+CERTS = os.environ.get("KALI_BRIDGE_CERTS", "/run/kali-web-bridge")
+# With the network off at the page nothing answers at 10.0.2.2, so a program fails after this instead of hanging.
+CONNECT_SECONDS = 5
+# A fetch of a large file can take a while to start answering through the browser.
+ANSWER_SECONDS = 300
+MAX_HEAD = 64 * 1024
+# The CORS-safelisted request headers (Fetch standard), plus Authorization and any Content-Type; a server that does
+# not allow those in its preflight refuses, as it would for a web page. The others only describe the program
+# (User-Agent, caching hints, npm's session headers), and dropping them leaves the request's meaning as it was.
+PASSED = {"accept", "accept-language", "content-language", "content-type", "range", "authorization"}
+# v86 sends a request body to the browser only for these; any other method would arrive without its body.
+BODY_METHODS = {"POST", "PUT"}
+# v86 adds these two to every answer; they are not the server's.
+V86_HEADERS = {"x-fetch-resp-url", "x-was-fetch-redirected", "connection"}
+
+
+class Refused(Exception):
+    """The browser could not fetch the URL, nothing answered at the gateway, or there is no CA yet."""
+
+
+def bundle_without(pem):
+    try:
+        with open(BUNDLE) as f:
+            text = f.read()
+    except FileNotFoundError:
+        return ""
+    return text.replace(pem, "") if pem else text
+
+
+def forget_ca():
+    """Removes the CA, its key and the host key, and takes the CA out of the system's trusted list."""
+    try:
+        with open(CA_CERT) as f:
+            pem = f.read()
+    except FileNotFoundError:
+        pem = ""
+    if pem:
+        write_text(BUNDLE, bundle_without(pem))
+    for path in (BUNDLE_LINK, CA_CERT):
+        if os.path.lexists(path):
+            os.remove(path)
+    shutil.rmtree(STATE, ignore_errors=True)
+    shutil.rmtree(CERTS, ignore_errors=True)
+
+
+def write_text(path, text, mode=0o644):
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w") as out:
+        out.write(text)
+    os.replace(tmp, path)
+
+
+# Forgetting needs no cryptography, and importing it takes seconds in v86, so it runs before the import.
+if __name__ == "__main__" and sys.argv[1:] == ["forget-ca"]:
+    forget_ca()
+    sys.exit(0)
+
+from cryptography import x509  # noqa: E402
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
+from cryptography.x509.oid import NameOID  # noqa: E402
+
+
+def make_ca():
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    os.makedirs(os.path.dirname(CA_CERT), exist_ok=True)
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "kali-web-bridge CA")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=3650))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.KeyUsage(digital_signature=True, key_cert_sign=True, crl_sign=True, content_commitment=False,
+                                         key_encipherment=False, data_encipherment=False, key_agreement=False,
+                                         encipher_only=False, decipher_only=False), critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+            .sign(key, hashes.SHA256()))
+    pem = cert.public_bytes(serialization.Encoding.PEM).decode()
+    write_private(HOST_KEY, ec.generate_private_key(ec.SECP256R1()))
+    # The key is written last: the bridge takes its presence to mean the CA is complete.
+    write_text(CA_CERT, pem)
+    text = bundle_without(None)
+    write_text(BUNDLE, text + ("" if not text or text.endswith("\n") else "\n") + pem)
+    if os.path.lexists(BUNDLE_LINK):
+        os.remove(BUNDLE_LINK)
+    os.symlink(CA_CERT, BUNDLE_LINK)
+    write_private(CA_KEY, key)
+
+
+def write_private(path, key):
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        out.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    os.replace(tmp, path)
+
+
+class Certificates:
+    """One TLS context per host, its certificate signed by the box's CA. The CA is read when first needed and again
+    whenever it changes (a new one after the network was turned off and on), so the bridge never needs a restart."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.loaded = None
+        self.contexts = {}
+
+    def context(self, host):
+        with self.lock:
+            try:
+                stamp = os.stat(CA_KEY).st_mtime_ns
+            except FileNotFoundError:
+                raise Refused("no CA yet") from None
+            if self.loaded != stamp:
+                with open(CA_KEY, "rb") as f:
+                    self.ca_key = serialization.load_pem_private_key(f.read(), None)
+                with open(CA_CERT, "rb") as f:
+                    self.ca_cert = x509.load_pem_x509_certificate(f.read())
+                with open(HOST_KEY, "rb") as f:
+                    self.host_key = serialization.load_pem_private_key(f.read(), None)
+                os.makedirs(CERTS, mode=0o700, exist_ok=True)
+                self.contexts = {}
+                self.loaded = stamp
+            if host not in self.contexts:
+                # A bounded cache: a scan through the proxy of many names would otherwise keep a context for each.
+                if len(self.contexts) >= 512:
+                    self.contexts.clear()
+                path = os.path.join(CERTS, re.sub(r"[^A-Za-z0-9.-]", "_", host) + ".pem")
+                with open(path, "wb") as out:
+                    out.write(self.issue(host).public_bytes(serialization.Encoding.PEM))
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.load_cert_chain(path, HOST_KEY)
+                self.contexts[host] = context
+            return self.contexts[host]
+
+    def issue(self, host):
+        try:
+            names = [x509.IPAddress(ipaddress.ip_address(host))]
+        except ValueError:
+            names = [x509.DNSName(host)]
+        # The box's clock follows the visitor's, which can be off by a day or more.
+        now = datetime.datetime.now(datetime.timezone.utc)
+        return (x509.CertificateBuilder()
+                .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host[:64])]))
+                .issuer_name(self.ca_cert.subject).public_key(self.host_key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - datetime.timedelta(days=7)).not_valid_after(now + datetime.timedelta(days=365))
+                .add_extension(x509.SubjectAlternativeName(names), critical=False)
+                .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+                .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.ca_key.public_key()), critical=False)
+                .sign(self.ca_key, hashes.SHA256()))
+
+
+def read_head(stream):
+    """The request or status line and the header lines, or None at a clean end of stream."""
+    lines, size = [], 0
+    while True:
+        line = stream.readline(MAX_HEAD)
+        if not line:
+            if lines:
+                raise ValueError("connection closed inside a header")
+            return None
+        size += len(line)
+        if size > MAX_HEAD:
+            raise ValueError("header too large")
+        line = line.rstrip(b"\r\n").decode("latin-1")
+        if not line:
+            if lines:
+                return lines[0], parse_headers(lines[1:])
+            continue  # blank lines before a request are allowed (RFC 9112 2.2)
+        lines.append(line)
+
+
+def parse_headers(lines):
+    headers = []
+    for line in lines:
+        name, sep, value = line.partition(":")
+        if not sep or not name.strip():
+            raise ValueError(f"bad header line {line!r}")
+        headers.append((name.strip(), value.strip()))
+    return headers
+
+
+def header(headers, name):
+    for key, value in headers:
+        if key.lower() == name:
+            return value
+    return None
+
+
+def read_body(stream, headers):
+    if (header(headers, "transfer-encoding") or "").lower().endswith("chunked"):
+        body = bytearray()
+        while True:
+            size = int(stream.readline(1024).split(b";")[0].strip(), 16)
+            if size == 0:
+                while stream.readline(MAX_HEAD).strip():
+                    pass  # trailers
+                return bytes(body)
+            body += read_exact(stream, size)
+            stream.readline(8)
+    length = int(header(headers, "content-length") or 0)
+    return read_exact(stream, length)
+
+
+def read_exact(stream, size):
+    data = stream.read(size)
+    if len(data) != size:
+        raise ValueError("connection closed inside a body")
+    return data
+
+
+def passed(name, value):
+    name = name.lower()
+    if name not in PASSED:
+        return False
+    if name == "range":
+        return re.fullmatch(r"bytes=\d+-\d*", value.replace(" ", "")) is not None
+    return len(value) <= 128 or name in ("authorization", "content-type")
+
+
+def fetch(method, url, authority, headers, body):
+    """Sends one request to v86 and returns (status, reason, headers, socket file positioned at the body)."""
+    try:
+        upstream = socket.create_connection(GATEWAY, timeout=CONNECT_SECONDS)
+    except OSError as error:
+        raise Refused(f"gateway: {error}") from None
+    upstream.settimeout(ANSWER_SECONDS)
+    lines = [f"{method} {url} HTTP/1.1", f"Host: {authority}"]
+    lines += [f"{k}: {v}" for k, v in headers if passed(k, v)]
+    if body or method in BODY_METHODS:
+        lines.append(f"Content-Length: {len(body)}")
+    lines.append("Connection: close")
+    upstream.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body)
+    stream = upstream.makefile("rb")
+    head = read_head(stream)
+    if head is None:
+        raise Refused("no answer")
+    status_line, answer = head
+    parts = status_line.split(" ", 2) + ["", ""]
+    status, reason = int(parts[1]), parts[2].strip()
+    if status == 502 and reason == "Fetch Error":
+        raise Refused("the browser could not fetch it")
+    if not reason:
+        try:
+            reason = HTTPStatus(status).phrase
+        except ValueError:
+            reason = "Unknown"
+    answer = [(k, v) for k, v in answer if k.lower() not in V86_HEADERS]
+    return status, reason, answer, stream, upstream
+
+
+def reset(sock):
+    """Closes with a TCP reset, which programs report as "Connection reset by peer"."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        sock.close()
+    except OSError:
+        pass
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        # wrap_socket detaches the plain socket, so the TLS socket is the one to reset or close.
+        self.active = self.connection
+        try:
+            head = read_head(self.rfile)
+            if head is None:
+                return
+            request_line, headers = head
+            method, target, version = (request_line.split(" ") + ["", ""])[:3]
+            if method == "CONNECT":
+                host, _, port = target.rpartition(":")
+                host = host.strip("[]")
+                if not host or not port.isdigit():
+                    self.wfile.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                    return
+                self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                self.wfile.flush()
+                self.active = CERTIFICATES.context(host).wrap_socket(self.connection, server_side=True)
+                authority = host if port == "443" else target
+                self.serve(self.active, self.active.makefile("rb"), "https", authority, None)
+                self.active.close()
+            else:
+                self.serve(self.connection, self.rfile, "http", None, (request_line, headers))
+        except (Refused, ValueError, ssl.SSLError, OSError):
+            reset(self.active)
+
+    def serve(self, sock, stream, scheme, authority, first):
+        """Answers requests on one client connection until it closes or asks to close."""
+        while True:
+            head = first or read_head(stream)
+            first = None
+            if head is None:
+                return
+            request_line, headers = head
+            method, target, version = (request_line.split(" ") + ["", ""])[:3]
+            if scheme == "http":
+                if not target.startswith("http://"):
+                    sock.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                url = target
+                where = target[7:].split("/", 1)[0]
+            else:
+                path = target if target.startswith("/") else "/" + target.split("://", 1)[-1].split("/", 1)[-1]
+                url, where = f"https://{authority}{path}", authority
+            if (header(headers, "expect") or "").lower() == "100-continue":
+                sock.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+            body = read_body(stream, headers)
+            if body and method not in BODY_METHODS:
+                raise Refused(f"{method} with a body would reach the server without it")
+            status, reason, answer, upstream_stream, upstream = fetch(method, url, where, headers, body)
+            try:
+                closing = version == "HTTP/1.0" or (header(headers, "connection") or "").lower() == "close"
+                self.answer(sock, method, status, reason, answer, upstream_stream, closing)
+            finally:
+                upstream.close()
+            if closing:
+                return
+
+    @staticmethod
+    def answer(sock, method, status, reason, headers, body, closing):
+        has_body = method != "HEAD" and status >= 200 and status not in (204, 304)
+        lines = [f"HTTP/1.1 {status} {reason}"] + [f"{k}: {v}" for k, v in headers]
+        if has_body:
+            lines.append("Connection: close" if closing else "Transfer-Encoding: chunked")
+        elif closing:
+            lines.append("Connection: close")
+        sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+        if not has_body:
+            return
+        while True:
+            part = body.read1(65536)
+            if not part:
+                break
+            sock.sendall(part if closing else b"%x\r\n%s\r\n" % (len(part), part))
+        if not closing:
+            sock.sendall(b"0\r\n\r\n")
+
+
+class Server(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["make-ca"]:
+        make_ca()
+        sys.exit(0)
+    CERTIFICATES = Certificates()
+    listen = (os.environ.get("KALI_BRIDGE_HOST", LISTEN[0]), int(os.environ.get("KALI_BRIDGE_PORT", LISTEN[1])))
+    GATEWAY = (os.environ.get("KALI_BRIDGE_GATEWAY_HOST", GATEWAY[0]), int(os.environ.get("KALI_BRIDGE_GATEWAY_PORT", GATEWAY[1])))
+    with Server(listen, Handler) as server:
+        server.serve_forever()

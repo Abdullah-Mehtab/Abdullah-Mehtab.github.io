@@ -1,0 +1,12 @@
+#!/bin/sh
+# ABOUTME: nmap for the kali user in the /kali box: runs the real binary through sudo, allowed without a password for
+# ABOUTME: that one binary, because the capabilities Kali gives it do not survive v86's 9p filesystem.
+# Kali's /usr/bin/nmap passes --privileged for non-root users and relies on file capabilities
+# (cap_net_raw and friends) on /usr/lib/nmap/nmap. v86's 9p filesystem does not carry those, so a plain
+# "nmap -sn" as kali dies on "Couldn't open a raw socket". This runs the real binary through sudo instead,
+# allowed without a password for that one binary only (/etc/sudoers.d/kali-nmap). Setuid root worked too,
+# but nmap warns about it on every run.
+if [ "$(id -u)" -eq 0 ]; then
+  exec /usr/lib/nmap/nmap "$@"
+fi
+exec sudo -n /usr/lib/nmap/nmap "$@"

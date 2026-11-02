@@ -1,0 +1,19 @@
+#!/bin/sh
+# ABOUTME: poweroff, reboot, halt and shutdown in the /kali box: the page saves the machine, then powers it off or
+# ABOUTME: restarts it (kexec, through kali-term-mux). There is no systemd here, so these hand the request to kali-term-mux.
+name=$(basename "$0")
+case "$name" in
+  reboot) action=reboot ;;
+  shutdown)
+    action=poweroff
+    for arg in "$@"; do
+      case "$arg" in
+        -r|--reboot) action=reboot ;;
+        -c)
+          echo "No scheduled shutdown." >&2
+          exit 0 ;;
+      esac
+    done ;;
+  *) action=poweroff ;;
+esac
+printf '%s\n' "$action" > /run/kali-box/power

@@ -1,0 +1,79 @@
+#!/bin/sh
+# ABOUTME: thunar, mousepad, qterminal, xdg-open and the like in the /kali box: the desktop is drawn by the page, so these
+# ABOUTME: hand the request to kali-term-mux, which asks the page to open its file manager, editor or terminal window.
+name=$(basename "$0")
+case "$name" in
+  thunar) kind=files ;;
+  mousepad) kind=editor ;;
+  qterminal|x-terminal-emulator|xfce4-terminal) kind=terminal ;;
+  exo-open)
+    # Only the forms the desktop uses: --launch FileManager|TerminalEmulator|TextEditor, then optional paths.
+    [ "$1" = "--launch" ] || { echo "Usage: exo-open --launch FileManager|TerminalEmulator|TextEditor [PATH]" >&2; exit 1; }
+    case "$2" in
+      FileManager) kind=files ;;
+      TerminalEmulator) kind=terminal ;;
+      TextEditor) kind=editor ;;
+      *) echo "exo-open: No application for \"$2\" is available here." >&2; exit 1 ;;
+    esac
+    shift 2 ;;
+  *) kind=open ;;
+esac
+
+# A program started with sudo works as root: the editor then saves as root, as "sudo mousepad /etc/hosts" does.
+user=kali
+[ "$(id -u)" = 0 ] && user=root
+
+# One request per line: kind, path and user, separated by tabs; "run" carries a command in place of the user.
+send() {
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3" > /run/kali-box/open
+}
+
+# A terminal with -e or -x runs the rest of the line as its command, in the current folder.
+if [ "$kind" = terminal ]; then
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -e|-x|--execute)
+        shift
+        send run "$PWD" "$*"
+        exit 0 ;;
+    esac
+    shift
+  done
+  send terminal "$PWD" "$user"
+  exit 0
+fi
+
+# Each other argument becomes an absolute path, as the real programs resolve it against the shell's folder. Options are
+# skipped. With no path, the file manager opens the current folder and the editor opens empty.
+sent=0
+for arg in "$@"; do
+  case "$arg" in
+    -*) continue ;;
+    file://*) arg=${arg#file://} ;;
+    *://*|mailto:*)
+      # There is no web browser or mail program in this machine, so xdg-open has nothing to hand the address to.
+      if [ "$kind" = open ]; then
+        echo "xdg-open: no method available for opening '$arg'" >&2
+        exit 3
+      fi ;;
+  esac
+  path=$(realpath -m -- "$arg")
+  if [ "$kind" = open ]; then
+    if [ -d "$path" ]; then send files "$path" "$user"
+    elif [ -e "$path" ]; then send editor "$path" "$user"
+    else
+      echo "xdg-open: file '$arg' does not exist" >&2
+      exit 2
+    fi
+  else
+    send "$kind" "$path" "$user"
+  fi
+  sent=1
+done
+if [ "$sent" = 0 ]; then
+  case "$kind" in
+    open) echo "xdg-open: not enough arguments" >&2; echo "Try 'xdg-open --help' for more information." >&2; exit 1 ;;
+    editor) send editor "" "$user" ;;
+    *) send "$kind" "$PWD" "$user" ;;
+  esac
+fi

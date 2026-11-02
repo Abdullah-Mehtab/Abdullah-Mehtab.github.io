@@ -1,0 +1,835 @@
+#!/usr/bin/python3
+# ABOUTME: Carries every terminal window of /kali/ over one serial line (ttyS0), plus the page's requests that need the
+# ABOUTME: machine: saving files as kali, file operations, checking passwords (login and polkit), time zone, sync and power.
+#
+# Frames, both ways: 0xA5, type, id, length (2 bytes, big-endian), check, payload. check = (type + id + length bytes +
+# 0x5A) & 0xFF, so a stray 0xA5 inside output never starts a false frame. kali/mux.js is the other end.
+import errno
+import fcntl
+import grp
+import json
+import os
+import pty
+import pwd
+import select
+import shlex
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import termios
+import time
+import traceback
+import tty
+import zlib
+from datetime import datetime
+
+# KALI_MUX_SERIAL and KALI_MUX_POWER let a test run it against a pseudo-terminal instead of the real line.
+SERIAL = os.environ.get("KALI_MUX_SERIAL", "/dev/ttyS0")
+LOG = os.environ.get("KALI_MUX_LOG", "/var/log/kali-term-mux.log")
+POWER_FIFO = os.environ.get("KALI_MUX_POWER", "/run/kali-box/power")
+OPEN_FIFO = os.path.join(os.path.dirname(POWER_FIFO), "open")
+POLKIT_SOCKET = os.path.join(os.path.dirname(POWER_FIFO), "polkit")
+RESOLV = os.environ.get("KALI_MUX_RESOLV", "/etc/resolv.conf")
+ENVIRONMENT = os.environ.get("KALI_MUX_ENVIRONMENT", "/etc/environment")
+# With the network on, every program finds kali-web-bridge through the usual proxy variables. Node.js brings its own
+# list of CAs, so it is told about the bridge's; Python, curl, wget and pip use the system's, which includes it.
+BRIDGE = "http://127.0.0.1:3128"
+BRIDGE_PROGRAM = os.environ.get("KALI_MUX_BRIDGE", "/usr/local/sbin/kali-web-bridge")
+BRIDGE_CA_KEY = "/etc/kali-web-bridge/ca.key"
+NETWORK_ENV = {
+    "http_proxy": BRIDGE, "https_proxy": BRIDGE, "HTTP_PROXY": BRIDGE, "HTTPS_PROXY": BRIDGE,
+    "no_proxy": "localhost,127.0.0.1,::1", "NO_PROXY": "localhost,127.0.0.1,::1",
+    "NODE_EXTRA_CA_CERTS": "/usr/local/share/ca-certificates/kali-web-bridge.crt",
+}
+MAGIC = 0xA5
+# Page to box
+OPEN, DATA, RESIZE, CLOSE, CLOSE_ALL, SYNC, ZONE, WRITE, WRITE_END, AUTH, FILEOP, REBOOT, POLKIT_ANSWER, REFRESH, NETWORK = 1, 2, 3, 4, 5, 7, 8, 11, 13, 14, 15, 19, 23, 26, 27
+# Box to page (DATA is shared)
+READY, EXITED, SYNCED, WROTE, AUTHED, FILEDONE, POWER, WRITE_ACK, OPEN_APP, POLKIT_ASK, POLKIT_RETRY, POLKIT_DONE = 6, 9, 10, 12, 16, 17, 18, 20, 21, 22, 24, 25
+# A helper's result that stays in the box: the password check behind the Authenticate dialog.
+POLKIT_CHECKED = 256
+# polkit keeps an authorization for five minutes (auth_admin_keep), so a second action soon after asks nothing.
+POLKIT_KEEP_SECONDS = 300
+CHUNK = 2048
+# What a shell in QTerminal has from the desktop session on Kali: LightDM's X display and session names (the default
+# session is lightdm-xsession), xfce4-session's desktop and menu names, logind's runtime folder, and QTerminal's own.
+SESSION_ENV = {
+    "DISPLAY": ":0", "XAUTHORITY": "/home/kali/.Xauthority", "XDG_SESSION_TYPE": "x11", "XDG_SESSION_CLASS": "user",
+    "XDG_SEAT": "seat0", "XDG_VTNR": "7", "XDG_SESSION_DESKTOP": "lightdm-xsession", "DESKTOP_SESSION": "lightdm-xsession",
+    "GDMSESSION": "lightdm-xsession", "XDG_CURRENT_DESKTOP": "XFCE", "XDG_MENU_PREFIX": "xfce-",
+    "XDG_RUNTIME_DIR": "/run/user/1000", "COLORTERM": "truecolor", "COLORFGBG": "15;0",
+}
+SESSION_KEEP = ",".join(SESSION_ENV)
+KALI = pwd.getpwnam("kali")
+NOBODY = pwd.getpwnam("nobody")
+TRASH = os.path.join(KALI.pw_dir, ".local/share/Trash")
+
+
+def log(text):
+    with open(LOG, "a") as out:
+        out.write(f"{datetime.now().isoformat()} {text}\n")
+
+
+serial = os.open(SERIAL, os.O_RDWR | os.O_NOCTTY)
+tty.setraw(serial)
+attrs = termios.tcgetattr(serial)
+attrs[0] &= ~(termios.IXON | termios.IXOFF | termios.IXANY)
+attrs[4] = attrs[5] = termios.B115200
+termios.tcsetattr(serial, termios.TCSANOW, attrs)
+
+terminals = {}  # id -> (pid, master fd)
+queued = {}  # id -> bytearray of keystrokes waiting for the terminal's program to read them
+writes = {}  # id -> bytearray of a file being received
+helpers = {}  # read end of a child's message pipe -> [pid, reply type, id, message so far]
+finished = {}  # pid -> exit status of a helper reaped before its pipe was read
+
+
+def checksum(kind, ident, length):
+    return (kind + ident + (length >> 8) + (length & 0xFF) + 0x5A) & 0xFF
+
+
+def send(kind, ident, payload=b""):
+    for start in range(0, max(len(payload), 1), CHUNK):
+        part = payload[start:start + CHUNK]
+        frame = bytes([MAGIC, kind, ident]) + struct.pack(">H", len(part)) + bytes([checksum(kind, ident, len(part))]) + part
+        view = memoryview(frame)
+        while view:
+            try:
+                view = view[os.write(serial, view):]
+            except OSError as error:
+                if error.errno != errno.EAGAIN:
+                    raise
+
+
+def set_size(fd, cols, rows):
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def open_terminal(ident, payload):
+    # Payload: "cols rows kind" newline working folder newline command. Kinds: shell, root, run.
+    lines = payload.decode("utf-8", "replace").split("\n", 2) + ["", ""]
+    cols, rows, kind = (lines[0].split(" ") + ["80", "24", "shell"])[:3]
+    folder, command = lines[1], lines[2]
+    pid, master = pty.fork()
+    if pid == 0:
+        try:
+            set_size(0, int(cols), int(rows))
+            os.environ["TERM"] = "xterm-256color"
+            os.environ.update(SESSION_ENV)
+            # "login -f kali" was tried first: it works in Docker but in v86 it never printed anything (cause not
+            # found); su -l gives the same login shell and works in both.
+            if kind == "root":
+                # As Kali's Root Terminal: asks for kali's password, then a root shell.
+                os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP, "kali", "-c", "sudo -i"])
+            start = f"cd {shlex.quote(folder)} 2>/dev/null; " if folder else ""
+            if kind == "run" and command:
+                # As kali-menu's exec-in-shell: show the command, run it, then leave a shell open.
+                shown = shlex.quote("$ " + command)
+                os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP, "kali", "-c", f"{start}printf '%s\\n' {shown}; {command}; exec zsh -i"])
+            if folder:
+                os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP, "kali", "-c", f"{start}exec zsh -l"])
+            os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP, "kali"])
+        finally:
+            os._exit(127)
+    # Non-blocking, so a program that stops reading its input (a big paste into a busy program) only fills its own
+    # queue here and never stops the other terminals or the page's requests.
+    os.set_blocking(master, False)
+    terminals[ident] = (pid, master)
+
+
+def end_terminal(ident):
+    pid, master = terminals.pop(ident, (None, None))
+    queued.pop(ident, None)
+    if pid is None:
+        return
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGHUP)
+    except OSError:
+        pass
+    os.close(master)
+
+
+def type_into(ident, data):
+    queued.setdefault(ident, bytearray()).extend(data)
+    flush_input(ident)
+
+
+def flush_input(ident):
+    waiting = queued.get(ident)
+    if not waiting or ident not in terminals:
+        return
+    try:
+        del waiting[:os.write(terminals[ident][1], waiting)]
+    except BlockingIOError:
+        pass
+    except OSError:
+        waiting.clear()
+    if not waiting:
+        queued.pop(ident, None)
+
+
+def set_zone(name):
+    # The visitor's time zone, unless one was chosen inside the machine with "timedatectl set-timezone".
+    if os.path.exists("/etc/kali-box-zone-chosen"):
+        return
+    zone = name.decode("utf-8", "replace").strip()
+    path = os.path.join("/usr/share/zoneinfo", zone)
+    if ".." in zone or not os.path.isfile(path):
+        return
+    tmp = "/etc/localtime.new"
+    if os.path.lexists(tmp):
+        os.remove(tmp)
+    os.symlink(path, tmp)
+    os.replace(tmp, "/etc/localtime")
+    with open("/etc/timezone", "w") as out:
+        out.write(zone + "\n")
+
+
+def set_network(kind):
+    # The page's network switch, sent at every start. "fetch": v86's fetch network answers at 10.0.2.2, so names are
+    # looked up there and every login's programs reach the web through kali-web-bridge (pam_env reads /etc/environment
+    # for su, sudo and login). Anything else: as built, with nothing on the other end of eth0, a nameserver that
+    # refuses at once and no proxy.
+    on = kind.strip() == b"fetch"
+    with open(RESOLV, "w") as out:
+        out.write("nameserver 10.0.2.2\n" if on else "nameserver 127.0.0.1\n")
+    try:
+        with open(ENVIRONMENT) as f:
+            kept = [line for line in f.read().splitlines() if line.split("=", 1)[0].strip() not in NETWORK_ENV]
+    except FileNotFoundError:
+        kept = []
+    if on:
+        kept += [f"{key}={value}" for key, value in NETWORK_ENV.items()]
+    with open(ENVIRONMENT + ".new", "w") as out:
+        out.write("".join(line + "\n" for line in kept))
+    os.replace(ENVIRONMENT + ".new", ENVIRONMENT)
+    # The bridge's CA belongs to this machine alone: made here the first time the network is on (a few seconds, in
+    # the background, so the terminals are not held up), removed when it is turned off.
+    if on and not os.path.exists(BRIDGE_CA_KEY):
+        with open(LOG, "a") as log_file:
+            subprocess.Popen(["/usr/bin/python3", BRIDGE_PROGRAM, "make-ca"], stdout=log_file, stderr=log_file, start_new_session=True)
+    elif not on:
+        subprocess.run(["/usr/bin/python3", BRIDGE_PROGRAM, "forget-ca"], check=False)
+
+
+def run_helper(reply, ident, work, as_user=KALI):
+    # Runs work() in a child as the given user, so the machine's own permissions decide. The child's error text (or
+    # nothing, on success) comes back through a pipe, which the main loop watches: the answer goes out as soon as the
+    # child ends, and a slow request (a save into a FIFO, a password check) never stops the terminals.
+    read_end, write_end = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(read_end)
+            close_polkit_sockets()
+            os.setgroups(os.getgrouplist(as_user.pw_name, as_user.pw_gid))
+            os.setgid(as_user.pw_gid)
+            os.setuid(as_user.pw_uid)
+            os.environ["HOME"] = as_user.pw_dir
+            work()
+            os._exit(0)
+        except OSError as error:
+            os.write(write_end, (error.strerror or "error").encode())
+            os._exit(1)
+        except BaseException as error:
+            os.write(write_end, str(error).encode()[:200] or b"error")
+            os._exit(1)
+        finally:
+            os._exit(127)
+    os.close(write_end)
+    os.set_blocking(read_end, False)
+    helpers[read_end] = [pid, reply, ident, b""]
+
+
+def helper_output(read_end):
+    # The pipe reads empty once the child has exited; until then, any text is its error message, kept for the answer.
+    entry = helpers[read_end]
+    try:
+        chunk = os.read(read_end, 4096)
+    except BlockingIOError:
+        return
+    except OSError:
+        chunk = b""
+    if chunk:
+        entry[3] += chunk
+        return
+    pid, reply, ident, message = helpers.pop(read_end)
+    os.close(read_end)
+    # The pipe closes when the child exits, so this wait is at most a moment.
+    status = finished.pop(pid, None)
+    if status is None:
+        try:
+            status = os.waitpid(pid, 0)[1]
+        except ChildProcessError:
+            status = 0
+    if os.waitstatus_to_exitcode(status) != 0 and not message:
+        message = b"error"
+    if reply == POLKIT_CHECKED:
+        polkit_checked(ident, message)
+        return
+    if reply == AUTHED:
+        user = logins.pop(ident, "")
+        if not message and user:
+            session_started(user)
+    if reply == WROTE and not message:
+        os.sync()
+    send(reply, ident, message)
+
+
+def write_file(ident, payload):
+    # WRITE_END carries the length and CRC-32 of everything sent in WRITE frames, so a frame lost on the line
+    # refuses the save instead of writing a short file.
+    # A third word, "root", saves as root: the page asks for it only for an editor that "sudo mousepad" opened.
+    received = bytes(writes.pop(ident, b""))
+    words = payload.decode(errors="replace").split(" ")
+    as_user = pwd.getpwnam("root") if words[2:] == ["root"] else KALI
+    try:
+        length, crc = words[:2]
+        whole = len(received) == int(length) and zlib.crc32(received) == int(crc, 16)
+    except ValueError:
+        whole = False
+    if not whole:
+        send(WROTE, ident, b"The file did not arrive whole, so it was not saved. Try again.")
+        return
+    path, _, content = received.partition(b"\n")
+
+    def work():
+        with open(path.decode("utf-8", "replace"), "wb") as out:
+            out.write(content)
+
+    run_helper(WROTE, ident, work, as_user=as_user)
+
+
+def check_password(ident, payload):
+    user, _, password = payload.decode("utf-8", "replace").partition("\n")
+    logins[ident] = user
+    run_helper(AUTHED, ident, password_check(user, password), as_user=NOBODY)
+
+
+# The desktop session in /run/utmp, as LightDM records it, so who and w list it: user, seat0 and the display :0. It is
+# written at the first login and cleared when the page ends the session (CLOSE_ALL, sent at log out and after a
+# restore); unlocking the screen leaves it as it is. The layout is glibc's struct utmp on i386, 384 bytes.
+UTMP = "/run/utmp"
+UTMP_RECORD = struct.Struct("<h2xi32s4s32s256shhi2i4i20s")
+USER_PROCESS, DEAD_PROCESS = 7, 8
+logins = {}  # AUTH request id -> user asked about
+
+
+def session_record(kind, user):
+    now = time.time()
+    return UTMP_RECORD.pack(kind, os.getpid(), b"seat0", b":0", user.encode(), b":0", 0, 0, 0,
+                            int(now), int(now % 1 * 1000000), 0, 0, 0, 0, b"")
+
+
+def session_started(user):
+    try:
+        records = open(UTMP, "rb").read()
+    except OSError:
+        records = b""
+    for at in range(0, len(records) - UTMP_RECORD.size + 1, UTMP_RECORD.size):
+        fields = UTMP_RECORD.unpack_from(records, at)
+        if fields[0] == USER_PROCESS and fields[4].rstrip(b"\0") == user.encode():
+            return
+    with open(UTMP, "ab") as out:
+        out.write(session_record(USER_PROCESS, user))
+
+
+def session_ended():
+    try:
+        with open(UTMP, "wb"):
+            pass
+    except OSError:
+        pass
+
+
+def password_check(user, password):
+    # su run as nobody asks for the target user's password, as the greeter's PAM check would; exit 0 means it was right.
+    def work():
+        try:
+            pwd.getpwnam(user)
+        except KeyError:
+            # PAM asks an unknown user for a password too and fails after its delay, so the greeter says the
+            # password is wrong rather than revealing which accounts exist.
+            time.sleep(2)
+            raise OSError(errno.EACCES, "Your password is incorrect. Please try again.") from None
+        pid, fd = pty.fork()
+        if pid == 0:
+            try:
+                os.execv("/bin/su", ["su", user, "-c", "true"])
+            finally:
+                os._exit(127)
+        # Waits use the monotonic clock: right after a restore the system clock jumps from the saved time to now,
+        # and a wall-clock deadline then ends at once, so the password went in before su asked and su waited forever.
+        seen = b""
+        end = time.monotonic() + 30
+        while time.monotonic() < end and b"assword" not in seen:
+            ready, _, _ = select.select([fd], [], [], 0.5)
+            if ready:
+                try:
+                    seen += os.read(fd, 256)
+                except OSError:
+                    break
+        if b"assword" not in seen:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            raise OSError(errno.ETIMEDOUT, "Failed to authenticate")
+        os.write(fd, password.encode() + b"\n")
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            ready, _, _ = select.select([fd], [], [], 0.5)
+            if not ready:
+                continue
+            try:
+                if not os.read(fd, 256):
+                    break
+            except OSError:
+                break
+        else:
+            os.kill(pid, signal.SIGKILL)
+        _, status = os.waitpid(pid, 0)
+        if os.waitstatus_to_exitcode(status) != 0:
+            raise OSError(errno.EACCES, "Your password is incorrect. Please try again.")
+
+    return work
+
+
+# polkit, for systemctl, hostnamectl and timedatectl run without sudo. On Kali, systemd asks polkit, and mate-polkit
+# (the desktop's authentication agent) shows its Authenticate dialog; the action runs once kali's password is given.
+# Here the command sends its request to this socket; the page shows the dialog, the password is checked as the
+# greeter's is, and the command then runs as root, its output and exit status going back to the one that asked.
+POLKIT_PROGRAMS = ("/usr/bin/systemctl", "/usr/bin/hostnamectl", "/usr/bin/timedatectl")
+polkit_clients = {}  # socket fd -> [socket, bytes received]
+polkit_waiting = {}  # request id -> (socket, request)
+polkit_kept = {}  # (uid, action) -> when it was last authorized
+polkit_next = 0
+
+
+def polkit_listen():
+    if os.path.lexists(POLKIT_SOCKET):
+        os.remove(POLKIT_SOCKET)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(POLKIT_SOCKET)
+    os.chmod(POLKIT_SOCKET, 0o666)
+    listener.listen(8)
+    listener.setblocking(False)
+    return listener
+
+
+def polkit_accept():
+    try:
+        client, _ = polkit_listener.accept()
+    except BlockingIOError:
+        return
+    # A bound on requests in flight, so callers that connect and never finish cannot pile up.
+    if len(polkit_clients) + len(polkit_waiting) >= 16:
+        client.close()
+        return
+    client.setblocking(False)
+    polkit_clients[client.fileno()] = [client, b""]
+
+
+def polkit_sockets():
+    return [polkit_listener] + [c for c, _ in polkit_clients.values()] + [c for c, _ in polkit_waiting.values()]
+
+
+def close_polkit_sockets(keep=None):
+    # A forked child holds copies of every socket; the callers' must close here, or a caller waiting for the end of
+    # its answer would wait for this child too.
+    for sock in polkit_sockets():
+        if sock is not keep:
+            sock.close()
+
+
+def polkit_gone(ident):
+    # The command that asked has ended (Ctrl+C in its terminal): the dialog closes, and nothing runs.
+    client, _ = polkit_waiting.pop(ident)
+    client.close()
+    send(POLKIT_DONE, ident)
+
+
+def polkit_reply(client, result):
+    try:
+        client.setblocking(True)
+        client.sendall(json.dumps(result).encode() + b"\n")
+    except OSError:
+        pass
+    client.close()
+
+
+def polkit_request(fd):
+    client, received = polkit_clients[fd]
+    try:
+        chunk = client.recv(65536)
+    except BlockingIOError:
+        return
+    except OSError:
+        chunk = b""
+    if chunk and b"\n" not in received + chunk and len(received + chunk) < 65536:
+        polkit_clients[fd][1] = received + chunk
+        return
+    del polkit_clients[fd]
+    if not chunk and b"\n" not in received:
+        client.close()
+        return
+    # Anything malformed closes this caller's connection and nothing else: the multiplexer carries every terminal.
+    try:
+        request = json.loads((received + chunk).split(b"\n", 1)[0])
+        uid = struct.unpack("3i", client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+        argv, action, message = request["argv"], request["action"], request["message"]
+        assert isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)
+        assert isinstance(action, str) and isinstance(message, str)
+        request = {"argv": argv, "action": action, "message": message[:500], "uid": uid}
+        user = pwd.getpwuid(uid)
+        groups = [grp.getgrgid(g).gr_name for g in os.getgrouplist(user.pw_name, user.pw_gid)]
+    except Exception:
+        client.close()
+        return
+    # Only members of the sudo group may authorize, as Debian's polkit rule (unix-group:sudo) has it, and only the
+    # commands that ask polkit here may run this way.
+    if "sudo" not in groups or argv[0] not in POLKIT_PROGRAMS:
+        polkit_reply(client, {"denied": True})
+        return
+    if time.monotonic() - polkit_kept.get((uid, request["action"]), -POLKIT_KEEP_SECONDS) < POLKIT_KEEP_SECONDS:
+        polkit_run(client, request)
+        return
+    global polkit_next
+    polkit_next = polkit_next % 250 + 1
+    polkit_waiting[polkit_next] = (client, request)
+    send(POLKIT_ASK, polkit_next, request["message"].encode())
+
+
+def polkit_answer(ident, payload):
+    # The page's answer: "cancel", or "password" and a newline and the password typed.
+    if ident not in polkit_waiting:
+        return
+    word, _, password = payload.decode("utf-8", "replace").partition("\n")
+    if word != "password":
+        client, _ = polkit_waiting.pop(ident)
+        polkit_reply(client, {"denied": True})
+        return
+    client, request = polkit_waiting[ident]
+    run_helper(POLKIT_CHECKED, ident, password_check(pwd.getpwuid(request["uid"]).pw_name, password), as_user=NOBODY)
+
+
+def polkit_checked(ident, message):
+    if ident not in polkit_waiting:
+        return
+    if message:
+        # A wrong password: mate-polkit shakes the dialog, clears the field and asks again.
+        send(POLKIT_RETRY, ident)
+        return
+    client, request = polkit_waiting.pop(ident)
+    send(POLKIT_DONE, ident)
+    polkit_kept[(request["uid"], request["action"])] = time.monotonic()
+    polkit_run(client, request)
+
+
+def polkit_run(client, request):
+    # The command runs as root in a child of its own, which answers the one who asked and exits; the multiplexer goes
+    # straight back to the terminals.
+    pid = os.fork()
+    if pid:
+        client.close()
+        return
+    close_polkit_sockets(keep=client)
+    try:
+        result = subprocess.run(request["argv"], capture_output=True, cwd="/", env={
+            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "en_US.UTF-8"})
+        polkit_reply(client, {"code": result.returncode, "stdout": result.stdout.decode("utf-8", "replace"),
+                              "stderr": result.stderr.decode("utf-8", "replace")})
+    finally:
+        os._exit(0)
+
+
+def trash_info_path(name):
+    return os.path.join(TRASH, "info", name + ".trashinfo")
+
+
+def file_operation(ident, payload):
+    # Payload: operation newline first path newline second path newline flags. Done as kali, as Thunar would.
+    op, first, second, flags = (payload.decode("utf-8", "replace").split("\n") + ["", "", ""])[:4]
+    replace = flags == "replace"
+
+    def clear_target():
+        if not os.path.lexists(second):
+            return
+        if not replace:
+            raise OSError(errno.EEXIST, "File exists")
+        # Replacing a folder that holds the source would delete the source with it.
+        if (first.rstrip("/") + "/").startswith(second.rstrip("/") + "/"):
+            raise OSError(errno.EINVAL, "Cannot replace a folder with something inside it")
+        if os.path.isdir(second) and not os.path.islink(second):
+            shutil.rmtree(second)
+        else:
+            os.remove(second)
+
+    def work():
+        if op == "mkdir":
+            os.mkdir(first)
+        elif op == "touch":
+            os.close(os.open(first, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+        elif op == "rename":
+            if os.path.lexists(second):
+                raise OSError(errno.EEXIST, "File exists")
+            os.rename(first, second)
+        elif op == "copy":
+            if os.path.isdir(first) and (second + "/").startswith(first.rstrip("/") + "/"):
+                raise OSError(errno.EINVAL, "Cannot copy a folder into itself")
+            clear_target()
+            if os.path.isdir(first) and not os.path.islink(first):
+                shutil.copytree(first, second, symlinks=True)
+            else:
+                shutil.copy2(first, second, follow_symlinks=False)
+        elif op == "link":
+            # Thunar's Make Link: a symbolic link named second that points at first.
+            os.symlink(first, second)
+        elif op == "move":
+            if os.path.isdir(first) and (second + "/").startswith(first.rstrip("/") + "/"):
+                raise OSError(errno.EINVAL, "Cannot move a folder into itself")
+            clear_target()
+            shutil.move(first, second)
+        elif op == "trash":
+            os.makedirs(os.path.join(TRASH, "files"), exist_ok=True)
+            os.makedirs(os.path.join(TRASH, "info"), exist_ok=True)
+            base = name = os.path.basename(first.rstrip("/"))
+            n = 1
+            while os.path.lexists(os.path.join(TRASH, "files", name)):
+                n += 1
+                name = f"{base}.{n}"
+            with open(trash_info_path(name), "w") as info:
+                info.write(f"[Trash Info]\nPath={first}\nDeletionDate={datetime.now().strftime('%Y-%m-%dT%H:%M:%S')}\n")
+            os.rename(first, os.path.join(TRASH, "files", name))
+        elif op == "restore":
+            name = os.path.basename(first.rstrip("/"))
+            with open(trash_info_path(name)) as info:
+                origin = next((line[5:].strip() for line in info if line.startswith("Path=")), "")
+            if not origin:
+                raise OSError(errno.ENOENT, "The original location is not known")
+            if os.path.lexists(origin):
+                raise OSError(errno.EEXIST, "File exists")
+            os.makedirs(os.path.dirname(origin), exist_ok=True)
+            shutil.move(first, origin)
+            os.remove(trash_info_path(name))
+        elif op == "emptytrash":
+            for folder in ("files", "info"):
+                path = os.path.join(TRASH, folder)
+                for name in os.listdir(path) if os.path.isdir(path) else []:
+                    item = os.path.join(path, name)
+                    if os.path.isdir(item) and not os.path.islink(item):
+                        shutil.rmtree(item)
+                    else:
+                        os.remove(item)
+        elif op == "delete":
+            if os.path.isdir(first) and not os.path.islink(first):
+                shutil.rmtree(first)
+            else:
+                os.remove(first)
+            if os.path.dirname(first.rstrip("/")) == os.path.join(TRASH, "files"):
+                info = trash_info_path(os.path.basename(first.rstrip("/")))
+                if os.path.exists(info):
+                    os.remove(info)
+        else:
+            raise OSError(errno.EINVAL, "Unknown operation")
+
+    run_helper(FILEDONE, ident, work)
+
+
+def reboot():
+    # A real restart: the kernel is loaded again with kexec, so every program ends, memory starts empty and /tmp is
+    # cleared, as on a reboot. The page has already saved and shows GRUB while this happens.
+    loaded = subprocess.run(["/usr/sbin/kexec", "-l", "/boot/vmlinuz", "--initrd=/boot/initrd.img", "--reuse-cmdline"],
+                            capture_output=True)
+    if loaded.returncode != 0:
+        log(f"kexec -l failed: {loaded.stderr.decode(errors='replace')}")
+        send(POWER, 0, b"reboot-failed")
+        return
+    for ident in list(terminals):
+        end_terminal(ident)
+    os.sync()
+    try:
+        os.kill(-1, signal.SIGTERM)
+    except OSError:
+        pass
+    time.sleep(1)
+    os.sync()
+    os.execv("/usr/sbin/kexec", ["kexec", "-e"])
+
+
+def handle(kind, ident, payload):
+    if kind == OPEN:
+        if ident in terminals:
+            end_terminal(ident)
+        open_terminal(ident, payload)
+    elif kind == DATA and ident in terminals:
+        type_into(ident, payload)
+    elif kind == RESIZE and ident in terminals:
+        cols, rows = payload.decode().split(" ")
+        set_size(terminals[ident][1], int(cols), int(rows))
+    elif kind == CLOSE:
+        end_terminal(ident)
+    elif kind == CLOSE_ALL:
+        for each in list(terminals):
+            end_terminal(each)
+        session_ended()
+    elif kind == SYNC:
+        os.sync()
+        send(SYNCED, ident)
+    elif kind == REFRESH:
+        # The page changed files under the machine (a machine update carrying the visitor's files over); 9p mounted
+        # cache=loose never notices, so the kernel drops its cached names and pages and reads them afresh.
+        os.sync()
+        try:
+            for level in ("2", "1"):
+                with open("/proc/sys/vm/drop_caches", "w") as out:
+                    out.write(level)
+            send(SYNCED, ident)
+        except OSError as error:
+            send(SYNCED, ident, (error.strerror or "error").encode())
+    elif kind == ZONE:
+        set_zone(payload)
+    elif kind == NETWORK:
+        set_network(payload)
+    elif kind == WRITE:
+        # A file arrives as any number of WRITE frames, then WRITE_END: one frame is at most CHUNK bytes. Each frame
+        # is acknowledged, and the page keeps only a few unacknowledged, so the serial line never overruns.
+        writes.setdefault(ident, bytearray()).extend(payload)
+        send(WRITE_ACK, ident)
+    elif kind == WRITE_END:
+        write_file(ident, payload)
+    elif kind == AUTH:
+        check_password(ident, payload)
+    elif kind == FILEOP:
+        file_operation(ident, payload)
+    elif kind == REBOOT:
+        reboot()
+    elif kind == POLKIT_ANSWER:
+        polkit_answer(ident, payload)
+
+
+def reap():
+    # Ended shells are found through their terminal; this only collects them, and helpers' statuses for later.
+    while True:
+        try:
+            pid, status = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
+        if any(pid == each[0] for each in helpers.values()):
+            finished[pid] = status
+
+
+def open_fifo(path):
+    # poweroff, reboot, shutdown and systemctl write a word to the power FIFO; the page then saves and powers off or
+    # restarts the machine. kali-open (thunar, mousepad, xdg-open...) writes "kind<TAB>path" lines to the open FIFO;
+    # the page opens that window. Anyone may write, as any local user can on a desktop Kali.
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not os.path.exists(path):
+        os.mkfifo(path)
+    os.chmod(path, 0o622)
+    reader = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    # Held open so the reader never sees end-of-file between writers.
+    os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+    return reader
+
+
+def read_fifo(fd):
+    try:
+        return os.read(fd, 4096).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def terminal_output(fd):
+    ident = next((i for i, (_, master) in terminals.items() if master == fd), None)
+    if ident is None:
+        return
+    try:
+        data = os.read(fd, 4096)
+    except BlockingIOError:
+        # The fd was closed and its number reused by a terminal opened in this same pass: nothing to read yet.
+        return
+    except OSError:
+        data = b""
+    if data:
+        send(DATA, ident, data)
+    else:
+        pid, master = terminals.pop(ident)
+        queued.pop(ident, None)
+        os.close(master)
+        send(EXITED, ident)
+
+
+power = open_fifo(POWER_FIFO)
+opener = open_fifo(OPEN_FIFO)
+polkit_listener = polkit_listen()
+send(READY, 0)
+pending = bytearray()
+last_byte = time.monotonic()
+while True:
+    masters = {master: ident for ident, (_, master) in terminals.items()}
+    waiting = [terminals[i][1] for i in queued if i in terminals]
+    asking = {client: ident for ident, (client, _) in polkit_waiting.items()}
+    readable, writable, _ = select.select([serial, power, opener, polkit_listener, *polkit_clients, *asking, *masters, *helpers],
+                                          waiting, [], 1)
+    reap()
+    # A frame left half-sent (a machine saved mid-frame) is dropped after a second of silence.
+    if pending and time.monotonic() - last_byte > 1:
+        pending.clear()
+    for fd in writable:
+        ident = next((i for i, (_, master) in terminals.items() if master == fd), None)
+        if ident is not None:
+            flush_input(ident)
+    for fd in readable:
+        if fd in helpers:
+            helper_output(fd)
+            continue
+        if fd == polkit_listener:
+            polkit_accept()
+            continue
+        if fd in polkit_clients:
+            polkit_request(fd)
+            continue
+        if fd in asking:
+            if asking[fd] in polkit_waiting:
+                polkit_gone(asking[fd])
+            continue
+        if fd == power:
+            for word in read_fifo(power).split():
+                if word in ("poweroff", "reboot"):
+                    send(POWER, 0, word.encode())
+            continue
+        if fd == opener:
+            # kali-open's lines: kind, path, and the user (kali or root), or for "run" the command.
+            for line in read_fifo(opener).splitlines():
+                kind, path, extra = (line.split("\t", 2) + ["", ""])[:3]
+                if kind in ("files", "editor", "terminal", "run"):
+                    send(OPEN_APP, 0, f"{kind}\n{path}\n{extra}".encode())
+            continue
+        if fd == serial:
+            pending += os.read(serial, 4096)
+            last_byte = time.monotonic()
+            while pending:
+                if pending[0] != MAGIC:
+                    del pending[0]
+                    continue
+                if len(pending) < 6:
+                    break
+                length = struct.unpack(">H", pending[3:5])[0]
+                if pending[5] != checksum(pending[1], pending[2], length):
+                    del pending[0]
+                    continue
+                if len(pending) < 6 + length:
+                    break
+                kind, ident = pending[1], pending[2]
+                payload = bytes(pending[6:6 + length])
+                del pending[:6 + length]
+                try:
+                    handle(kind, ident, payload)
+                except Exception:
+                    # One bad request must not stop every terminal, but it is never dropped silently.
+                    log(f"frame type {kind} id {ident}:\n{traceback.format_exc()}")
+            continue
+        terminal_output(fd)

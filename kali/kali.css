@@ -1,0 +1,440 @@
+/* ABOUTME: Styles for /kali/: the power-on card, GRUB and boot screens, a Kali-Light login and an Xfce desktop in
+   ABOUTME: Kali-Dark values. No Kali logo, dragon or Kali wallpaper anywhere: the machine is modified Kali, and Kali's EULA
+   (section 2) says modified software must replace all images carrying the "Kali Linux" trademark. */
+
+@font-face { font-family: "Cantarell"; font-weight: 400; font-display: swap; src: url("fonts/cantarell-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Cantarell"; font-weight: 700; font-display: swap; src: url("fonts/cantarell-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Fira Code"; font-weight: 400; font-display: swap; src: url("fonts/fira-code-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Fira Code"; font-weight: 700; font-display: swap; src: url("fonts/fira-code-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Fira Code"; font-weight: 400; font-display: swap; unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F; src: url("fonts/fira-code-symbols2-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Fira Code"; font-weight: 700; font-display: swap; unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F; src: url("fonts/fira-code-symbols2-700-normal.woff2") format("woff2"); }
+/* Only for the symbol in Kali's prompt, which Fira Code does not have. */
+@font-face { font-family: "Kali Prompt Symbol"; font-display: swap; unicode-range: U+327F; src: url("fonts/noto-sans-kr-prompt-symbol.woff2") format("woff2"); }
+
+:root {
+  --bg: #0b0e14;
+  --panel: #1d1f26;
+  --panel-line: #30333d;
+  --surface: #272a34;
+  --surface-2: #2f323d;
+  --title: #1f2129;
+  --text: #ffffff;
+  --text-2: #dfe1e6;
+  --muted: #8c8f94;
+  --accent: #367bf0;
+  --accent-soft: rgba(54, 123, 240, 0.25);
+  --term-bg: #23252e;
+  --mono: "Fira Code", "Kali Prompt Symbol", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Cantarell", "Segoe UI", "Noto Sans", Arial, sans-serif;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text-2); font: 14px/1.45 var(--sans); overflow: hidden; }
+[hidden] { display: none !important; }
+a { color: #6ea2ff; }
+code { font-family: var(--mono); font-size: 0.92em; color: #b9d3ff; }
+button { font: inherit; color: inherit; }
+img { display: block; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.icon-sprites { position: absolute; width: 0; height: 0; }
+
+/* Wallpaper: dark blue with soft sweeping lines, drawn here rather than taken from Kali's artwork. */
+.wallpaper {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%23367bf0' stroke-opacity='.16'%3E%3Cpath d='M-50 760 C 400 520 900 980 1650 420' stroke-width='2'/%3E%3Cpath d='M-50 800 C 450 560 950 1020 1650 470' stroke-width='1.2'/%3E%3Cpath d='M-50 840 C 500 610 1000 1060 1650 520' stroke-width='.8'/%3E%3Cpath d='M-50 300 C 500 120 1100 520 1650 160' stroke-width='1' stroke-opacity='.5'/%3E%3C/g%3E%3C/svg%3E") center / cover no-repeat,
+    radial-gradient(ellipse at 70% 30%, #17305c 0%, #0c1426 50%, #070a11 100%);
+}
+
+/* Power-on card */
+.power { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; overflow: auto; background: radial-gradient(ellipse at 70% 20%, rgba(54, 123, 240, 0.14), transparent 60%), var(--bg); }
+.power-card { max-width: 480px; padding: 30px 32px; background: var(--panel); border: 1px solid var(--panel-line); border-radius: 10px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); }
+.power h1 { margin: 0 0 6px; font-size: 28px; color: var(--text); }
+.power-sub { margin: 0; }
+.power-facts { margin: 16px 0 0; padding-left: 18px; color: var(--muted); }
+.power-facts li { margin: 4px 0; }
+.power-actions { display: flex; align-items: center; gap: 18px; margin-top: 22px; }
+.power-status { min-height: 1.4em; margin: 14px 0 0; color: var(--muted); font-size: 13px; }
+.power-status.is-error { color: #ff8f8f; }
+.power-legal { margin: 14px 0 0; color: var(--muted); font-size: 12px; }
+.power-reset { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.link-button { padding: 0; border: 0; background: none; color: #6ea2ff; text-decoration: underline; cursor: pointer; }
+.boot-fresh-note { margin: 12px 0 0; color: #ffb4b4; font-size: 13px; }
+#power-button, #login-button, .boot-error button, .dialog-buttons button {
+  padding: 8px 20px; border: 0; border-radius: 5px; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer;
+}
+#power-button:hover, #login-button:hover, .boot-error button:hover, .dialog-buttons button:hover { background: #4b8bf5; }
+#power-button:disabled, #login-button:disabled { opacity: 0.6; cursor: progress; }
+.dialog-buttons button.secondary, .boot-error button + button { background: var(--surface-2); }
+
+/* GRUB, laid out as Kali's theme (kali-themes share/grub/themes/kali/theme.txt): menu at 25% and 25%, 50% wide,
+   60% high, 36 px white items 5 px apart (item_spacing) with a highlight bar, "Booting in N seconds" near the bottom, no title or help text.
+   The theme's background artwork carries the Kali logo, so a plain gradient stands in. */
+.grub { position: fixed; inset: 0; background: radial-gradient(ellipse at 70% 30%, #17305c 0%, #0c1426 50%, #070a11 100%); color: #fff; font: 16px var(--sans); }
+.grub-menu { position: absolute; left: 25%; top: 25%; width: 50%; height: 60%; margin: 0; padding: 0; list-style: none; }
+.grub-menu li { height: 36px; margin-bottom: 5px; padding: 0 14px; line-height: 36px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grub-menu li.is-selected { background: rgba(54, 123, 240, 0.85); }
+.grub-countdown { position: absolute; left: 0; right: 0; top: 95%; margin: 0; text-align: center; color: #c9d4e8; font-size: 14px; transform: translateY(-50%); }
+
+/* Boot splash */
+.boot { position: fixed; inset: 0; display: grid; place-items: center; align-content: center; gap: 28px; background: #0a0c10; }
+.boot-dots { display: flex; gap: 10px; }
+.boot-dots span { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: boot-pulse 1.2s ease-in-out infinite; }
+.boot-dots span:nth-child(2) { animation-delay: 0.2s; }
+.boot-dots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes boot-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+.boot-status { min-height: 1.4em; margin: 0; color: var(--muted); font-size: 13px; }
+.boot-error { max-width: 460px; text-align: center; }
+.boot-error p { color: #ffb4b4; }
+.boot-error button { margin: 0 4px; }
+
+/* Login, in the shape of LightDM's GTK greeter with Kali-Light */
+.login { position: fixed; inset: 0; display: grid; place-items: center; }
+.login-bar { position: absolute; inset: 0 0 auto 0; display: flex; justify-content: space-between; align-items: center; height: 28px; padding: 0 12px; background: rgba(245, 246, 247, 0.92); color: #2e3436; font-size: 13px; }
+.login-indicators { display: flex; gap: 14px; align-items: center; }
+.login-indicators button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #2e3436; cursor: pointer; }
+.login-indicators button:hover { background: rgba(0, 0, 0, 0.08); }
+.login-indicators svg { width: 16px; height: 16px; }
+.greeter-menu { position: fixed; top: 0; left: 0; width: 200px; padding: 4px; }
+.greeter-prompt h2 { margin: 0; font-size: 17px; }
+.greeter-prompt p { margin: 0 0 6px; }
+.login.is-large .login-box, .login.is-large .login-bar { font-size: 17px; }
+.login.is-contrast .login-box, .login.is-contrast .login-bar { background: #000; color: #fff; }
+.login.is-contrast .login-indicators button { color: #fff; }
+.login.is-contrast .login-box select, .login.is-contrast .login-box input { background: #000; color: #fff; border-color: #fff; }
+.login-box { display: grid; gap: 10px; width: 330px; padding: 26px; background: rgba(245, 246, 247, 0.96); color: #2e3436; border-radius: 6px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5); }
+.login-avatar { justify-self: center; width: 96px; height: 96px; border-radius: 50%; background: radial-gradient(circle at 50% 38%, #9aa3b5 0 18%, transparent 19%), radial-gradient(ellipse at 50% 92%, #9aa3b5 0 36%, transparent 37%), #d5d9e0; }
+.login-box select, .login-box input { width: 100%; padding: 7px 10px; border: 1px solid #c5c9cf; border-radius: 4px; background: #fff; color: #2e3436; font: inherit; }
+.login-box input:focus, .login-box select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.login-error { min-height: 1.2em; margin: 0; color: #c01c28; font-size: 13px; }
+#login-button { justify-self: end; }
+
+/* Desktop and panel */
+.desktop { position: fixed; inset: 0; }
+.panel { position: absolute; inset: 0 0 auto 0; height: 34px; display: flex; align-items: center; gap: 2px; padding: 0 4px; background: var(--panel); border-bottom: 1px solid var(--panel-line); z-index: 100000; font-size: 15px; }
+.panel-icon { display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.panel-icon:hover, .panel-icon[aria-expanded="true"] { background: var(--accent-soft); }
+.panel-icon img { width: 22px; height: 22px; }
+.panel-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--panel-line); }
+.workspaces { display: flex; gap: 2px; }
+.workspaces button { width: 26px; height: 22px; border: 1px solid var(--panel-line); border-radius: 3px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.workspaces button.is-current { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tasks { display: flex; gap: 2px; flex: 1; min-width: 0; overflow: hidden; }
+.tasks button { display: grid; place-items: center; width: 38px; height: 30px; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.tasks button img { width: 22px; height: 22px; }
+.tasks button:hover { background: rgba(255, 255, 255, 0.06); }
+.tasks button.is-active { background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 -2px var(--accent); }
+/* Kali's panel sets the CPU graph plugin to frame=0 and border=0. */
+.cpugraph { width: 128px; height: 24px; margin: 0 6px; }
+.panel-tray { display: flex; gap: 8px; align-items: center; padding: 0 6px; }
+.panel-tray img { width: 18px; height: 18px; }
+/* %_H pads a one-digit hour with a space, which must survive in HTML. */
+.clock { height: 30px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--text); font: 15px var(--sans); font-variant-numeric: tabular-nums; white-space: pre; cursor: pointer; }
+.clock:hover, .clock[aria-expanded="true"] { background: var(--accent-soft); }
+
+/* Menus and popups */
+.menu { position: absolute; top: 36px; left: 4px; z-index: 100001; background: var(--panel); border: 1px solid var(--panel-line); border-radius: 6px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); }
+.whisker { width: 570px; height: min(700px, calc(100vh - 44px)); display: flex; flex-direction: column; }
+.menu-search { display: flex; align-items: center; gap: 8px; margin: 8px; padding: 0 10px; background: #14161c; border: 1px solid #3a3f4b; border-radius: 5px; color: var(--muted); }
+.menu-search input { flex: 1; padding: 7px 0; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; }
+.menu-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 230px; border-top: 1px solid var(--panel-line); }
+.menu-apps, .menu-categories { margin: 0; padding: 6px; list-style: none; overflow: auto; }
+.menu-categories { border-left: 1px solid var(--panel-line); }
+.menu-apps button, .menu-categories button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 8px; border: 0; border-radius: 4px; background: transparent; text-align: left; cursor: pointer; }
+.menu-apps img { width: 24px; height: 24px; }
+/* Symbolic icons are drawn in #5c616c for GTK to recolour to the theme's text colour; this does the same. */
+.menu-categories img { width: 16px; height: 16px; filter: brightness(0) invert(0.88); }
+.menu-categories button.is-current { background: var(--accent-soft); }
+.menu-apps button:hover, .menu-apps button:focus-visible { background: var(--accent); color: #fff; outline: none; }
+.menu-categories button:hover { background: rgba(255, 255, 255, 0.06); }
+.menu-foot { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--panel-line); }
+.menu-user { display: flex; align-items: center; gap: 8px; flex: 1; }
+.menu-avatar { width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 50% 38%, #8d96a8 0 18%, transparent 19%), radial-gradient(ellipse at 50% 95%, #8d96a8 0 36%, transparent 37%), #3a3f4b; }
+.menu-foot button { display: grid; place-items: center; width: 32px; height: 30px; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.menu-foot button:hover { background: var(--accent-soft); }
+.menu-foot img { width: 20px; height: 20px; }
+
+.places-menu, .context-menu { width: 220px; padding: 4px; }
+.places-menu button, .context-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 10px; border: 0; border-radius: 4px; background: transparent; text-align: left; cursor: pointer; }
+.places-menu img, .context-menu img { width: 20px; height: 20px; }
+.places-menu button:hover, .context-menu button:hover { background: var(--accent); color: #fff; }
+.context-menu hr, .places-menu hr { margin: 4px; border: 0; border-top: 1px solid var(--panel-line); }
+.context-menu { position: fixed; top: 0; left: 0; }
+.context-menu button:disabled { opacity: 0.45; cursor: default; }
+.context-menu button:disabled:hover { background: transparent; color: inherit; }
+.context-menu button.menu-switch-item { font-weight: bold; }
+/* GTK's switch, as xfce4-notifyd's menu has beside Do not disturb. */
+.menu-switch { position: relative; width: 34px; height: 18px; margin-left: auto; border-radius: 9px; background: #5c616c; flex: none; }
+.menu-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #eeeeec; }
+.menu-switch.is-on { background: var(--accent); }
+.menu-switch.is-on::after { left: 18px; }
+.context-sub { position: relative; }
+.context-menu button.has-sub::after, .places-menu button.has-sub::after { content: "\203A"; margin-left: auto; color: var(--muted); }
+.context-menu .context-submenu, .places-menu .context-submenu { display: none; position: absolute; left: 100%; top: -5px; }
+.context-sub:hover > .context-submenu, .context-sub:focus-within > .context-submenu { display: block; }
+.context-menu.opens-left .context-submenu { left: auto; right: 100%; }
+
+.calendar { left: auto; right: 80px; width: 260px; padding: 10px 12px; }
+.calendar h3 { display: flex; justify-content: space-between; align-items: center; margin: 0 0 8px; font-size: 14px; color: var(--text); }
+.calendar h3 button { width: 26px; height: 24px; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.calendar h3 button:hover { background: var(--accent-soft); }
+.calendar table { width: 100%; border-collapse: collapse; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+.calendar th { color: var(--muted); font-weight: 400; padding-bottom: 4px; }
+.calendar td { padding: 3px 0; }
+.calendar td.is-today { background: var(--accent); color: #fff; border-radius: 4px; }
+
+/* Desktop icons */
+/* xfdesktop fills columns from the top left: Trash, File System, Home, then the files in ~/Desktop. */
+.icons { position: absolute; top: 46px; left: 12px; bottom: 12px; display: grid; grid-auto-flow: column; grid-template-rows: repeat(auto-fill, 108px); grid-auto-columns: 92px; gap: 6px; align-content: start; }
+.desktop-files { display: contents; }
+.icon span { max-width: 86px; overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.icon.is-drop-target { background: var(--accent-soft); border-color: var(--accent); }
+.icon { display: grid; justify-items: center; gap: 4px; width: 90px; padding: 6px 4px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #fff; font-size: 13px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); cursor: default; }
+.icon img { width: 48px; height: 48px; }
+.icon.is-selected, .icon:focus-visible { background: var(--accent-soft); border-color: rgba(54, 123, 240, 0.5); outline: none; }
+
+/* Notifications, top right like xfce4-notifyd: under the menus, and clicks pass through to whatever is below. */
+.notices { position: absolute; top: 44px; right: 12px; display: grid; gap: 8px; z-index: 99999; pointer-events: none; }
+.notice { max-width: 340px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--panel-line); border-radius: 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+
+/* Windows, after xfwm4's Kali-Dark */
+.window { position: absolute; display: flex; flex-direction: column; min-width: 240px; min-height: 120px; background: var(--surface); border: 1px solid #353946; border-radius: 6px 6px 3px 3px; box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55); }
+.window.is-maximized { border-radius: 0; }
+.titlebar { position: relative; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 8px; background: var(--title); border-radius: 6px 6px 0 0; cursor: default; user-select: none; }
+.titlebar > img { width: 16px; height: 16px; }
+.titlebar h2 { position: absolute; inset: 0 90px; margin: 0; font-size: 12px; font-weight: 700; line-height: 30px; text-align: center; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.window.is-active .titlebar h2 { color: #fff; }
+.titlebar-buttons { display: flex; gap: 2px; margin-left: auto; }
+.titlebar-buttons button { display: grid; place-items: center; width: 26px; height: 22px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.titlebar-buttons svg { width: 15px; height: 15px; }
+.titlebar-buttons button:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.titlebar-buttons button.close:hover { background: #d0453f; color: #fff; }
+.grip { position: absolute; z-index: 2; }
+.grip-n { top: -3px; left: 8px; right: 8px; height: 6px; cursor: n-resize; }
+.grip-s { bottom: -3px; left: 8px; right: 8px; height: 6px; cursor: s-resize; }
+.grip-e { right: -3px; top: 8px; bottom: 8px; width: 6px; cursor: e-resize; }
+.grip-w { left: -3px; top: 8px; bottom: 8px; width: 6px; cursor: w-resize; }
+.grip-ne { top: -4px; right: -4px; width: 12px; height: 12px; cursor: ne-resize; }
+.grip-nw { top: -4px; left: -4px; width: 12px; height: 12px; cursor: nw-resize; }
+.grip-se { bottom: -4px; right: -4px; width: 12px; height: 12px; cursor: se-resize; }
+.grip-sw { bottom: -4px; left: -4px; width: 12px; height: 12px; cursor: sw-resize; }
+.window.is-maximized .grip { display: none; }
+/* A window with a dialog open takes no input until the dialog closes; a click on it brings the dialog forward. */
+.window.is-blocked::after { content: ""; position: absolute; inset: 0; z-index: 3; }
+.window.is-dialog { min-height: 0; }
+
+.menubar { display: flex; gap: 2px; padding: 2px 4px; background: var(--surface); border-bottom: 1px solid #1c1e25; font-size: 13px; }
+.menubar > div { position: relative; }
+.menubar > div > button { padding: 3px 9px; border: 0; border-radius: 3px; background: transparent; cursor: pointer; }
+.menubar > div > button:hover, .menubar > div.is-open > button { background: var(--accent-soft); }
+.menubar ul { position: absolute; top: 100%; left: 0; z-index: 5; min-width: 210px; margin: 2px 0 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--panel-line); border-radius: 5px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); }
+.menubar ul button { display: flex; justify-content: space-between; gap: 18px; width: 100%; padding: 5px 10px; border: 0; border-radius: 3px; background: transparent; text-align: left; cursor: pointer; }
+.menubar ul button:hover { background: var(--accent); color: #fff; }
+.menubar kbd { color: var(--muted); font: inherit; font-size: 12px; }
+.menubar ul button:hover kbd { color: #dde8ff; }
+
+.window-body { flex: 1; min-height: 0; overflow: auto; }
+/* QTerminal in Kali draws its terminal at 95% opacity (qterminal.ini TerminalTransparency=5). */
+.terminal-body { display: flex; flex-direction: column; padding: 5px; background: rgba(35, 37, 46, 0.95); overflow: hidden; }
+.terminal-panes { flex: 1; min-height: 0; }
+.terminal-group { display: flex; height: 100%; }
+/* Split View: the two sides of a split, with QTerminal's thin splitter between them. */
+.terminal-split { display: flex; flex: 1; gap: 3px; min-width: 0; min-height: 0; background: #1c1e25; }
+.terminal-split.is-row { flex-direction: row; }
+.terminal-split.is-column { flex-direction: column; }
+.terminal-window { background: transparent; }
+.terminal-window .menubar { background: rgba(39, 42, 52, 0.97); }
+.terminal-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: rgba(35, 37, 46, 0.95); }
+.terminal-screen { flex: 1; min-height: 0; }
+.terminal-tabs { display: flex; gap: 2px; padding: 3px 4px 0; background: rgba(31, 33, 41, 0.97); }
+.terminal-tabs button { max-width: 220px; padding: 4px 12px; border: 0; border-radius: 4px 4px 0 0; background: transparent; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.terminal-tabs button.is-active { background: rgba(35, 37, 46, 0.95); color: #fff; }
+.findbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 6px; background: var(--surface); border-top: 1px solid #1c1e25; font-size: 13px; }
+.findbar label { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.findbar label:first-of-type { flex: 1; }
+.findbar input[type="search"] { flex: 1; padding: 4px 8px; border: 1px solid #3a3f4b; border-radius: 4px; background: #14161c; color: var(--text); font: inherit; }
+.findbar button[data-find="close"] { display: grid; place-items: center; padding: 3px; background: transparent; }
+.findbar button { padding: 3px 10px; border: 0; border-radius: 4px; background: var(--surface-2); cursor: pointer; }
+/* QTerminal's bar: icon-only tool buttons, a plain text field that turns rgb(255,128,128) when nothing matches. */
+.terminal-find { flex-wrap: nowrap; gap: 4px; font-family: var(--mono); }
+.terminal-find input { flex: 1; min-width: 60px; padding: 3px 6px; border: 1px solid #3a3f4b; border-radius: 3px; background: #14161c; color: var(--text); font: inherit; }
+.terminal-find input.is-missing { background: rgb(255, 128, 128); color: #000; }
+.findbar .find-icon { display: grid; place-items: center; width: 26px; height: 24px; padding: 0; background: transparent; }
+.findbar .find-icon:hover { background: rgba(255, 255, 255, 0.08); }
+.findbar .find-icon svg { width: 16px; height: 16px; }
+.findbar .find-icon img { width: 16px; height: 16px; }
+.find-options { position: relative; }
+.find-menu { position: absolute; top: auto; left: auto; right: 0; bottom: 100%; z-index: 20; display: grid; min-width: 190px; padding: 4px; font-family: var(--sans); }
+.find-menu button { display: flex; gap: 8px; padding: 5px 10px; background: transparent; text-align: left; white-space: nowrap; }
+.find-menu button::before { content: ""; width: 14px; }
+.find-menu button[aria-checked="true"]::before { content: "\2713"; }
+.find-menu button:hover { background: var(--accent); color: #fff; }
+.terminal-body .xterm { height: 100%; }
+/* xterm.css paints the scroll area black; below the last row it would show as a black strip. */
+.terminal-body .xterm .xterm-viewport { background-color: transparent; }
+
+/* File manager, after Thunar */
+.files { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+.files-toolbar { display: flex; align-items: center; gap: 4px; padding: 6px; background: var(--surface); border-bottom: 1px solid #1c1e25; }
+.files-toolbar > button { display: grid; place-items: center; width: 30px; height: 28px; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.files-toolbar > button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+.files-toolbar > button:disabled { color: #59606d; cursor: default; }
+.files-crumbs { display: flex; flex: 1; gap: 2px; min-width: 0; overflow: hidden; margin-left: 6px; }
+.files-crumbs button { flex: none; padding: 4px 10px; border: 1px solid #3a3f4b; border-radius: 4px; background: #23262f; cursor: pointer; white-space: nowrap; }
+.files-location { flex: 1; margin-left: 6px; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 4px; background: #14161c; color: var(--text); font: inherit; }
+.files-grid button.is-cut { opacity: 0.5; }
+.files-grid button.is-drop-target, .files-places button.is-drop-target, .files-grid.is-drop-target { outline: 2px solid var(--accent); outline-offset: -2px; }
+.files-crumbs button.is-current { background: var(--accent); border-color: var(--accent); color: #fff; }
+.files-main { display: grid; grid-template-columns: 170px 1fr; min-height: 0; }
+.files-places { padding: 8px 6px; background: #21232b; border-right: 1px solid #1c1e25; overflow: auto; }
+.files-places h3 { margin: 6px 8px 4px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.files-places button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: 4px; background: transparent; text-align: left; cursor: pointer; }
+.files-places img { width: 18px; height: 18px; }
+.files-places button:hover { background: rgba(255, 255, 255, 0.06); }
+.files-places button.is-current { background: var(--accent-soft); }
+.files-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); align-content: start; gap: 4px; padding: 10px; overflow: auto; background: #1b1d24; }
+.files-grid:focus { outline: none; }
+.files-grid button { display: grid; justify-items: center; gap: 4px; padding: 6px 4px; border: 1px solid transparent; border-radius: 5px; background: transparent; font-size: 12px; word-break: break-word; cursor: default; }
+.files-grid img { width: var(--icon, 48px); height: var(--icon, 48px); }
+.files-grid.is-icon { grid-template-columns: repeat(auto-fill, minmax(calc(var(--icon, 48px) + 48px), 1fr)); }
+.files-grid button.is-selected, .files-grid button:focus-visible { background: var(--accent-soft); border-color: rgba(54, 123, 240, 0.5); outline: none; }
+.files-main.is-without-side { grid-template-columns: 1fr; }
+/* Thunar's List View: Name, Size, Type and Date Modified columns under a heading row that sorts. */
+.files-grid.is-list { display: block; padding: 0; }
+.files-grid.is-list button { display: grid; grid-template-columns: var(--icon) minmax(130px, 1fr) 90px 150px 110px; align-items: center; justify-items: start; gap: 8px; width: 100%; padding: 2px 8px; border-radius: 0; text-align: left; }
+/* The headings line up with the text columns: the icon column's width is left as padding before Name. */
+.files-head { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(130px, 1fr) 90px 150px 110px; gap: 8px; padding: 0 8px 0 calc(var(--icon) + 16px); background: var(--surface); border-bottom: 1px solid #2a2d36; }
+.files-grid.is-list .files-head button { display: block; width: 100%; padding: 4px 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; text-align: left; cursor: pointer; }
+.files-grid.is-list .files-head button[data-sort="up"]::after { content: " \25b4"; }
+.files-grid.is-list .files-head button[data-sort="down"]::after { content: " \25be"; }
+.files-grid.is-list button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 100%; color: var(--muted); }
+.files-grid.is-list button .files-name { color: var(--text-2); }
+/* Compact View: small icons with the name beside them, in columns. */
+.files-grid.is-compact { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 2px; }
+.files-grid.is-compact button { display: flex; align-items: center; justify-items: start; gap: 6px; padding: 2px 6px; text-align: left; white-space: nowrap; overflow: hidden; }
+.files-grid.is-compact button span { overflow: hidden; text-overflow: ellipsis; }
+.files-empty { grid-column: 1 / -1; padding: 30px; color: var(--muted); text-align: center; }
+.files-status { padding: 4px 10px; background: var(--surface); border-top: 1px solid #1c1e25; color: var(--muted); font-size: 12px; }
+
+/* Text editor */
+.editor { display: block; width: 100%; height: 100%; margin: 0; padding: 8px 10px; border: 0; resize: none; background: #1b1d24; color: var(--text); font: 13px/1.5 var(--mono); tab-size: 8; outline: none; white-space: pre; overflow-wrap: normal; }
+.editor.is-wrapped { white-space: pre-wrap; }
+.editor[hidden] { display: none; }
+.editor-body { display: flex; flex-direction: column; }
+.editor-docs { flex: 1; min-height: 0; }
+.editor-status { padding: 3px 10px; background: var(--surface); border-top: 1px solid #1c1e25; color: var(--muted); font-size: 12px; }
+/* Mousepad as root: its warning bar, #fefefe on #b4254b (mousepad-window.c). */
+.editor-root { padding: 6px 10px; background: #b4254b; color: #fefefe; font-size: 13px; }
+/* Mousepad's tabs: hidden with one document, each tab as wide as it can be, a dot instead of the close cross while the
+   document has unsaved changes, the cross again on hover. */
+.editor-tabs { display: flex; gap: 2px; padding: 3px 4px 0; background: var(--surface); border-bottom: 1px solid #1c1e25; }
+.editor-tab { display: flex; flex: 1; min-width: 0; align-items: center; border-radius: 4px 4px 0 0; color: var(--muted); }
+.editor-tab.is-active { background: #1b1d24; color: #fff; }
+.editor-tab-label { flex: 1; min-width: 0; padding: 4px 8px; border: 0; background: transparent; color: inherit; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.editor-tab-close { display: grid; place-items: center; width: 20px; height: 20px; margin-right: 4px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: inherit; cursor: pointer; }
+.editor-tab-close svg { width: 12px; height: 12px; }
+.editor-tab.is-modified .editor-tab-close:not(:hover) svg { display: none; }
+.editor-tab.is-modified .editor-tab-close:not(:hover)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.editor-tab-close:hover { background: rgba(255, 255, 255, 0.1); }
+
+.properties { padding: 16px 18px; }
+.properties dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 16px; }
+.properties dt { color: var(--muted); text-align: right; }
+.properties dd { margin: 0; overflow-wrap: anywhere; }
+
+.dialog { padding: 16px 18px; }
+.dialog p { margin: 0 0 14px; white-space: pre-line; }
+.dialog .dialog-primary { color: var(--text); font-size: 15px; font-weight: 700; }
+.dialog input { width: 100%; margin-bottom: 14px; padding: 6px 8px; border: 1px solid #3a3f4b; border-radius: 4px; background: #14161c; color: var(--text); font: inherit; }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Fullscreen windows cover the panel and drop their decorations, as xfwm4 does. */
+.window.is-fullscreen { z-index: 100002 !important; border: 0; border-radius: 0; }
+.window.is-fullscreen > .titlebar, .window.is-fullscreen > .grip { display: none; }
+
+/* xfce4-appfinder */
+.appfinder { display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+.appfinder input { padding: 6px 8px; border: 1px solid #3a3f4b; border-radius: 4px; background: #14161c; color: var(--text); font: inherit; }
+.appfinder ul { flex: 1; margin: 0; padding: 0; list-style: none; overflow: auto; }
+.appfinder button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 8px; border: 0; border-radius: 4px; background: transparent; text-align: left; cursor: pointer; }
+.appfinder button img { width: 24px; height: 24px; }
+.appfinder button:hover, .appfinder button.is-selected, .appfinder button:focus-visible { background: var(--accent-soft); outline: none; }
+
+/* GTK file chooser */
+.chooser { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
+.chooser-name { display: flex; align-items: center; gap: 8px; }
+.chooser-name input { flex: 1; padding: 5px 8px; border: 1px solid #3a3f4b; border-radius: 4px; background: #14161c; color: var(--text); font: inherit; }
+.chooser-path { display: flex; gap: 2px; flex-wrap: wrap; }
+.chooser-path button { padding: 3px 10px; border: 1px solid #3a3f4b; border-radius: 4px; background: #23262f; cursor: pointer; }
+.chooser-path button.is-current { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chooser-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 170px 1fr; border: 1px solid #1c1e25; }
+.chooser-places { padding: 6px; background: #21232b; overflow: auto; }
+.chooser-places button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-radius: 4px; background: transparent; text-align: left; cursor: pointer; }
+.chooser-places button:hover { background: rgba(255, 255, 255, 0.06); }
+.chooser-places img { width: 18px; height: 18px; }
+.chooser-list { overflow: auto; background: #1b1d24; }
+.chooser-files { width: 100%; border-collapse: collapse; font-size: 13px; }
+.chooser-files th { padding: 4px 8px; text-align: left; color: var(--muted); font-weight: 400; border-bottom: 1px solid #2a2d36; }
+.chooser-files td { padding: 3px 8px; white-space: nowrap; }
+.chooser-files td:first-child { width: 100%; }
+.chooser-files td img { display: inline-block; width: 18px; height: 18px; margin-right: 8px; vertical-align: middle; }
+.chooser-files tr.is-selected td { background: var(--accent); color: #fff; }
+
+/* Mousepad's search bar and Find and Replace */
+/* GTK's "error" style on an entry with no matches: red text. */
+.editor-search input.is-missing, .replace input.is-missing { color: #ff6b6b; }
+.editor-search { flex-wrap: wrap; }
+.editor-search label:first-of-type { flex: none; }
+.search-linked { display: flex; flex: 1; min-width: 160px; }
+.search-linked input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid #3a3f4b; border-radius: 3px 0 0 3px; background: #14161c; color: var(--text); font: inherit; }
+.search-linked .find-icon { border: 1px solid #3a3f4b; border-left: 0; border-radius: 0; }
+.search-linked .find-icon:last-child { border-radius: 0 3px 3px 0; }
+.search-hits { margin-left: 6px; color: var(--muted); white-space: nowrap; }
+.replace label { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.replace input[type="checkbox"] { width: auto; margin: 0; }
+.replace-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.replace-row > span:first-child { flex: none; width: 118px; }
+.replace-row > input, .replace-row > select { flex: 1; min-width: 0; margin: 0; padding: 5px 8px; border: 1px solid #3a3f4b; border-radius: 4px; background: #14161c; color: var(--text); font: inherit; }
+.replace-row > select { flex: none; }
+.replace-row > label { margin: 0; }
+.replace-hits { color: var(--muted); white-space: nowrap; }
+.dialog-buttons button:disabled { opacity: 0.5; cursor: default; }
+/* Menubar check and radio items, and submenus that open beside their item. */
+.menubar ul button[aria-checked]::before { content: ""; flex: none; width: 14px; margin-right: -10px; }
+.menubar ul button[aria-checked="true"]::before { content: "\2713"; }
+.menubar ul button[role="menuitemradio"][aria-checked="true"]::before { content: "\25cf"; }
+.menubar ul button > span { flex: 1; }
+.menubar ul button:disabled { color: #5b6170; cursor: default; }
+.menubar ul button:disabled:hover { background: transparent; color: #5b6170; }
+.menubar li.has-sub { position: relative; }
+.menubar li.has-sub > button::after { content: "\25b8"; margin-left: 8px; color: var(--muted); }
+.menubar li.has-sub > ul { display: none; top: -5px; left: 100%; margin: 0; }
+.menubar li.has-sub:hover > ul { display: block; }
+
+/* xfce4-session's logout dialog */
+.logout { text-align: center; }
+.logout .logout-title { margin: 0 0 10px; color: var(--text); font-size: 17px; font-weight: 700; }
+.logout hr { border: 0; border-top: 1px solid var(--panel-line); margin: 0 0 12px; }
+.logout-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+.logout-row button { display: grid; justify-items: center; gap: 6px; padding: 12px 6px; border: 1px solid #3a3f4b; border-radius: 6px; background: var(--surface-2); color: var(--text); cursor: pointer; }
+.logout-row button:hover, .logout-row button:focus-visible { background: var(--accent-soft); border-color: var(--accent); outline: none; }
+.logout-row img, .logout-row svg { width: 40px; height: 40px; }
+.logout .dialog-buttons { justify-content: flex-end; }
+
+/* Panel launcher with an arrow for its other items, and tray buttons */
+.panel-launcher { display: flex; align-items: center; }
+.panel-arrow { display: grid; place-items: center; width: 12px; height: 30px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); cursor: pointer; }
+.panel-arrow:hover { background: var(--accent-soft); }
+.panel-arrow svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 3; }
+.panel-tray-button { display: grid; place-items: center; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.dialog .dialog-check { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.dialog .dialog-check input { width: auto; margin: 0; }
+
+/* mate-polkit's Authenticate dialog, and the shake it gives a wrong password */
+.polkit { display: grid; grid-template-columns: 48px 1fr; gap: 6px 16px; }
+.polkit > img { width: 48px; height: 48px; }
+.polkit > .dialog-buttons { grid-column: 1 / -1; }
+.polkit-password { display: flex; align-items: center; gap: 10px; }
+.polkit-password input { flex: 1; margin: 0; }
+.window.is-shaking { animation: shake 0.4s; }
+@keyframes shake { 20%, 60% { translate: -8px 0; } 40%, 80% { translate: 8px 0; } }

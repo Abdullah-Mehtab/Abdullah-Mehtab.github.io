@@ -1,0 +1,2 @@
+# Everything here is copied into a Linux image; a CRLF checkout would break every shell script in it.
+* text=auto eol=lf

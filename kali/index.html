@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Kali Linux in your browser. By Abdullah Mehtab.">
+  <meta name="theme-color" content="#0b0e14">
+  <meta property="og:title" content="Kali Box | Abdullah Mehtab">
+  <meta property="og:description" content="Kali Linux in your browser.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://abdullah-mehtab.github.io/kali/">
+  <meta property="og:image" content="https://abdullah-mehtab.github.io/assets/images/icon.png">
+  <link rel="canonical" href="https://abdullah-mehtab.github.io/kali/">
+  <link rel="icon" href="../assets/images/icon.png" type="image/png">
+  <title>Kali Box | Abdullah Mehtab</title>
+  <link rel="stylesheet" href="vendor/xterm.css">
+  <link rel="stylesheet" href="kali.css">
+</head>
+<body>
+  <svg class="icon-sprites" aria-hidden="true">
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6" /></symbol>
+    <symbol id="i-forward" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" /></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14.5l6-6 6 6" /></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6" /></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 17h12" /></symbol>
+    <symbol id="i-max" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1" /></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6" /><path d="M15 15l5 5" /></symbol>
+    <symbol id="i-session" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M9 19h6M12 16v3" /></symbol>
+    <symbol id="i-a11y" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6" /><path d="M5 8.5l7 1.5 7-1.5M12 10v4l-3 6M12 14l3 6" /></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v8M7.5 7a7 7 0 1 0 9 0" /></symbol>
+    <symbol id="i-restart" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4" /></symbol>
+  </svg>
+
+  <section id="power" class="power">
+    <div class="power-card">
+      <h1>Kali Linux</h1>
+      <p class="power-sub">Log in as <code>kali</code>, password <code>kali</code>.</p>
+      <ul class="power-facts">
+        <li id="power-size" hidden></li>
+        <li>Your changes are saved in this browser. When the machine is updated, your home folder is kept.</li>
+        <li>Use at your own risk.</li>
+      </ul>
+      <div class="power-actions">
+        <button id="power-button" type="button">Power on</button>
+        <a href="../index.html">Back to the portfolio</a>
+      </div>
+      <p id="power-status" class="power-status" role="status" aria-live="polite"></p>
+      <p id="power-reset" class="power-reset" hidden>
+        <button id="reset-button" type="button" class="link-button">Reset the machine</button>
+        <span id="reset-confirm" hidden>This deletes your saved machine.
+          <button id="reset-yes" type="button" class="link-button">Delete it</button>
+          <button id="reset-no" type="button" class="link-button">Keep it</button></span>
+      </p>
+      <p class="power-legal">KALI LINUX &trade; is a trademark of OffSec. This page is not affiliated with or endorsed by OffSec.</p>
+      <p class="power-legal">By Abdullah Mehtab. Licences: <a href="vendor/LICENSES.txt" target="_blank">page programs</a>,
+        <a href="icons/LICENSE.txt" target="_blank">icons</a>, <a href="fonts/LICENSE.txt" target="_blank">fonts</a>, and the machine's
+        <a href="machine/packages.txt" target="_blank">Kali and Debian packages</a> (each licence is in <code>/usr/share/doc</code> inside it;
+        sources at <a href="https://http.kali.org/" target="_blank">http.kali.org</a> and <a href="https://snapshot.debian.org/" target="_blank">snapshot.debian.org</a>).</p>
+    </div>
+  </section>
+
+  <section id="grub" class="grub" hidden>
+    <ul id="grub-entries" class="grub-menu"></ul>
+    <p id="grub-countdown" class="grub-countdown"></p>
+  </section>
+
+  <section id="boot" class="boot" hidden>
+    <div class="boot-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+    <p id="boot-status" class="boot-status" role="status" aria-live="polite"></p>
+    <div id="boot-error" class="boot-error" hidden>
+      <p id="boot-error-text"></p>
+      <button id="boot-retry" type="button">Try again</button>
+      <button id="boot-fresh" type="button">Start fresh</button>
+      <p id="boot-fresh-note" class="boot-fresh-note" hidden>Start fresh deletes your saved machine. Press it again to go ahead.</p>
+    </div>
+  </section>
+
+  <section id="login" class="login wallpaper" hidden>
+    <div class="login-bar">
+      <span>kali</span>
+      <span class="login-indicators">
+        <button id="greeter-session" type="button" aria-label="Session"><svg aria-hidden="true"><use href="#i-session" /></svg></button>
+        <span title="Keyboard layout">en</span>
+        <button id="greeter-a11y" type="button" aria-label="Accessibility"><svg aria-hidden="true"><use href="#i-a11y" /></svg></button>
+        <time id="login-clock"></time>
+        <button id="greeter-power" type="button" aria-label="Power"><svg aria-hidden="true"><use href="#i-power" /></svg></button>
+      </span>
+    </div>
+    <div id="greeter-menu" class="menu greeter-menu" hidden></div>
+    <div id="greeter-prompt" class="login-box greeter-prompt" role="alertdialog" hidden>
+      <h2></h2>
+      <p></p>
+      <div class="dialog-buttons"><button type="button" class="secondary" data-answer="no">Cancel</button><button type="button" data-answer="yes"></button></div>
+    </div>
+    <form id="login-form" class="login-box" autocomplete="off">
+      <div class="login-avatar" aria-hidden="true"></div>
+      <select id="login-user" aria-label="User">
+        <option value="kali">kali</option>
+        <option value="">Other...</option>
+      </select>
+      <input id="login-other" type="text" placeholder="Username" spellcheck="false" autocapitalize="off" hidden>
+      <input id="login-pass" type="password" placeholder="Password" aria-label="Password" autocomplete="off">
+      <p id="login-error" class="login-error" role="alert"></p>
+      <button id="login-button" type="submit">Log In</button>
+    </form>
+  </section>
+
+  <div id="desktop" class="desktop wallpaper" hidden>
+    <header class="panel">
+      <button id="menu-button" class="panel-icon" type="button" aria-haspopup="true" aria-expanded="false" title="Applications Menu"><img src="icons/view-app-grid.svg" alt=""></button>
+      <span class="panel-sep" aria-hidden="true"></span>
+      <button class="panel-icon" type="button" data-open="showdesktop" title="Show Desktop"><img src="icons/show-desktop.svg" alt=""></button>
+      <button id="places-button" class="panel-icon" type="button" aria-haspopup="true" aria-expanded="false" title="/home/kali" aria-label="Directory Menu"><img src="icons/system-file-manager.svg" alt=""></button>
+      <button class="panel-icon" type="button" data-open="editor" title="Text Editor"><img src="icons/accessories-text-editor.svg" alt=""></button>
+      <button class="panel-icon" type="button" data-open="browser" title="Web Browser"><img src="icons/web-browser.svg" alt=""></button>
+      <span class="panel-launcher">
+        <button class="panel-icon" type="button" data-open="terminal" title="Terminal Emulator"><img src="icons/utilities-terminal.svg" alt=""></button>
+        <button id="terminal-arrow" class="panel-arrow" type="button" aria-haspopup="true" aria-label="Terminal launchers"><svg aria-hidden="true"><use href="#i-down" /></svg></button>
+      </span>
+      <span class="panel-sep" aria-hidden="true"></span>
+      <nav id="workspaces" class="workspaces" aria-label="Workspaces">
+        <button type="button" data-workspace="1" class="is-current">1</button>
+        <button type="button" data-workspace="2">2</button>
+        <button type="button" data-workspace="3">3</button>
+        <button type="button" data-workspace="4">4</button>
+      </nav>
+      <span class="panel-sep" aria-hidden="true"></span>
+      <nav id="tasks" class="tasks" aria-label="Open windows"></nav>
+      <canvas id="cpugraph" class="cpugraph" width="128" height="24" title="CPU usage"></canvas>
+      <span class="panel-tray">
+        <img src="icons/network-wired-symbolic.svg" alt="" title="Wired connection 1: 10.0.2.15">
+        <img src="icons/audio-volume-high-symbolic.svg" alt="" title="Volume">
+        <button id="notification-button" class="panel-tray-button" type="button" title="Notifications" aria-haspopup="true"><img src="icons/notification-symbolic.svg" alt=""></button>
+        <img src="icons/ac-adapter-symbolic.svg" alt="" title="Display battery levels for attached devices">
+      </span>
+      <button id="clock" class="clock" type="button" aria-haspopup="true" aria-expanded="false"></button>
+      <span class="panel-sep" aria-hidden="true"></span>
+      <button class="panel-icon" type="button" data-open="lock" title="Lock Screen"><img src="icons/system-lock-screen.svg" alt=""></button>
+      <button class="panel-icon" type="button" data-open="logout" title="Log Out..."><img src="icons/system-log-out.svg" alt=""></button>
+    </header>
+
+    <div id="menu" class="menu whisker" hidden>
+      <div class="menu-search"><svg><use href="#i-search" /></svg><input id="menu-search" type="search" placeholder="Search..." aria-label="Search applications"></div>
+      <div class="menu-body">
+        <ul id="menu-apps" class="menu-apps"></ul>
+        <ul id="menu-categories" class="menu-categories"></ul>
+      </div>
+      <div class="menu-foot">
+        <span class="menu-user"><span class="menu-avatar" aria-hidden="true"></span>kali</span>
+        <button type="button" data-open="logout" title="Log Out"><img src="icons/system-log-out.svg" alt=""></button>
+      </div>
+    </div>
+
+    <div id="places-menu" class="menu places-menu" hidden></div>
+    <div id="calendar" class="menu calendar" hidden></div>
+    <div id="context-menu" class="menu context-menu" hidden></div>
+
+    <div class="icons">
+      <button type="button" class="icon" data-dblopen="trash"><img src="icons/user-trash.svg" alt=""><span>Trash</span></button>
+      <button type="button" class="icon" data-dblopen="root"><img src="icons/drive-harddisk.svg" alt=""><span>File System</span></button>
+      <button type="button" class="icon" data-dblopen="home"><img src="icons/user-home.svg" alt=""><span>Home</span></button>
+      <div id="desktop-files" class="desktop-files"></div>
+    </div>
+
+    <div id="notices" class="notices" aria-live="polite"></div>
+
+  </div>
+
+  <script src="vendor/libv86.js"></script>
+  <script src="vendor/xterm.js"></script>
+  <script src="vendor/addon-search.js"></script>
+  <script src="mux.js"></script>
+  <script src="carry.js"></script>
+  <script src="network.js"></script>
+  <script src="kali.js"></script>
+</body>
+</html>

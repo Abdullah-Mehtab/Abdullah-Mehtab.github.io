@@ -23,6 +23,7 @@ const protectedRoutes = [
   { route: '/chapters/offensive-security-home-lab.html', file: 'chapters/offensive-security-home-lab.html' },
   { route: '/chapters/linear-regression.html', file: 'chapters/linear-regression.html' },
   { route: '/play/', file: 'play/index.html' },
+  { route: '/kali/', file: 'kali/index.html' },
   { route: '/classic/', file: 'classic/index.html' },
   { route: '/Abdullah-Mehtab-Master-CV.pdf', file: 'Abdullah-Mehtab-Master-CV.pdf' },
   { route: '/Abdullah-Mehtab-Cyber-CV.pdf', file: 'Abdullah-Mehtab-Cyber-CV.pdf' },
@@ -44,7 +45,19 @@ const requiredFiles = [
   'assets/js/visitor-proof.js',
   'play/resume_data.json',
   'play/game-assets/index.js',
-  'play/game-assets/index.css'
+  'play/game-assets/index.css',
+  'kali/kali.js',
+  'kali/mux.js',
+  'kali/carry.js',
+  'kali/network.js',
+  'kali/vendor/libv86.js',
+  'kali/vendor/v86.wasm',
+  'kali/vendor/xterm.js',
+  'kali/vendor/addon-search.js',
+  'kali/machine/manifest.json',
+  'kali/machine/packages.txt',
+  'kali/machine/fs.json',
+  'kali/machine/state.bin.zst'
 ];
 
 const ignoredDirs = new Set([
@@ -501,6 +514,48 @@ async function checkFilmPagesListed() {
 // so every new doc was public by default and two of them shipped that way. It now ignores the
 // folders and names the one public file, but an ignore rule is not a gate: git add -f walks
 // straight past it. So this asks git what it is actually tracking there.
+// /kali/ downloads each file of its machine only when the machine reads it, by the name fs.json gives it under
+// kali/machine/flat/. One missing there breaks that program the first time a visitor runs it, long after a deploy, so
+// every name fs.json lists must exist, and the manifest must belong to a built machine.
+async function checkKaliMachineFiles() {
+  const machine = join(repoRoot, 'kali', 'machine');
+  let fsJson;
+  let manifest;
+  try {
+    fsJson = JSON.parse(await readFile(join(machine, 'fs.json'), 'utf8'));
+    manifest = JSON.parse(await readFile(join(machine, 'manifest.json'), 'utf8'));
+  } catch (error) {
+    failures.push(`kali/machine/fs.json or manifest.json could not be read (${error.message}); rebuild with node kali-src/build.mjs.`);
+    return;
+  }
+  const flat = new Set(await readdir(join(machine, 'flat')));
+  const missing = [];
+  // The bridge's CA is made inside each visitor's machine; a key in the published files would be a private key on
+  // GitHub (kali-src/Dockerfile and build.mjs keep it out, this catches a build that did not).
+  const keys = [];
+  const walk = (entries, path) => {
+    for (const entry of entries) {
+      const [name, , , mode, , , target] = entry;
+      if (Array.isArray(target)) walk(target, `${path}/${name}`);
+      else if ((mode & 0xf000) === 0x8000 && !flat.has(target)) missing.push(`${name} (${target})`);
+      if (`${path}/${name}`.startsWith('/etc/kali-web-bridge/') || /\.key$/.test(name) && path.includes('kali-web-bridge')) keys.push(`${path}/${name}`);
+    }
+  };
+  walk(fsJson.fsroot || [], '');
+  if (missing.length) {
+    failures.push(`kali/machine/flat/ lacks ${missing.length} file(s) that fs.json lists, for example ${missing.slice(0, 3).join(', ')}; rebuild with node kali-src/build.mjs.`);
+  }
+  if (keys.length) {
+    failures.push(`kali/machine/fs.json publishes the bridge's private key files (${keys.join(', ')}); each visitor's machine must make its own. Rebuild with node kali-src/build.mjs.`);
+  }
+  for (const key of ['version', 'stateBytes', 'downloadBytes', 'kernel', 'os', 'network']) {
+    if (manifest[key] === undefined) failures.push(`kali/machine/manifest.json has no "${key}"; rebuild with node kali-src/build.mjs.`);
+  }
+  if (manifest.network !== undefined && !['fetch', 'off'].includes(manifest.network)) {
+    failures.push(`kali/machine/manifest.json has "network": ${JSON.stringify(manifest.network)}; the page knows only "fetch" and "off".`);
+  }
+}
+
 async function checkPrivateFolders() {
   const allowed = new Set(['docs/maintenance.md']);
   let tracked;
@@ -5603,6 +5658,7 @@ async function main() {
   await checkFilmPagesListed();
   await checkThemes();
   await checkPrivateFolders();
+  await checkKaliMachineFiles();
   await checkVisitorProofHost();
   await checkFilmTokenScope();
   await checkTruckStripLoop();
