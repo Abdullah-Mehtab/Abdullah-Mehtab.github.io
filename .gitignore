@@ -64,3 +64,6 @@ localbackups/
 # numbered export is a local archive of a superseded version and is not published.
 /Abdullah-Mehtab-Master-CV-v*.pdf
 /Abdullah-Mehtab-Cyber-CV-v*.pdf
+
+# Housekeeping: files moved out of the way before they are deleted. Never published.
+/_junk/
