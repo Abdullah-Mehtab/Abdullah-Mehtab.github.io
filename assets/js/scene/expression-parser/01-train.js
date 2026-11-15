@@ -376,7 +376,7 @@ const TRAIN_SCALE = 1.05;
 // then, once the opening words are scrolling away, on to 0.68, so the reader arrives at the train before the flight to act two.
 // Arriving earlier, at 55% of the act, put the train under the opening paragraph; held at 0.9 to the end, the flight left from across
 // the room and the train slid off the frame's edge (audit-set-approach, 2.53 at 72%; critic rounds 1 and 2).
-const TRAIN_VIEW = { at: [6, 6, 0], distance: 175, lean: [1, 0.9, 0.68], leanAt: 0.9, pitch: 0.45, fov: 40, across: 0.5 };
+const TRAIN_VIEW = { at: [6, 6, 0], distance: 175, lean: [1, 0.9], pitch: 0.45, fov: 40, across: 0.5 };
 
 export function buildTrain(palette) {
   const group = new THREE.Group();
