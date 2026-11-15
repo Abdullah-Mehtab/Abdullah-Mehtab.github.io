@@ -4,7 +4,7 @@
 import { access, mkdir, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -37,45 +37,34 @@ await mkdir(dirname(polishPropsOutput), { recursive: true });
 await mkdir(dirname(manifest), { recursive: true });
 
 const blenderRequested = process.env.PLAY_ASSETS_BLENDER === '1';
-const rebuildRequested = blenderRequested || process.env.PLAY_ASSETS_REBUILD === '1';
-if (!rebuildRequested && await allFilesExist([...assetOutputs, manifest])) {
-  console.log('Using committed play assets. Set PLAY_ASSETS_REBUILD=1 or PLAY_ASSETS_BLENDER=1 to regenerate GLBs.');
+// The protected Sabre Turbo car is the Blender export. There is no other way to rebuild any asset: a fallback that
+// generated a different car without Blender would silently replace the protected one.
+if (!blenderRequested) {
+  const missing = [];
+  for (const path of [...assetOutputs, manifest]) {
+    if (!await fileExists(path)) missing.push(path);
+  }
+  if (missing.length) {
+    throw new Error(`Play assets are missing and only Blender can rebuild them. Set PLAY_ASSETS_BLENDER=1.\n${missing.join('\n')}`);
+  }
+  console.log('Using committed play assets. Set PLAY_ASSETS_BLENDER=1 to regenerate GLBs with Blender.');
   process.exit(0);
 }
 
-const blenderBinary = blenderRequested ? await resolveBlenderBinary(true) : null;
+const blenderBinary = await resolveBlenderBinary(true);
 const vehicleBlenderScript = resolve(root, 'play-assets', 'source', 'blender', 'export_sabre_turbo.py');
 const environmentBlenderScript = resolve(root, 'play-assets', 'source', 'blender', 'export_environment.py');
 const medievalWorldScript = resolve(root, 'play-assets', 'source', 'blender', 'export_medieval_world.py');
 const polishPropsScript = resolve(root, 'play-assets', 'source', 'blender', 'export_polish_props.py');
 
-let builder = 'node';
-if (blenderBinary) {
-  runBlenderExport(blenderBinary, vehicleBlenderScript, vehicleOutput);
-  runBlenderExport(blenderBinary, environmentBlenderScript, environmentOutput);
-  runMedievalExport(blenderBinary, 'visual', islandVisualOutput);
-  runMedievalExport(blenderBinary, 'physics', islandPhysicsOutput);
-  runMedievalExport(blenderBinary, 'props', medievalPropsOutput);
-  runMedievalExport(blenderBinary, 'runtime-props', runtimePropsOutput);
-  runBlenderExport(blenderBinary, polishPropsScript, polishPropsOutput);
-  builder = 'blender';
-} else {
-  const moduleUrl = pathToFileURL(resolve(root, 'play-assets', 'source', 'js', 'create-sabre-turbo.mjs')).href;
-  const { buildSabreTurbo } = await import(moduleUrl);
-  await buildSabreTurbo({ output: vehicleOutput });
-
-  if (!await fileExists(environmentOutput)) {
-    throw new Error('Environment GLB is missing and Blender is not available to rebuild it.');
-  }
-  if (!await fileExists(runtimePropsOutput)) {
-    throw new Error(`Runtime world asset is missing and Blender is not available: ${runtimePropsOutput}`);
-  }
-  for (const required of [islandVisualOutput, islandPhysicsOutput, medievalPropsOutput, polishPropsOutput]) {
-    if (!await fileExists(required)) {
-      throw new Error(`Medieval world asset is missing and Blender is not available: ${required}`);
-    }
-  }
-}
+runBlenderExport(blenderBinary, vehicleBlenderScript, vehicleOutput);
+runBlenderExport(blenderBinary, environmentBlenderScript, environmentOutput);
+runMedievalExport(blenderBinary, 'visual', islandVisualOutput);
+runMedievalExport(blenderBinary, 'physics', islandPhysicsOutput);
+runMedievalExport(blenderBinary, 'props', medievalPropsOutput);
+runMedievalExport(blenderBinary, 'runtime-props', runtimePropsOutput);
+runBlenderExport(blenderBinary, polishPropsScript, polishPropsOutput);
+const builder = 'blender';
 
 await writeFile(manifest, JSON.stringify({
   schemaVersion: 1,
@@ -134,11 +123,6 @@ async function fileExists(path) {
   } catch {
     return false;
   }
-}
-
-async function allFilesExist(paths) {
-  const checks = await Promise.all(paths.map((path) => fileExists(path)));
-  return checks.every(Boolean);
 }
 
 async function canExecute(command) {

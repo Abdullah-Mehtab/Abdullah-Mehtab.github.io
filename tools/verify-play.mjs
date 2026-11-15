@@ -95,6 +95,8 @@ await mkdir(outputDir, { recursive: true });
 const browser = await puppeteer.launch({
   executablePath: chromePath,
   headless: true,
+  // Without a profile folder puppeteer makes one in the system temp folder, outside the repository.
+  userDataDir: resolve(repoRoot, '.claude-tools', 'play-verify-profile'),
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required']
 });
 
@@ -314,7 +316,9 @@ try {
 function createVerifyRunConfig() {
   const explicitOutput = process.env.PLAY_VERIFY_OUTPUT_DIR?.trim();
   const checkpointName = process.env.PLAY_VERIFY_CHECKPOINT?.trim() || readCliValue('--checkpoint');
-  const tmpRoot = resolve(repoRoot, '.codex-tmp');
+  // Output stays out of .codex-tmp: that folder holds the evidence the journal cites, and every run below
+  // deletes its output folder first, so a checkpoint name matching an old one would erase it.
+  const tmpRoot = resolve(repoRoot, '.claude-tools', 'play-verify');
 
   if (explicitOutput) {
     const outputDir = resolve(repoRoot, explicitOutput);
@@ -365,7 +369,7 @@ function safeArtifactName(value) {
 function assertTmpOutputPath(outputDir, tmpRoot) {
   const normalizedRoot = tmpRoot.endsWith(sep) ? tmpRoot : `${tmpRoot}${sep}`;
   if (outputDir !== tmpRoot && !outputDir.startsWith(normalizedRoot)) {
-    throw new Error(`PLAY_VERIFY_OUTPUT_DIR must stay inside .codex-tmp: ${outputDir}`);
+    throw new Error(`PLAY_VERIFY_OUTPUT_DIR must stay inside .claude-tools/play-verify: ${outputDir}`);
   }
 }
 
@@ -13049,22 +13053,14 @@ function cross2D(a, b) {
   return a[0] * b[1] - a[1] * b[0];
 }
 
+// Only the browser named in CHROME_PATH is used, never one found on the system: on the owner's machine a system
+// search lands on the Chrome they are using at the time.
 function findChrome() {
-  const candidates = [
-    process.env.CHROME_PATH,
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium-browser',
-    '/usr/bin/chromium'
-  ].filter(Boolean);
-  const found = candidates.find((candidate) => existsSync(candidate));
-  if (!found) {
-    throw new Error('Chrome/Edge was not found. Set CHROME_PATH to run play verification.');
+  const path = process.env.CHROME_PATH;
+  if (!path || !existsSync(path)) {
+    throw new Error('Set CHROME_PATH to chrome-headless-shell (or another Chrome kept for testing) to run play verification.');
   }
-  return found;
+  return path;
 }
 
 function slug(value) {
