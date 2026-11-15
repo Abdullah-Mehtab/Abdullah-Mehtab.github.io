@@ -368,7 +368,8 @@ try {
   // What a first visit downloads up to a terminal: the page's own files, the emulator, the file list, the saved
   // machine, and the machine's files that login and the first terminal read (measured above).
   const startFiles = ["index.html", "kali.js", "kali.css", "mux.js", "carry.js", "network.js", "vendor/libv86.js", "vendor/v86.wasm", "vendor/seabios.bin",
-    "vendor/vgabios.bin", "vendor/xterm.js", "vendor/xterm.css", "vendor/addon-search.js", "machine/fs.json"];
+    "vendor/vgabios.bin", "vendor/xterm.js", "vendor/xterm.css", "vendor/addon-search.js", "machine/fs.json",
+    "backgrounds/grub-16x9.jpg", "backgrounds/kali-cubes.jpg", "backgrounds/kali-cubes2.jpg"];
   const fonts = readdirSync(resolve(site, "fonts")).filter((f) => f.endsWith(".woff2")).map((f) => `fonts/${f}`);
   const downloadBytes = packed.length + flatServed + [...startFiles, ...fonts].reduce((sum, f) => sum + statSync(resolve(site, f)).size, 0);
   writeFileSync(resolve(machine, "manifest.json"),

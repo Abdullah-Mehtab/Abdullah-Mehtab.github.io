@@ -155,7 +155,12 @@ const focusTask = (prefix) => page.evaluate((p) => {
   [...document.querySelectorAll("#tasks button")].find((b) => b.title.includes(p)).click();
 }, prefix);
 
-async function logIn(password = "kali") {
+// Kali's greeter asks for the name as well (it lists no users); an unlock already has it, read-only.
+async function logIn(password = "kali", user = "kali") {
+  if (!(await page.$eval("#login-user", (e) => e.readOnly))) {
+    await page.$eval("#login-user", (e) => { e.value = ""; });
+    await page.type("#login-user", user);
+  }
   await page.$eval("#login-pass", (e) => { e.value = ""; });
   await page.type("#login-pass", password);
   await page.click("#login-button");
@@ -181,7 +186,7 @@ let failed = false;
 try {
   await page.goto("http://127.0.0.1:4176/kali/", { waitUntil: "load" });
   await waitUntil("download size on the power card", () => visible("power-size"), 10);
-  check("power card shows the measured download size", /^About \d+ MB to download\.$/.test(await page.$eval("#power-size", (e) => e.textContent)),
+  check("power card shows the measured download size", /^About \d+ MB to download$/.test(await page.$eval("#power-size", (e) => e.textContent)),
     await page.$eval("#power-size", (e) => e.textContent));
   await page.screenshot({ path: resolve(shots, "1-power.png") });
 
@@ -211,6 +216,29 @@ try {
   await page.keyboard.press("Escape");
   await page.mouse.click(10, 500);
 
+  // Kali 2026's greeter: the name typed into "Enter your username", Enter moves to the password, Cancel starts over;
+  // behind it kali-cubes2, Kali's login wallpaper without its logo.
+  check("the greeter asks for the name and the password, as Kali 2026's does",
+    await page.$eval("#login-user", (e) => e.placeholder === "Enter your username" && !e.readOnly)
+    && await page.$eval("#login-pass", (e) => e.placeholder === "Enter your password"));
+  await page.$eval("#login-pass", (e) => { e.value = ""; });
+  await page.click("#login-user");
+  await page.keyboard.type("kali");
+  await page.keyboard.press("Enter");
+  check("Enter on the name moves to the password", await page.evaluate(() => document.activeElement.id === "login-pass"));
+  await page.click("#login-cancel");
+  check("Cancel clears the name and goes back to it", await page.evaluate(() => document.getElementById("login-user").value === ""
+    && document.activeElement.id === "login-user"));
+  const loginWallpaper = await page.evaluate(async () => {
+    const url = getComputedStyle(document.getElementById("login")).backgroundImage.match(/url\("?(.*?)"?\)/)?.[1];
+    if (!url) return "";
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => {});
+    return `${url.split("/").pop()} ${img.naturalWidth}x${img.naturalHeight}`;
+  });
+  check("the login screen shows Kali's kali-cubes2 wallpaper", loginWallpaper === "kali-cubes2.jpg 1920x1080", loginWallpaper);
+
   await logIn("wrong");
   await waitUntil("wrong password answered by the machine", async () => (await page.$eval("#login-error", (e) => e.textContent)).length > 0, 30);
   check("wrong password message", (await page.$eval("#login-error", (e) => e.textContent)) === "Your password is incorrect. Please try again.");
@@ -220,6 +248,13 @@ try {
   await waitUntil("desktop", () => visible("desktop"), 60);
   log(`right password: desktop in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   await page.screenshot({ path: resolve(shots, "4-desktop.png") });
+  const desktopLook = await page.evaluate(() => ({
+    icons: [...document.querySelectorAll(".icons > .icon span")].map((s) => s.textContent).join(","),
+    wallpaper: getComputedStyle(document.getElementById("desktop")).backgroundImage.includes("kali-cubes.jpg"),
+    panel: getComputedStyle(document.querySelector(".panel")).backgroundColor,
+  }));
+  check("the desktop as Kali 2026 lays it out: Home, File System, Trash on kali-cubes, under a see-through panel",
+    desktopLook.icons === "Home,File System,Trash" && desktopLook.wallpaper && desktopLook.panel === "rgba(35, 37, 48, 0.8)", JSON.stringify(desktopLook));
 
   await page.click('.panel button[data-open="terminal"]');
   await waitUntil("prompt in terminal 1", promptBack(0), 30);
@@ -532,6 +567,18 @@ try {
   const homeStatus = await page.$eval(".window:not([hidden]) .files-status", (e) => e.textContent);
   check("with nothing selected the statusbar gives folders, files with their size, and free space",
     /^\d+ folders {2}\| {2}\d+ files: [\d.]+ [KMG]iB \([\d,]+ bytes\) {2}\| {2}Free space: [\d.]+ GiB$/.test(homeStatus), homeStatus);
+  // Kali-Dark's location bar: the path from the home folder, with the arrow for the folders above; search finds a file
+  // in a folder below by part of its name, and Esc puts the folder back.
+  const pathButtons = () => page.$$eval(".window.is-active .files-crumbs button", (b) => b.map((x) => x.textContent || "<"));
+  check("the path starts at the home folder, with an arrow for the folders above", (await pathButtons()).join(",") === "<,kali", (await pathButtons()).join(","));
+  await page.click(".window.is-active .files-crumbs-more");
+  check("the arrow shows the folders above", (await pathButtons()).join(",") === "File System,home,kali", (await pathButtons()).join(","));
+  await page.click('.window.is-active [data-go="search"]');
+  await page.keyboard.type("desk-no");
+  await waitUntil("search results", async () => (await fileNames()).includes("desk-note.txt"), 15);
+  check("search finds Desktop/desk-note.txt from the home folder", (await fileNames()).join(",") === "desk-note.txt", (await fileNames()).join(","));
+  await page.keyboard.press("Escape");
+  await waitUntil("the folder back after Esc", async () => (await fileNames()).includes("crlf.txt"), 15);
   // Thunar counts hidden files too, though the view hides them; the home folder has several (.zshrc, .config...).
   const counted = (homeStatus.match(/^(\d+) folders {2}\| {2}(\d+) files/) || []).slice(1).reduce((s, n) => s + Number(n), 0);
   check("the statusbar counts the folder's hidden items as Thunar does", counted > (await fileNames()).length, `${counted} counted, ${(await fileNames()).length} shown`);
@@ -682,6 +729,10 @@ try {
   await page.keyboard.type("sudo sh -c 'touch /etc/not-carried; poweroff'\n");
   await waitUntil("sudo asks for the password", async () => (await termText(0)).includes("[sudo] password for kali"), 30);
   await page.keyboard.type("kali\n");
+  // The session ends at once, black as a VM goes, before the machine is saved (seconds): a desktop left up meanwhile
+  // read as Shut Down doing nothing.
+  await waitUntil("the screen goes black at once", async () => (await visible("halt")) || (await visible("power")), 3);
+  check("poweroff blanks the screen while the machine is saved", (await visible("halt")) || (await visible("power")));
   await waitUntil("sudo poweroff shows the power card", () => visible("power"), 60);
   log("ok   sudo poweroff: saved, back to the power card");
 
@@ -766,7 +817,7 @@ try {
   const n = await paneCount().catch(() => 0);
   for (let i = 0; i < n; i++) log(`terminal ${i + 1}:\n${(await termText(i).catch(() => "")).trimEnd()}`);
   log(`notices: ${await page.$eval("#notices", (e) => e.textContent).catch(() => "")}`);
-  log(`sections: ${await page.evaluate(() => ["power", "grub", "boot", "login", "desktop"].map((id) => `${id}:${!document.getElementById(id).hidden}`).join(" ")).catch(() => "")}, power status "${await page.$eval("#power-status", (e) => e.textContent).catch(() => "")}"`);
+  log(`sections: ${await page.evaluate(() => ["power", "grub", "boot", "halt", "login", "desktop"].map((id) => `${id}:${!document.getElementById(id).hidden}`).join(" ")).catch(() => "")}, power status "${await page.$eval("#power-status", (e) => e.textContent).catch(() => "")}"`);
   log(`dialogs: ${JSON.stringify(await dialogTexts().catch(() => []))}`);
   await page.screenshot({ path: resolve(shots, "failed.png") }).catch(() => {});
 } finally {

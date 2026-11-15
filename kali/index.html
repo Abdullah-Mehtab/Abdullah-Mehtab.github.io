@@ -31,21 +31,24 @@
     <symbol id="i-a11y" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6" /><path d="M5 8.5l7 1.5 7-1.5M12 10v4l-3 6M12 14l3 6" /></symbol>
     <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v8M7.5 7a7 7 0 1 0 9 0" /></symbol>
     <symbol id="i-restart" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4" /></symbol>
+    <!-- Flat Remix's symbolic shapes (Flat-Remix-Blue-Dark, actions/symbolic): filled, not outlined. -->
+    <symbol id="i-home" viewBox="0 0 16 16"><path style="fill:currentColor;stroke:none" d="M 8,1 0.5,9 H 3 v 6 h 3 v -4 h 4 v 4 h 3 V 9 h 2.5 z" /></symbol>
+    <symbol id="i-edit" viewBox="0 0 16 16"><path style="fill:currentColor;stroke:none" d="M 12.778,1.2222 C 12.778,1.2222 12.278,0.72224 11.778,1.2222 L 10,3 13,6 14.778,4.2222 C 15.278,3.7222 14.778,3.2222 14.778,3.2222 Z M 9,4 1,12 V 15 H 4 L 12,7 Z" /></symbol>
+    <symbol id="i-find" viewBox="0 0 16 16"><path style="fill:currentColor;stroke:none" d="M 6.5 1 A 5.5 5.5 0 0 0 1 6.5 A 5.5 5.5 0 0 0 6.5 12 A 5.5 5.5 0 0 0 9.6172 11.031 L 13.279 14.693 A 1 1 0 0 0 14 15 A 1 1 0 0 0 15 14 A 1 1 0 0 0 14.697 13.283 L 11.027 9.6133 A 5.5 5.5 0 0 0 12 6.5 A 5.5 5.5 0 0 0 6.5 1 z M 6.5 3 A 3.5 3.5 0 0 1 10 6.5 A 3.5 3.5 0 0 1 6.5 10 A 3.5 3.5 0 0 1 3 6.5 A 3.5 3.5 0 0 1 6.5 3 z" /></symbol>
+    <symbol id="i-pan-start" viewBox="0 0 16 16"><path style="fill:currentColor;stroke:none" d="M 10 3 L 5 8 L 10 13 L 10 3 z" /></symbol>
   </svg>
 
   <section id="power" class="power">
+    <a class="power-back" href="../index.html">&larr; Back to the portfolio</a>
     <div class="power-card">
       <h1>Kali Linux</h1>
       <p class="power-sub">Log in as <code>kali</code>, password <code>kali</code>.</p>
+      <button id="power-button" type="button"><svg aria-hidden="true"><use href="#i-power" /></svg><span>Power on</span></button>
       <ul class="power-facts">
         <li id="power-size" hidden></li>
-        <li>Your changes are saved in this browser. When the machine is updated, your home folder is kept.</li>
-        <li>Use at your own risk.</li>
+        <li>Saved in this browser</li>
+        <li>Use at your own risk</li>
       </ul>
-      <div class="power-actions">
-        <button id="power-button" type="button">Power on</button>
-        <a href="../index.html">Back to the portfolio</a>
-      </div>
       <p id="power-status" class="power-status" role="status" aria-live="polite"></p>
       <p id="power-reset" class="power-reset" hidden>
         <button id="reset-button" type="button" class="link-button">Reset the machine</button>
@@ -53,18 +56,23 @@
           <button id="reset-yes" type="button" class="link-button">Delete it</button>
           <button id="reset-no" type="button" class="link-button">Keep it</button></span>
       </p>
-      <p class="power-legal">KALI LINUX &trade; is a trademark of OffSec. This page is not affiliated with or endorsed by OffSec.</p>
-      <p class="power-legal">By Abdullah Mehtab. Licences: <a href="vendor/LICENSES.txt" target="_blank">page programs</a>,
-        <a href="icons/LICENSE.txt" target="_blank">icons</a>, <a href="fonts/LICENSE.txt" target="_blank">fonts</a>, and the machine's
+    </div>
+    <footer class="power-foot">
+      <p>KALI LINUX &trade; is a trademark of OffSec. This page is not affiliated with or endorsed by OffSec.</p>
+      <p>By Abdullah Mehtab. Licences: <a href="vendor/LICENSES.txt" target="_blank">page programs</a>,
+        <a href="icons/LICENSE.txt" target="_blank">icons</a>, <a href="backgrounds/LICENSE.txt" target="_blank">wallpapers and window buttons</a>, <a href="fonts/LICENSE.txt" target="_blank">fonts</a>, and the machine's
         <a href="machine/packages.txt" target="_blank">Kali and Debian packages</a> (each licence is in <code>/usr/share/doc</code> inside it;
         sources at <a href="https://http.kali.org/" target="_blank">http.kali.org</a> and <a href="https://snapshot.debian.org/" target="_blank">snapshot.debian.org</a>).</p>
-    </div>
+    </footer>
   </section>
 
   <section id="grub" class="grub" hidden>
     <ul id="grub-entries" class="grub-menu"></ul>
     <p id="grub-countdown" class="grub-countdown"></p>
   </section>
+
+  <!-- Between the end of the session and the machine going off or restarting: a black screen, as a VM shows. -->
+  <section id="halt" class="halt" hidden></section>
 
   <section id="boot" class="boot" hidden>
     <div class="boot-dots" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -94,16 +102,19 @@
       <p></p>
       <div class="dialog-buttons"><button type="button" class="secondary" data-answer="no">Cancel</button><button type="button" data-answer="yes"></button></div>
     </div>
-    <form id="login-form" class="login-box" autocomplete="off">
-      <div class="login-avatar" aria-hidden="true"></div>
-      <select id="login-user" aria-label="User">
-        <option value="kali">kali</option>
-        <option value="">Other...</option>
-      </select>
-      <input id="login-other" type="text" placeholder="Username" spellcheck="false" autocapitalize="off" hidden>
-      <input id="login-pass" type="password" placeholder="Password" aria-label="Password" autocomplete="off">
-      <p id="login-error" class="login-error" role="alert"></p>
-      <button id="login-button" type="submit">Log In</button>
+    <form id="login-form" class="login-card" autocomplete="off">
+      <div class="login-main">
+        <div class="login-avatar" aria-hidden="true"></div>
+        <div class="login-fields">
+          <input id="login-user" type="text" placeholder="Enter your username" aria-label="Username" spellcheck="false" autocapitalize="off" autocomplete="off">
+          <input id="login-pass" type="password" placeholder="Enter your password" aria-label="Password" autocomplete="off">
+          <p id="login-error" class="login-error" role="alert"></p>
+        </div>
+      </div>
+      <div class="login-actions">
+        <button id="login-cancel" type="button">Cancel</button>
+        <button id="login-button" type="submit">Log In</button>
+      </div>
     </form>
   </section>
 
@@ -137,8 +148,8 @@
       </span>
       <button id="clock" class="clock" type="button" aria-haspopup="true" aria-expanded="false"></button>
       <span class="panel-sep" aria-hidden="true"></span>
-      <button class="panel-icon" type="button" data-open="lock" title="Lock Screen"><img src="icons/system-lock-screen.svg" alt=""></button>
-      <button class="panel-icon" type="button" data-open="logout" title="Log Out..."><img src="icons/system-log-out.svg" alt=""></button>
+      <button class="panel-icon" type="button" data-open="lock" title="Lock Screen"><img src="icons/system-lock-screen-symbolic.svg" alt=""></button>
+      <button class="panel-icon" type="button" data-open="logout" title="Log Out..."><img src="icons/system-log-out-symbolic.svg" alt=""></button>
     </header>
 
     <div id="menu" class="menu whisker" hidden>
@@ -158,9 +169,9 @@
     <div id="context-menu" class="menu context-menu" hidden></div>
 
     <div class="icons">
-      <button type="button" class="icon" data-dblopen="trash"><img src="icons/user-trash.svg" alt=""><span>Trash</span></button>
-      <button type="button" class="icon" data-dblopen="root"><img src="icons/drive-harddisk.svg" alt=""><span>File System</span></button>
       <button type="button" class="icon" data-dblopen="home"><img src="icons/user-home.svg" alt=""><span>Home</span></button>
+      <button type="button" class="icon" data-dblopen="root"><img class="icon-on-dark" src="icons/drive-harddisk.svg" alt=""><span>File System</span></button>
+      <button type="button" class="icon" data-dblopen="trash"><img src="icons/user-trash.svg" alt=""><span>Trash</span></button>
       <div id="desktop-files" class="desktop-files"></div>
     </div>
 

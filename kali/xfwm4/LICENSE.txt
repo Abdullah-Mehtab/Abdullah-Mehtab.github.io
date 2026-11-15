@@ -1,0 +1,3 @@
+Kali-Dark's xfwm4 title bar buttons from kali-themes, https://gitlab.com/kalilinux/packages/kali-themes, copyright
+Offensive Security (OffSec), licensed under the GNU General Public License v3 or later; the licence text and how these
+files are made from their source are in ../backgrounds/LICENSE.txt.

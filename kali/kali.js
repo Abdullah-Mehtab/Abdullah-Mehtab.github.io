@@ -56,6 +56,8 @@
   let bootTimer = null;
   // Set from a restart request until the restarted machine's multiplexer reports ready.
   let rebooting = false;
+  // A shutdown or restart under way (the screen is black while the machine is saved), so a second one waits its turn.
+  let stopping = false;
   let lastSelection = "";
   const terminals = new Map();
   const windows = new Map();
@@ -80,7 +82,7 @@
   }
 
   function show(sectionId) {
-    for (const id of ["power", "grub", "boot", "login", "desktop"]) $(id).hidden = id !== sectionId;
+    for (const id of ["power", "grub", "boot", "halt", "login", "desktop"]) $(id).hidden = id !== sectionId;
   }
 
   // Storage: one IndexedDB record, the visitor's machine gzip compressed, with the build it came from.
@@ -468,18 +470,31 @@
     show("login");
     $("login-error").textContent = "";
     $("login-pass").value = "";
-    $("login-user").value = "kali";
-    $("login-user").disabled = lock;
-    $("login-other").hidden = true;
+    // Kali's greeter lists no users (greeter-hide-users): the name is typed. Unlocking keeps the session's user.
+    $("login-user").value = lock ? "kali" : "";
+    $("login-user").readOnly = lock;
     $("login-button").disabled = false;
     $("login-button").textContent = lock ? "Unlock" : "Log In";
-    $("login-pass").focus();
+    $(lock ? "login-pass" : "login-user").focus();
+  }
+
+  // Cancel, as the greeter's: starts the prompt over (an unlock keeps its user).
+  function cancelLogin() {
+    $("login-error").textContent = "";
+    $("login-pass").value = "";
+    if (!locked) $("login-user").value = "";
+    $(locked ? "login-pass" : "login-user").focus();
   }
 
   async function logIn(event) {
     event.preventDefault();
     if ($("login-button").disabled) return;
-    const user = $("login-user").value || $("login-other").value.trim();
+    const user = $("login-user").value.trim();
+    // Enter on the name moves to the password, as the greeter asks for it after the name.
+    if (document.activeElement === $("login-user") && user && !$("login-pass").value) {
+      $("login-pass").focus();
+      return;
+    }
     $("login-button").disabled = true;
     $("login-error").textContent = "";
     const answer = user ? await mux.checkPassword(user, $("login-pass").value) : "Failed to authenticate";
@@ -552,7 +567,8 @@
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       history.forEach((value, i) => {
         const h = Math.round(value * (canvas.height - 2));
-        ctx.fillStyle = value > 0.6 ? "#49aee6" : "#367bf0";
+        // Kali's cpugraph draws in one colour, the theme's selected blue (sampled from Kali 2026's panel: #267cff).
+        ctx.fillStyle = "#2977ff";
         ctx.fillRect(i * 2, canvas.height - 1 - h, 1, h);
       });
     }, 1000);
@@ -634,9 +650,9 @@
     const bar = document.createElement("div");
     bar.className = "titlebar";
     bar.innerHTML = `<img src="${icon(iconName)}" alt=""><h2></h2><div class="titlebar-buttons">
-      ${dialog ? "" : `<button type="button" class="min" aria-label="Minimise">${svgUse("min")}</button>
-      <button type="button" class="max" aria-label="Maximise">${svgUse("max")}</button>`}
-      <button type="button" class="close" aria-label="Close">${svgUse("close")}</button></div>`;
+      ${dialog ? "" : `<button type="button" class="min" aria-label="Minimise"></button>
+      <button type="button" class="max" aria-label="Maximise"></button>`}
+      <button type="button" class="close" aria-label="Close"></button></div>`;
     bar.querySelector("h2").textContent = title;
     el.append(bar);
     if (menubar) el.append(menubar);
@@ -1757,6 +1773,8 @@
   // Thunar's settings belong to the program, not to a window: every file manager window shares them. Defaults from
   // thunar-preferences.c: icon view, sorted by name with folders first, statusbar, menubar and side pane shown, the
   // path as buttons (Kali's thunar.xml), hidden files not shown.
+  // Thunar's search stops adding results at this many, so a search from / stays quick.
+  const SEARCH_RESULTS = 1000;
   const thunarPrefs = { view: "icon", zoom: { icon: 3, list: 1, compact: 1 }, sortBy: "name", descending: false, showHidden: false,
     statusbar: true, menubar: true, sidePane: true, textLocation: false };
   const ZOOM_SIZES = [16, 24, 32, 48, 64, 96, 128];
@@ -1792,8 +1810,14 @@
         <button type="button" data-go="back" aria-label="Back">${svgUse("back")}</button>
         <button type="button" data-go="forward" aria-label="Forward">${svgUse("forward")}</button>
         <button type="button" data-go="up" aria-label="Open the parent folder">${svgUse("up")}</button>
-        <div class="files-crumbs"></div>
-        <input class="files-location" type="text" spellcheck="false" aria-label="Location" hidden>
+        <button type="button" data-go="home" aria-label="Go to the home folder">${svgUse("home")}</button>
+        <div class="files-pathbar">
+          <div class="files-crumbs"></div>
+          <input class="files-location" type="text" spellcheck="false" aria-label="Location" hidden>
+          <input class="files-search" type="search" spellcheck="false" placeholder="Search for files..." aria-label="Search for files" hidden>
+          <button type="button" class="files-edit" data-go="edit" aria-label="Toggle location bar">${svgUse("edit")}</button>
+        </div>
+        <button type="button" data-go="search" aria-label="Search for files">${svgUse("find")}</button>
       </div>
       <div class="files-main"><div class="files-places"></div><div class="files-grid" role="listbox" aria-multiselectable="true" tabindex="0"></div></div>
       <div class="files-status"></div>`;
@@ -1802,6 +1826,12 @@
     const grid = root.querySelector(".files-grid");
     const crumbs = root.querySelector(".files-crumbs");
     const location = root.querySelector(".files-location");
+    const searchBox = root.querySelector(".files-search");
+    // Thunar 4.20's search: names under the folder in view that contain the words typed, at any depth.
+    let searchTerm = "";
+    // GTK's path bar treats the home folder as the start of the path when inside it; the arrow before it shows the
+    // folders above, until the next folder is opened.
+    let showAbove = false;
     const status = root.querySelector(".files-status");
     const history = [];
     let index = -1;
@@ -1897,11 +1927,23 @@
       crumbs.textContent = "";
       const parts = path === "/" ? [] : path.slice(1).split("/");
       // The Trash is its own location (trash:///) in Thunar, not the folder that holds it.
-      const stops = path === TRASH ? [["Trash", TRASH]] : [["File System", "/"], ...parts.map((part, i) => [part, `/${parts.slice(0, i + 1).join("/")}`])];
+      let stops = path === TRASH ? [["Trash", TRASH]] : [["File System", "/"], ...parts.map((part, i) => [part, `/${parts.slice(0, i + 1).join("/")}`])];
+      const underHome = path === HOME || path.startsWith(`${HOME}/`);
+      if (underHome && !showAbove) {
+        stops = stops.filter(([, target]) => target === HOME || target.startsWith(`${HOME}/`));
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "files-crumbs-more";
+        more.setAttribute("aria-label", "Show the folders above");
+        more.innerHTML = svgUse("pan-start");
+        more.addEventListener("click", () => { showAbove = true; drawCrumbs(current()); });
+        crumbs.append(more);
+      }
       for (const [label, target] of stops) {
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = label;
+        if (target === HOME) button.innerHTML = svgUse("home");
+        button.append(document.createTextNode(label));
         button.classList.toggle("is-current", target === path);
         button.addEventListener("click", () => go(target));
         crumbs.append(button);
@@ -2007,9 +2049,10 @@
       grid.style.setProperty("--icon", `${size}px`);
       // Folders first (misc-folders-first), each group in the order chosen in View > Arrange Items.
       const order = (a, b) => (thunarPrefs.descending ? -1 : 1) * SORTERS[thunarPrefs.sortBy](a, b);
-      entries = (exists(path) ? listDir(path, thunarPrefs.showHidden) : []).map(describe)
+      entries = (searchTerm ? searchUnder(path, searchTerm) : exists(path) ? listDir(path, thunarPrefs.showHidden) : []).map(describe)
         .sort((a, b) => (a.isDir === b.isDir ? order(a, b) : a.isDir ? -1 : 1));
-      everything = thunarPrefs.showHidden ? entries : exists(path) ? listDir(path, true) : [];
+      // While searching, the statusbar counts what was found.
+      everything = thunarPrefs.showHidden || searchTerm ? entries : exists(path) ? listDir(path, true) : [];
       selected = new Set([...selected].filter((p) => entries.some((e) => e.path === p)));
       if (thunarPrefs.view === "list") {
         const head = document.createElement("div");
@@ -2089,8 +2132,45 @@
       selected = new Set();
       anchor = -1;
       cursor = -1;
+      showAbove = false;
+      if (searchTerm) endSearch(false);
       render(found.path);
     }
+
+    function searchUnder(folder, term) {
+      const words = term.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = [];
+      const walk = (dir, depth) => {
+        if (found.length >= SEARCH_RESULTS || depth > 24 || ["/proc", "/sys", "/dev", "/run"].includes(dir)) return;
+        for (const entry of listDir(dir, thunarPrefs.showHidden)) {
+          if (words.every((w) => entry.name.toLowerCase().includes(w))) found.push(entry);
+          if (found.length >= SEARCH_RESULTS) return;
+          const own = lookUp(entry.path);
+          if (entry.isDir && own && (emulator.fs9p.GetInode(emulator.fs9p.SearchPath(entry.path).id).mode & S_IFMT) === S_IFDIR) walk(entry.path, depth + 1);
+        }
+      };
+      walk(folder, 0);
+      return found;
+    }
+    function startSearch() {
+      crumbs.hidden = true;
+      location.hidden = true;
+      searchBox.hidden = false;
+      searchBox.focus();
+      searchBox.select();
+    }
+    function endSearch(redraw = true) {
+      searchTerm = "";
+      searchBox.value = "";
+      searchBox.hidden = true;
+      closeLocation();
+      if (redraw) render(current());
+    }
+    searchBox.addEventListener("input", () => { searchTerm = searchBox.value.trim(); render(current()); });
+    searchBox.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.stopPropagation(); endSearch(); grid.focus(); }
+      if (event.key === "Enter") { event.preventDefault(); grid.focus(); }
+    });
 
     const back = () => { if (index > 0) { index -= 1; selected = new Set(); render(history[index]); } };
     const forward = () => { if (index < history.length - 1) { index += 1; selected = new Set(); render(history[index]); } };
@@ -2185,6 +2265,9 @@
       if (button.dataset.go === "back") back();
       if (button.dataset.go === "forward") forward();
       if (button.dataset.go === "up") up();
+      if (button.dataset.go === "home") go(HOME);
+      if (button.dataset.go === "edit") { if (location.hidden) editLocation(); else { closeLocation(); grid.focus(); } }
+      if (button.dataset.go === "search") { if (searchBox.hidden) startSearch(); else { endSearch(); grid.focus(); } }
     });
     grid.addEventListener("click", (event) => {
       if (event.target === grid) unselectAll();
@@ -4034,10 +4117,16 @@
     else shutDown();
   }
 
-  // poweroff, shutdown or systemctl poweroff inside the machine: save, then the machine is off.
+  // poweroff, shutdown or systemctl poweroff inside the machine: the session ends at once and the screen goes black,
+  // as a VM's does, then the machine is saved and is off. Saving takes seconds (more on a slow computer); with the
+  // desktop still up meanwhile, Shut Down looked as if it had done nothing.
   async function shutDown() {
-    const saved = await save();
+    if (stopping) return;
+    stopping = true;
     closeAllWindows();
+    show("halt");
+    const saved = await save();
+    stopping = false;
     clearInterval(cpuTimer);
     cpuTimer = null;
     loaded = false;
@@ -4052,10 +4141,14 @@
   // reboot inside the machine (or Restart on the panel or greeter): save what is there, then the machine really
   // restarts (kexec in kali-term-mux) while GRUB shows; the login comes back when the restarted machine reports ready.
   async function rebootMachine() {
-    if (rebooting) return;
-    if (!(await save())) notifyLater(`${lastSaveError} The changes made before the restart may be lost.`);
-    rebooting = true;
+    if (rebooting || stopping) return;
+    stopping = true;
+    // As with Shut Down: black at once, then the save, then GRUB.
     closeAllWindows();
+    show("halt");
+    if (!(await save())) notifyLater(`${lastSaveError} The changes made before the restart may be lost.`);
+    stopping = false;
+    rebooting = true;
     showGrub();
     clearTimeout(bootTimer);
     bootTimer = setTimeout(() => { if (rebooting) bootFailed("The machine did not restart."); }, BOOT_STALL_MS * 2);
@@ -4306,10 +4399,7 @@
     restartMachine(true);
   });
   $("login-form").addEventListener("submit", logIn);
-  $("login-user").addEventListener("change", () => {
-    $("login-other").hidden = $("login-user").value !== "";
-    if (!$("login-other").hidden) $("login-other").focus();
-  });
+  $("login-cancel").addEventListener("click", cancelLogin);
   $("menu-button").addEventListener("click", (event) => { event.stopPropagation(); togglePopup("menu", "menu-button"); });
   $("places-button").addEventListener("click", (event) => { event.stopPropagation(); togglePopup("places-menu", "places-button"); });
   $("terminal-arrow").addEventListener("click", (event) => {
@@ -4397,7 +4487,7 @@
         setStatus("This machine was updated since your last visit. Power on starts the new machine with the files from your home folder; other changes are not kept.");
       }
       // What a first visit downloads at power-on, measured by the build; files read later come on demand.
-      $("power-size").textContent = `About ${mib(loadedManifest.downloadBytes || loadedManifest.stateBytes)} to download.`;
+      $("power-size").textContent = `About ${mib(loadedManifest.downloadBytes || loadedManifest.stateBytes)} to download`;
       $("power-size").hidden = false;
     })
     .catch(() => setStatus("Part of the machine could not be downloaded. Reload the page to try again.", true));
