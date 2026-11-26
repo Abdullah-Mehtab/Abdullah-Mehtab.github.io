@@ -5,7 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SUSPENSION_REST_LENGTH, SUSPENSION_TRAVEL, VehicleController, WHEEL_OFFSETS, WHEEL_RADIUS } from '../physics/VehicleController.js';
 import { WORLD_HALF_SIZE, zonePresentation } from '../world/worldData.js';
 import { mergeStaticMeshesInGroup } from '../world/StaticBatching.js';
-import { applyEveningShading } from '../world/EveningLight.js';
+import { applyEveningShading, EVENING } from '../world/EveningLight.js';
 import sabreTurboModelUrl from '../../assets/models/vehicles/sabre-turbo.glb?url';
 
 // Where the wheels sit in their arches with the car standing still, as a height in the model, and the body offset
@@ -13,6 +13,20 @@ import sabreTurboModelUrl from '../../assets/models/vehicles/sabre-turbo.glb?url
 // the suspension settles at under the car's weight.
 const WHEEL_STANCE = { standing: 0.25, bodyOffset: -0.873 };
 const UP = new THREE.Vector3(0, 1, 0);
+// The car's lamp lenses by material name: their colour, and how many times brighter than white they are when lit.
+const LAMP_MATERIALS = {
+  warm_round_headlight_glass: { colour: new THREE.Color(0xffe2b0), brightness: 3.6 },
+  flush_red_tail_lamp: { colour: new THREE.Color(0xff2412), brightness: 1.8 },
+  flush_amber_marker_lamp: { colour: new THREE.Color(0xff8a1c), brightness: 2.2 }
+};
+// The tail lamps go this much brighter than white while the brakes are on.
+const TAIL_LAMP_BRAKING_BRIGHTNESS = 6;
+// A lamp that is switched off shows this much of its colour.
+const LAMP_OFF_BRIGHTNESS = 0.3;
+// The headlight beam is one lamp for both headlights. It sits above the car and points down at the road ahead,
+// not out of the lenses: a lamp at lens height meets the ground at so flat an angle that the metre in front of
+// the bumper burns white while the road further on stays dark.
+const HEADLIGHT_BEAM = { from: [0, 4.6, 1.5], at: [0, -0.9, 17], strength: 200, reach: 48, halfAngle: 0.4, softEdge: 1, fade: 1 };
 const START = new THREE.Vector3(...zonePresentation.landing.respawn.position);
 // Height of the car model's origin below the centre of its physics body. It sets how low the body sits on its
 // wheels when the car stands still.
@@ -194,12 +208,11 @@ export class Vehicle {
     this.brakeLights = [];
     this.reverseLights = [];
     this.boostLights = [];
-    for (const x of [-0.62, 0.62]) {
-      const light = new THREE.SpotLight(0xfff0c4, 4.8, 26, Math.PI / 10, 0.45, 1.6);
-      light.position.set(x, 0.78 + LIGHT_Y_OFFSET, 2.86);
-      light.target.position.set(x, 0.32 + LIGHT_Y_OFFSET, 10);
-      this.group.add(light, light.target);
-    }
+    this.headlightsOn = true;
+    this.headlightBeam = new THREE.SpotLight(EVENING.lamp, HEADLIGHT_BEAM.strength, HEADLIGHT_BEAM.reach, HEADLIGHT_BEAM.halfAngle, HEADLIGHT_BEAM.softEdge, HEADLIGHT_BEAM.fade);
+    this.headlightBeam.position.set(...HEADLIGHT_BEAM.from);
+    this.headlightBeam.target.position.set(...HEADLIGHT_BEAM.at);
+    this.group.add(this.headlightBeam, this.headlightBeam.target);
     for (const x of [-0.64, 0.64]) {
       const brake = new THREE.PointLight(0xff2b20, 0.35, 7, 2);
       brake.position.set(x, 0.58 + LIGHT_Y_OFFSET, -2.62);
@@ -241,9 +254,7 @@ export class Vehicle {
       { id: 'reverse-left', type: 'reverse', color: 0xdff7ff, position: [-0.38, 0.5 + LIGHT_Y_OFFSET, -2.67], scale: [0.11, 0.075, 1], rotationY: Math.PI },
       { id: 'reverse-right', type: 'reverse', color: 0xdff7ff, position: [0.38, 0.5 + LIGHT_Y_OFFSET, -2.67], scale: [0.11, 0.075, 1], rotationY: Math.PI },
       { id: 'boost-left', type: 'boost', color: 0xff8c3a, position: [-0.42, 0.3 + LIGHT_Y_OFFSET, -2.9], scale: [0.16, 0.16, 1], rotationY: Math.PI },
-      { id: 'boost-right', type: 'boost', color: 0xff8c3a, position: [0.42, 0.3 + LIGHT_Y_OFFSET, -2.9], scale: [0.16, 0.16, 1], rotationY: Math.PI },
-      { id: 'headlight-pool-left', type: 'headlightPool', color: 0x4a3d27, position: [-0.5, -0.79, 5.25], scale: [0.68, 3.25, 1], rotationX: -Math.PI / 2 },
-      { id: 'headlight-pool-right', type: 'headlightPool', color: 0x4a3d27, position: [0.5, -0.79, 5.25], scale: [0.68, 3.25, 1], rotationX: -Math.PI / 2 }
+      { id: 'boost-right', type: 'boost', color: 0xff8c3a, position: [0.42, 0.3 + LIGHT_Y_OFFSET, -2.9], scale: [0.16, 0.16, 1], rotationY: Math.PI }
     ];
     this.lightGlowMesh = new THREE.InstancedMesh(glowGeometry, glowMaterial, this.lightGlowSpecs.length);
     this.lightGlowMesh.name = 'VehicleVisibleLightGlows';
@@ -331,6 +342,7 @@ export class Vehicle {
 
   installVehicleModel(model) {
     this.modelRoot.clear();
+    this.lampMaterials = {};
     model.name = 'VehicleModel_SabreTurboGLB';
     const materialCache = new Map();
     model.traverse((object) => {
@@ -338,7 +350,10 @@ export class Vehicle {
         object.castShadow = true;
         object.receiveShadow = false;
         object.material = prepareVehicleMaterial(object.material, materialCache, object.name);
-        for (const material of [object.material].flat()) applyEveningShading(material);
+        for (const material of [object.material].flat()) {
+          if (material.name in LAMP_MATERIALS) this.lampMaterials[material.name] = material;
+          else applyEveningShading(material);
+        }
         if (object.material?.transparent) object.renderOrder = 7;
       }
     });
@@ -397,11 +412,8 @@ export class Vehicle {
         this.audio.click(480);
       }
     }
-    if (input.consume('honk')) {
-      this.audio.click(320);
-      this.body.applyImpulse({ x: 0, y: 1.8 * this.body.mass(), z: 0 }, true);
-    }
     if (input.consume('respawn')) this.respawn();
+    if (input.consume('lights')) this.toggleHeadlights();
 
     this.applySurfaceDrag(surface, dt);
     this.trackDistance();
@@ -413,7 +425,9 @@ export class Vehicle {
     if (state.burnout) this.spawnRearSmoke(true, surface);
     if (state.wheelie && this.controller.speed > 4) this.spawnRearSmoke(false, surface);
     if (state.boost && this.controller.speed > 8) this.spawnBoostFlame();
-    if (this.controller.speed > 10 || (state.handbrake && this.controller.speed > 4)) this.spawnTrail(state.boost, state.handbrake, surface);
+    // No dust trail in water: the sea draws its own wake and spray there.
+    const inWater = getSurfaceEffectId(surface) === 'water';
+    if (!inWater && (this.controller.speed > 10 || (state.handbrake && this.controller.speed > 4))) this.spawnTrail(state.boost, state.handbrake, surface);
     this.updateSurfaceDust(dt, surface);
   }
 
@@ -667,6 +681,14 @@ export class Vehicle {
   updateVehicleLights(input, state) {
     const braking = input.actions.brake || input.actions.handbrake || (input.actions.backward && this.controller.localSpeed > 1);
     const reversing = input.actions.backward && this.controller.localSpeed < -0.5;
+    // The tail lamps come on with the headlights, and show the brakes whether or not the headlights are on.
+    for (const [name, material] of Object.entries(this.lampMaterials || {})) {
+      const lamp = LAMP_MATERIALS[name];
+      let brightness = this.headlightsOn ? lamp.brightness : LAMP_OFF_BRIGHTNESS;
+      if (name === 'flush_red_tail_lamp' && braking) brightness = TAIL_LAMP_BRAKING_BRIGHTNESS;
+      material.color.copy(lamp.colour).multiplyScalar(brightness);
+    }
+    this.headlightBeam.intensity = this.headlightsOn ? HEADLIGHT_BEAM.strength : 0;
     for (const light of this.brakeLights) {
       light.intensity = braking ? 2.2 : state.burnout ? 1.1 : 0.35;
       light.distance = braking ? 10 : 6;
@@ -686,32 +708,25 @@ export class Vehicle {
     });
   }
 
+  toggleHeadlights() {
+    this.headlightsOn = !this.headlightsOn;
+    this.audio?.click?.(this.headlightsOn ? 620 : 420);
+    return this.headlightsOn;
+  }
+
   writeVisibleLightGlows({ braking, reversing, boost, wheelie, burnout }) {
     if (!this.lightGlowMesh) return;
     const now = performance.now() * 0.001;
     const pulse = 1 + Math.sin(now * 18) * 0.08;
-    let visibleLensInstances = 0;
-    const visibleByType = {
-      headlight: 0,
-      brake: 0,
-      reverse: 0,
-      boost: 0,
-      headlightPool: 0
-    };
     const scaleByType = {
-      brake: braking ? 1 : burnout ? 0.56 : 0.34,
+      headlight: this.headlightsOn ? 1 : 0,
+      brake: braking ? 1 : burnout ? 0.56 : this.headlightsOn ? 0.34 : 0,
       reverse: reversing ? 1 : 0,
-      boost: boost ? 1.18 * pulse : wheelie ? 0.62 * pulse : 0,
-      headlightPool: boost ? 0.58 * pulse : wheelie ? 0.38 * pulse : 0
+      boost: boost ? 1.18 * pulse : wheelie ? 0.62 * pulse : 0
     };
 
     this.lightGlowSpecs.forEach((spec, index) => {
-      const amount = spec.type === 'headlight' ? 1 : scaleByType[spec.type] || 0;
-      if (amount > 0.05) {
-        if (spec.type !== 'headlightPool') visibleLensInstances += 1;
-        visibleByType[spec.type] += 1;
-      }
-      this.writeLightInstance(this.lightGlowMesh, index, spec, amount);
+      this.writeLightInstance(this.lightGlowMesh, index, spec, scaleByType[spec.type] || 0);
     });
     this.lightGlowMesh.instanceMatrix.needsUpdate = true;
   }
@@ -1080,7 +1095,10 @@ function prepareVehicleMaterial(material, cache, objectName = '') {
   if (cache.has(cacheKey)) return cache.get(cacheKey);
 
   let next = material;
-  if (name.includes('metallic_paint') || name.includes('cabin_paint')) {
+  if (name in LAMP_MATERIALS) {
+    // A lamp is a surface brighter than white, so it glows through the bloom pass and is not dimmed by shade.
+    next = new THREE.MeshBasicMaterial({ name, color: LAMP_MATERIALS[name].colour.clone().multiplyScalar(LAMP_MATERIALS[name].brightness) });
+  } else if (name.includes('metallic_paint') || name.includes('cabin_paint')) {
     const isCabin = name.includes('cabin');
     next = new THREE.MeshPhysicalMaterial({
       name,

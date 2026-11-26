@@ -1,18 +1,25 @@
 // ABOUTME: Stands the street lamps from the island model along the roads and makes their lanterns glow.
-// ABOUTME: A lantern is a surface brighter than white, which bloom turns into glow. A car that hits a lamp knocks it over.
+// ABOUTME: A lantern is a surface brighter than white, which bloom turns into glow. A car that hits a lamp at speed knocks it over.
 import * as THREE from 'three';
 import { applyEveningShading, EVENING } from './EveningLight.js';
 
 // How many times brighter than white a lit lantern is. Anything above 1 blooms.
 const LANTERN_BRIGHTNESS = 5.5;
 const POOL_RADIUS = 7.5;
-// The post is this thick and this tall for collision, matching the model. It is light, so a car that hits it
-// knocks it flat and drives on instead of stopping dead against it.
-const POST_RADIUS = 0.11;
-const POST_HEIGHT = 4.3;
-const POST_DENSITY = 0.35;
-// A lamp leaning further than this, as the cosine of its lean, has been knocked over and stops lighting the ground.
-const UPRIGHT_ENOUGH = 0.9;
+// The post and its arm for collision, matching the model. Together they weigh about a sixteenth of the car, so
+// a hit costs the car a little speed and sends the lamp over, not into the sky.
+const POST = { height: 4.15, radius: 0.11, weight: 1.0 };
+const ARM = { center: [0, 4.02, 0.9], halfSize: [0.25, 0.1, 0.9], weight: 0.35 };
+// A car going slower than this, in metres a second, is stopped by a lamp like by any post. Faster, the lamp
+// breaks off its foot.
+const BREAKAWAY_SPEED = 8;
+// How close the car's middle comes to a post before its nose can touch it, and how much further ahead a fast car
+// is looked for, in seconds of travel.
+const CAR_REACH = 3.6;
+const LOOK_AHEAD = 0.15;
+// A let-go post moving faster than this, in metres or radians a second, has been hit.
+const HIT_SPEED = 1.5;
+const DARK_GLASS = new THREE.Color(0x2a2620);
 
 export class Lamps {
   constructor(world) {
@@ -44,7 +51,7 @@ export class Lamps {
     this.meshes = parts.map((part) => {
       const isGlass = part.material.name === 'lamp_glass';
       const material = isGlass
-        ? new THREE.MeshBasicMaterial({ color: EVENING.lamp.clone().multiplyScalar(LANTERN_BRIGHTNESS) })
+        ? new THREE.MeshBasicMaterial({ color: 0xffffff })
         : applyEveningShading(new THREE.MeshLambertMaterial({ color: part.material.color.clone() }));
       material.name = part.material.name;
       // The part keeps its place inside the lamp, so the geometry is moved into the lamp's own space once.
@@ -52,10 +59,12 @@ export class Lamps {
       const mesh = new THREE.InstancedMesh(geometry, material, count);
       mesh.name = `lamp_${isGlass ? 'lanterns' : 'posts'}`;
       mesh.castShadow = !isGlass;
+      if (isGlass) this.lanterns = mesh;
       this.group.add(mesh);
       return mesh;
     });
     const meshes = this.meshes;
+    this.litGlass = EVENING.lamp.clone().multiplyScalar(LANTERN_BRIGHTNESS);
 
     const pools = new THREE.InstancedMesh(
       new THREE.PlaneGeometry(POOL_RADIUS * 2, POOL_RADIUS * 2).rotateX(-Math.PI / 2),
@@ -85,19 +94,19 @@ export class Lamps {
       dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
       for (const mesh of meshes) mesh.setMatrixAt(index, dummy.matrix);
+      this.lanterns.setColorAt(index, this.litGlass);
       // The pool of light lies under the lantern, which hangs out over the road from the post.
       dummy.position.set(x + Math.sin(yaw) * 1.5, ground + 0.02, z + Math.cos(yaw) * 1.5);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       pools.setMatrixAt(index, dummy.matrix);
-      const body = this.world.physics.createLooseCylinder([x, ground, z], POST_HEIGHT, POST_RADIUS, {
+      const body = this.world.physics.createBreakawayPost([x, ground, z], yaw, POST, ARM, {
         debugName: `lamp_post_${index}`,
-        visualName: 'lamp_posts',
-        density: POST_DENSITY
+        visualName: 'lamp_posts'
       });
-      body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), false);
-      this.lamps.push({ body, lit: true });
+      this.lamps.push({ body, x, z, foot: { x, y: ground, z }, turn: body.rotation(), standing: true, loose: false });
     }
+    this.lanterns.instanceColor.needsUpdate = true;
     for (const mesh of [...meshes, pools]) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
@@ -107,10 +116,42 @@ export class Lamps {
     this.world.scene.add(this.group);
   }
 
-  // Lamps that have been hit are drawn where the physics has them. One that has gone over loses its pool of light.
-  update() {
+  wasHit(body) {
+    const velocity = body.linvel();
+    const spin = body.angvel();
+    return Math.hypot(velocity.x, velocity.y, velocity.z) > HIT_SPEED || Math.hypot(spin.x, spin.y, spin.z) > HIT_SPEED;
+  }
+
+  // A standing lamp is fixed in the ground, and let go only while a car is coming at it fast enough to break it
+  // off. One that has been hit is drawn where the physics has it, goes dark and loses its pool of light.
+  update(vehicle) {
+    const car = vehicle?.body ? vehicle.body.translation() : null;
+    const velocity = car ? vehicle.body.linvel() : null;
+    const speed = car ? Math.hypot(velocity.x, velocity.z) : 0;
+    const reach = CAR_REACH + speed * LOOK_AHEAD;
     let moved = false;
     this.lamps.forEach((lamp, index) => {
+      if (lamp.standing) {
+        if (!lamp.loose || !this.wasHit(lamp.body)) {
+          const coming = Boolean(car) && speed > BREAKAWAY_SPEED && Math.hypot(car.x - lamp.x, car.z - lamp.z) < reach;
+          if (coming === lamp.loose) return;
+          if (!coming) {
+            // The car went by without touching it, so it is fixed again exactly where it stood.
+            lamp.body.setTranslation(lamp.foot, false);
+            lamp.body.setRotation(lamp.turn, false);
+          }
+          this.world.physics.setPostLoose(lamp.body, coming);
+          lamp.loose = coming;
+          return;
+        }
+        lamp.standing = false;
+        this.lanterns.setColorAt(index, DARK_GLASS);
+        this.lanterns.instanceColor.needsUpdate = true;
+        this.dummy.scale.setScalar(0);
+        this.dummy.updateMatrix();
+        this.pools.setMatrixAt(index, this.dummy.matrix);
+        this.pools.instanceMatrix.needsUpdate = true;
+      }
       if (lamp.body.isSleeping()) return;
       const position = lamp.body.translation();
       const rotation = lamp.body.rotation();
@@ -120,15 +161,6 @@ export class Lamps {
       this.dummy.updateMatrix();
       for (const mesh of this.meshes) mesh.setMatrixAt(index, this.dummy.matrix);
       moved = true;
-      // How upright the post still is: 1 standing, 0 lying flat.
-      const upright = 1 - 2 * (rotation.x * rotation.x + rotation.z * rotation.z);
-      if (lamp.lit && upright < UPRIGHT_ENOUGH) {
-        lamp.lit = false;
-        this.dummy.scale.setScalar(0);
-        this.dummy.updateMatrix();
-        this.pools.setMatrixAt(index, this.dummy.matrix);
-        this.pools.instanceMatrix.needsUpdate = true;
-      }
     });
     if (moved) for (const mesh of this.meshes) mesh.instanceMatrix.needsUpdate = true;
   }

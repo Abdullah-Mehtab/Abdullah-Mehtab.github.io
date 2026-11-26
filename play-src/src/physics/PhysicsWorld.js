@@ -34,33 +34,51 @@ export class PhysicsWorld {
     return body;
   }
 
-  // An upright cylinder that stands until something hits it, then falls and rolls. Its origin is the middle of its
-  // foot, so whatever is drawn for it can simply copy its position and rotation.
-  createLooseCylinder(foot, height, radius, options = {}) {
-    const bodyDesc = this.RAPIER.RigidBodyDesc.dynamic()
+  // A post with an arm at its top, fixed in the ground until releasePost lets it go. Its origin is the middle of
+  // its foot, so whatever is drawn for it can simply copy its position and rotation. The weights are in the same
+  // units as the car's, which is about 21.
+  createBreakawayPost(foot, yaw, post, arm, options = {}) {
+    const bodyDesc = this.RAPIER.RigidBodyDesc.fixed()
       .setTranslation(foot[0], foot[1], foot[2])
-      .setLinearDamping(0.4)
-      .setAngularDamping(0.6);
+      .setRotation(toRapierQuaternion([0, yaw, 0]))
+      .setLinearDamping(0.15)
+      .setAngularDamping(1.1)
+      // A post is thinner than the distance a fast car covers in one step.
+      .setCcdEnabled(true);
     const body = this.world.createRigidBody(bodyDesc);
-    const collider = this.RAPIER.ColliderDesc
-      .cylinder(height / 2, radius)
-      .setTranslation(0, height / 2, 0)
-      .setDensity(options.density ?? 0.5)
-      .setFriction(options.friction ?? 0.7)
-      .setRestitution(options.restitution ?? 0.1);
-    this.world.createCollider(collider, body);
-    // Asleep until touched, so a thin post does not tip over on its own.
-    body.sleep();
-    this.recordStaticCollider('cylinder', [foot[0], foot[1] + height / 2, foot[2]], {
-      name: options.debugName || 'LooseCylinder',
+    const shaft = this.RAPIER.ColliderDesc
+      .cylinder(post.height / 2, post.radius)
+      .setTranslation(0, post.height / 2, 0)
+      .setMass(post.weight)
+      .setFriction(0.35)
+      .setRestitution(0.05);
+    this.world.createCollider(shaft, body);
+    // The arm stops a fallen post rolling like a pencil.
+    const head = this.RAPIER.ColliderDesc
+      .cuboid(arm.halfSize[0], arm.halfSize[1], arm.halfSize[2])
+      .setTranslation(arm.center[0], arm.center[1], arm.center[2])
+      .setMass(arm.weight)
+      .setFriction(0.35)
+      .setRestitution(0.05);
+    this.world.createCollider(head, body);
+    this.recordStaticCollider('cylinder', [foot[0], foot[1] + post.height / 2, foot[2]], {
+      name: options.debugName || 'BreakawayPost',
       visualName: options.visualName || null,
-      halfHeight: height / 2,
-      radius,
+      halfHeight: post.height / 2,
+      radius: post.radius,
       rotation: [0, 0, 0],
       sensor: false,
       loose: true
     });
     return body;
+  }
+
+  // Lets a standing post go, asleep, so the next thing to hit it knocks it over; or fixes it in the ground again.
+  setPostLoose(body, loose) {
+    body.setLinvel({ x: 0, y: 0, z: 0 }, false);
+    body.setAngvel({ x: 0, y: 0, z: 0 }, false);
+    body.setBodyType(loose ? this.RAPIER.RigidBodyType.Dynamic : this.RAPIER.RigidBodyType.Fixed, false);
+    if (loose) body.sleep();
   }
 
   createFixedTrimesh(position, vertices, indices, options = {}) {

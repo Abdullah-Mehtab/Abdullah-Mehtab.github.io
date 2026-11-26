@@ -9,6 +9,7 @@ import { Island } from './Island.js';
 import { Lamps } from './Lamps.js';
 import { QUALITY_ORDER, QUALITY_PROFILES } from './quality.js';
 import { Sea } from './Sea.js';
+import { Wake } from './Wake.js';
 import { Zones } from './Zones.js';
 
 const SURFACES = {
@@ -64,6 +65,7 @@ export class World {
   build() {
     this.island = new Island(this, this.islandModel);
     this.sea = new Sea(this);
+    this.wake = new Wake(this);
     this.grass = new Grass(this);
     this.lamps = new Lamps(this);
     this.zonesSystem = new Zones(this);
@@ -72,6 +74,7 @@ export class World {
 
     this.island.build();
     this.sea.build();
+    this.wake.build();
     this.grass.build();
     this.lamps.build();
     this.zonesSystem.build();
@@ -263,8 +266,9 @@ export class World {
 
   update(dt, elapsed, vehiclePosition, vehicle) {
     this.sea.update(dt, elapsed, vehicle);
+    this.wake.update(dt, elapsed, vehicle);
     this.grass.update(elapsed, vehiclePosition);
-    this.lamps.update();
+    this.lamps.update(vehicle);
     this.updateCircuitFeedback(dt);
     this.circuitMarkers.update(elapsed);
     this.atmosphere.update(dt, elapsed);

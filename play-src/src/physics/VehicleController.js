@@ -13,6 +13,17 @@ export const WHEEL_RADIUS = 0.43;
 // How long each suspension is with no load, and how far it can shorten or lengthen from there.
 export const SUSPENSION_REST_LENGTH = 0.28;
 export const SUSPENSION_TRAVEL = 0.18;
+// How hard each wheel's brake may pull, as the most it can take off the car in one physics step. The tyres can
+// hold about 4 before they slide, which stops the car at around 45 m/s2.
+// The foot brake is set for about 22 m/s2: from full speed without boost to a stop in roughly a second and a half.
+const FOOT_BRAKE = 2.0;
+// The handbrake holds the rear wheels only, and lightly: it is for sliding the tail out, not for stopping. The
+// physics ignores a wheel's brake while that wheel has engine drive, so the handbrake also cuts the drive.
+const HANDBRAKE_REAR = 0.5;
+// With the handbrake held and the wheel turned, the car is twisted into the turn until it slides at about this
+// angle to the way it is travelling, in radians.
+const DRIFT_ANGLE = 0.5;
+const DRIFT_TWIST = 0.16;
 const BURNOUT_START_SPEED = 2.6;
 const DEFAULT_SURFACE = { id: 'road', audioId: 'road', forwardGrip: 1, sideGrip: 1, engineFactor: 1, topSpeedFactor: 1 };
 
@@ -121,21 +132,20 @@ export class VehicleController {
     }
 
     const changingDirection = !burnout && ((forward && this.localSpeed < -1.4) || (reverse && this.localSpeed > 1.4));
-    let frontBrake = brakeInput ? 42 : 0.08;
-    let rearBrake = brakeInput ? 42 : 0.08;
+    let frontBrake = brakeInput ? FOOT_BRAKE : 0.08;
+    let rearBrake = brakeInput ? FOOT_BRAKE : 0.08;
     if (changingDirection) {
-      frontBrake = Math.max(frontBrake, 30);
-      rearBrake = Math.max(rearBrake, 30);
+      frontBrake = Math.max(frontBrake, FOOT_BRAKE);
+      rearBrake = Math.max(rearBrake, FOOT_BRAKE);
     }
     if (brakingAgainstForward) {
-      frontBrake = Math.max(frontBrake, 44);
-      rearBrake = Math.max(rearBrake, 44);
+      frontBrake = Math.max(frontBrake, FOOT_BRAKE);
+      rearBrake = Math.max(rearBrake, FOOT_BRAKE);
       engine = 0;
     }
     if (handbrake) {
-      rearBrake = Math.max(rearBrake, 38);
-      frontBrake = Math.max(frontBrake, 2.5);
-      engine *= 0.64;
+      rearBrake = Math.max(rearBrake, HANDBRAKE_REAR);
+      engine = 0;
     }
     if (burnout) {
       frontBrake = Math.max(frontBrake, 58);
@@ -330,7 +340,12 @@ export class VehicleController {
     if (!handbrake || this.groundedWheels < 2 || Math.abs(rawSteer) < 0.12 || this.speed < 5) return;
     const mass = this.body.mass();
     const impulseScale = Math.min(1, dt * 60);
-    this.body.applyTorqueImpulse({ x: 0, y: -rawSteer * mass * 0.34 * impulseScale, z: 0 }, true);
+    // The twist turns the car into the slide, and eases to nothing as the car reaches the drift angle, so holding
+    // the handbrake holds a slide and does not spin the car round.
+    const local = this.getLocalVelocity(this.body.linvel());
+    const slideAngle = Math.abs(Math.atan2(local.x, Math.abs(local.z)));
+    const ease = THREE.MathUtils.clamp(1 - slideAngle / DRIFT_ANGLE, 0, 1);
+    this.body.applyTorqueImpulse({ x: 0, y: rawSteer * mass * DRIFT_TWIST * ease * impulseScale, z: 0 }, true);
   }
 
   settleDriveNoise(rawSteer, wantsMove, dt) {

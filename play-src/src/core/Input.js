@@ -1,5 +1,9 @@
 // ABOUTME: Normalizes keyboard, pointer, touch, and gamepad input for the /play car.
 // ABOUTME: Keeps transient actions consumable while held driving controls remain stable.
+// Ctrl, Alt and the Windows or Command key are never part of a control. Held with a letter they are the browser's
+// own shortcuts, and some of those cannot be stopped from a page: Ctrl+W closes the tab whatever the page does.
+// Held actions sit under the fingers that are free while steering: Shift under the little finger, Space under the
+// thumb.
 const KEY_BINDINGS = {
   KeyW: 'forward',
   ArrowUp: 'forward',
@@ -11,17 +15,15 @@ const KEY_BINDINGS = {
   ArrowRight: 'right',
   ShiftLeft: 'boost',
   ShiftRight: 'boost',
-  ControlLeft: 'brake',
-  ControlRight: 'brake',
   KeyB: 'brake',
-  KeyC: 'handbrake',
-  Space: 'jump',
+  Space: 'handbrake',
+  KeyF: 'jump',
   KeyE: 'interact',
   Enter: 'interact',
   KeyR: 'respawn',
   KeyM: 'map',
   Escape: 'menu',
-  KeyH: 'honk',
+  KeyH: 'lights',
   KeyP: 'potato'
 };
 
@@ -41,7 +43,7 @@ export class Input {
       respawn: false,
       map: false,
       menu: false,
-      honk: false,
+      lights: false,
       potato: false
     };
     this.pressed = new Set();
@@ -63,6 +65,8 @@ export class Input {
 
   setupKeyboard() {
     window.addEventListener('keydown', (event) => {
+      // A key pressed with Ctrl, Alt or the Windows or Command key is a shortcut for the browser, not a control.
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
       const action = KEY_BINDINGS[event.code];
       if (!action) return;
       event.preventDefault();
@@ -80,6 +84,15 @@ export class Input {
       event.preventDefault();
       event.stopPropagation();
       this.actions[action] = false;
+    });
+
+    // A key still down when the window loses focus never sends its release, and would stay held.
+    const releaseAll = () => {
+      for (const name of Object.keys(this.actions)) this.actions[name] = false;
+    };
+    window.addEventListener('blur', releaseAll);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) releaseAll();
     });
   }
 

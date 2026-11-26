@@ -341,6 +341,10 @@ export class UI {
         this.refs.soundButton.textContent = muted ? 'Muted' : 'Sound';
         this.renderMenu();
       }),
+      optionButton('Headlights', this.game.vehicle.headlightsOn ? 'Currently on.' : 'Currently off.', () => {
+        this.game.vehicle.toggleHeadlights();
+        this.renderMenu();
+      }),
       optionButton('Landscape Quality', `Currently ${capitalize(this.game.world.landscapeQuality)}. Controls foliage, particles, animated signals, water detail, and render cost.`, () => {
         const quality = this.game.world.cycleLandscapeQuality();
         this.renderMenu();
@@ -359,10 +363,12 @@ export class UI {
     const rows = [
       ['WASD / Arrows', 'Drive'],
       ['Shift', 'Boost'],
-      ['C', 'Handbrake drift'],
-      ['Ctrl / B', 'Brake'],
+      ['S / Down', 'Brake, then reverse'],
+      ['Space', 'Handbrake drift'],
+      ['B', 'Brake without reversing'],
       ['W + S from rest', 'Charge burnout, release S for wheelie'],
-      ['Space', 'Jump'],
+      ['F', 'Jump'],
+      ['H', 'Headlights'],
       ['E / Enter', 'Interact'],
       ['P', 'Summon potato at the farm'],
       ['M', 'Map'],

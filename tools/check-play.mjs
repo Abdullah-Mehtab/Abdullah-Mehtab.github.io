@@ -266,6 +266,39 @@ function judge(result) {
   if (car.jump.rise < 0.3 || car.jump.landedAfterFrames === null) {
     failures.push(`The jump lifted the car ${car.jump.rise} m and it ${car.jump.landedAfterFrames === null ? 'did not land on its wheels within 3 s' : 'landed'}; a jump clears 0.3 m and lands.`);
   }
+  if (car.handbrake.withHandbrake.turned <= car.handbrake.steering.turned) {
+    failures.push(`Holding the handbrake while steering turned the car ${car.handbrake.withHandbrake.turned} rad in 40 frames against ${car.handbrake.steering.turned} by steering alone; the handbrake must swing the car round further, not hold it straight.`);
+  }
+  if (car.handbrake.withHandbrake.widestSlide > 1.2) {
+    failures.push(`Holding the handbrake while steering slid the car ${car.handbrake.withHandbrake.widestSlide} rad off its direction of travel; past 1.2 it has spun, not drifted.`);
+  }
+  if (!car.lights.atStart || car.lights.afterOneSwitch || !car.lights.afterTwoSwitches) {
+    failures.push(`The headlight switch does not switch: beam on at start ${car.lights.atStart}, after one press ${car.lights.afterOneSwitch}, after two ${car.lights.afterTwoSwitches}.`);
+  }
+  if (car.keys.forwardWithCtrl) failures.push('Ctrl+W drove the car forward; a key pressed with Ctrl belongs to the browser.');
+  if (!car.keys.forwardAlone) failures.push('W alone did not drive the car forward.');
+  if (car.keys.forwardAfterBlur) failures.push('W stayed held after the window lost focus.');
+  if (car.lamps.count < 2) failures.push(`The world has ${car.lamps.count} lamp(s); the lamp trials need two.`);
+  if (!car.lamps.slow.standing || car.lamps.slow.carSpeedAtEnd > 1) {
+    failures.push(`A car at ${car.lamps.slow.carSpeedBefore} m/s met a lamp and ${car.lamps.slow.standing ? 'left it standing' : 'knocked it over'}, ending at ${car.lamps.slow.carSpeedAtEnd} m/s; below its breakaway speed a lamp stands and stops the car.`);
+  }
+  if (car.lamps.fast.standing) {
+    failures.push(`A car at ${car.lamps.fast.carSpeedBefore} m/s drove at a lamp and it is still standing.`);
+  } else {
+    if (car.lamps.fast.carSpeedAfter < car.lamps.fast.carSpeedBefore * 0.8) {
+      failures.push(`Hitting a lamp took the car from ${car.lamps.fast.carSpeedBefore} to ${car.lamps.fast.carSpeedAfter} m/s; a lamp gives way and costs the car under a fifth of its speed.`);
+    }
+    if (car.lamps.fast.lampSpeedAtEnd > 0.5 || car.lamps.fast.lampHeightAtEnd > 1 || car.lamps.fast.lampMoved > 40) {
+      failures.push(`Four seconds after being hit a lamp was moving at ${car.lamps.fast.lampSpeedAtEnd} m/s, ${car.lamps.fast.lampHeightAtEnd} m above the ground and ${car.lamps.fast.lampMoved} m from its foot; it should be lying still nearby.`);
+    }
+  }
+  if (car.wake.onLand.pieces !== 0 || car.wake.onLand.drops !== 0) {
+    failures.push(`Driving on dry land laid ${car.wake.onLand.pieces} pieces of wake and threw ${car.wake.onLand.drops} drops of spray.`);
+  }
+  if (!car.wake.inWater.found) failures.push('No shallow water was found along the east side of the island, so the wake could not be checked.');
+  else if (car.wake.inWater.pieces < 1 || car.wake.inWater.drops < 1) {
+    failures.push(`Driving through shallow water laid ${car.wake.inWater.pieces} pieces of wake and threw ${car.wake.inWater.drops} drops of spray; it should do both.`);
+  }
   if (!car.loop.finished || car.loop.respawns > 0) {
     failures.push(`Driving the circuit ${car.loop.finished ? 'finished' : `stopped at checkpoint ${car.loop.checkpoint} of ${car.loop.checkpoints}`} with ${car.loop.respawns} respawn(s) in ${car.loop.frames} frames; the car must be able to drive the whole loop.`);
   }
@@ -514,6 +547,120 @@ function installProbe() {
     });
     sample('jump');
     result.jump = { rise: r3(top - ground), leftGround: left, landedAfterFrames: landedAfter };
+
+    // The handbrake: with the wheel turned it must swing the car round further than steering alone, without
+    // spinning it. Both runs start at the same speed on the same road.
+    const turnFor = (keys) => {
+      startOnStraight();
+      hold(['forward']);
+      probe.step(120);
+      const from = vehicle.heading;
+      let widestSlide = 0;
+      hold(keys);
+      probe.step(40, () => {
+        const v = vehicle.body.linvel();
+        if (Math.hypot(v.x, v.z) > 3) widestSlide = Math.max(widestSlide, Math.abs(wrap(vehicle.heading - Math.atan2(v.x, v.z))));
+        return true;
+      });
+      return { turned: r3(wrap(vehicle.heading - from) * result.steer.leftSign), widestSlide: r3(widestSlide) };
+    };
+    result.handbrake = { steering: turnFor(['forward', 'left']), withHandbrake: turnFor(['forward', 'left', 'handbrake']) };
+
+    // The headlight switch.
+    startOnStraight();
+    const beam = () => vehicle.headlightBeam.intensity > 0;
+    const lights = { atStart: beam() };
+    game.input.pressed.add('lights');
+    probe.step(2);
+    lights.afterOneSwitch = beam();
+    game.input.pressed.add('lights');
+    probe.step(2);
+    lights.afterTwoSwitches = beam();
+    result.lights = lights;
+
+    // Keys: a letter pressed with Ctrl is the browser's shortcut and must not drive the car, and a key held when
+    // the window loses focus must not stay held.
+    const press = (type, init) => window.dispatchEvent(new KeyboardEvent(type, { code: 'KeyW', bubbles: true, cancelable: true, ...init }));
+    const keys = {};
+    hold([]);
+    press('keydown', { ctrlKey: true });
+    keys.forwardWithCtrl = game.input.actions.forward;
+    press('keyup', {});
+    press('keydown', {});
+    keys.forwardAlone = game.input.actions.forward;
+    window.dispatchEvent(new Event('blur'));
+    keys.forwardAfterBlur = game.input.actions.forward;
+    result.keys = keys;
+
+    // Lamps: a slow car is stopped by one and leaves it standing; a car at speed knocks it down, keeps
+    // most of its speed, and the lamp comes to rest on the ground nearby.
+    const lampTrial = (index, run, creep) => {
+      const lamp = world.lamps.lamps[index];
+      const road = world.island.roadPoseNear(lamp.x, lamp.z, 0, 12);
+      hold([]);
+      world.circuit.active = false;
+      const x = lamp.x - Math.sin(road.heading) * run;
+      const z = lamp.z - Math.cos(road.heading) * run;
+      vehicle.respawn({ x, y: world.island.heightAt(x, z) + 1.05, z }, road.heading);
+      vehicle.controller.steering = 0;
+      vehicle.controller.throttle = 0;
+      game.physics.accumulator = 0;
+      probe.step(60);
+      let fastest = 0;
+      let speedAfterHit = null;
+      let framesSinceHit = 0;
+      probe.step(420, () => {
+        const speed = state().speed;
+        hold(!creep || speed < 2 ? ['forward'] : []);
+        if (lamp.standing) fastest = Math.max(fastest, speed);
+        else {
+          framesSinceHit += 1;
+          if (framesSinceHit === 12) speedAfterHit = speed;
+          if (framesSinceHit > 240) return false;
+        }
+        return true;
+      });
+      hold([]);
+      const at = lamp.body.translation();
+      const moving = lamp.body.linvel();
+      return {
+        standing: lamp.standing,
+        carSpeedBefore: r3(fastest),
+        carSpeedAfter: speedAfterHit === null ? null : r3(speedAfterHit),
+        carSpeedAtEnd: state().speed,
+        lampSpeedAtEnd: r3(Math.hypot(moving.x, moving.y, moving.z)),
+        lampHeightAtEnd: r3(at.y - world.island.heightAt(at.x, at.z)),
+        lampMoved: r3(Math.hypot(at.x - lamp.x, at.z - lamp.z)),
+        weightAgainstCar: r3(lamp.body.mass() / vehicle.body.mass())
+      };
+    };
+    result.lamps = { count: world.lamps.lamps.length, slow: lampTrial(0, 7, true), fast: lampTrial(1, 26, false) };
+
+    // The wake: foam and spray in shallow water, none on dry land.
+    const wake = world.wake;
+    const dropsFlying = () => wake.drops.filter((drop) => drop.life > 0).length;
+    startOnStraight();
+    for (const drop of wake.drops) drop.life = 0;
+    const laidOnLandBefore = wake.piecesLaid;
+    hold(['forward']);
+    probe.step(120);
+    const onLand = { pieces: wake.piecesLaid - laidOnLandBefore, drops: dropsFlying() };
+    let shore = null;
+    for (let distance = 40; distance < 199 && shore === null; distance += 0.25) {
+      if (world.island.depthAt(distance, 0) > 0.3) shore = distance;
+    }
+    const inWater = { found: shore !== null, pieces: 0, drops: 0 };
+    if (shore !== null) {
+      hold([]);
+      vehicle.respawn({ x: shore, y: world.island.heightAt(shore, 0) + 1.0, z: 0 }, 0);
+      probe.step(25);
+      const laidBefore = wake.piecesLaid;
+      hold(['forward']);
+      probe.step(60, () => { inWater.drops = Math.max(inWater.drops, dropsFlying()); return true; });
+      inWater.pieces = wake.piecesLaid - laidBefore;
+    }
+    hold([]);
+    result.wake = { onLand, inWater };
 
     // The circuit: start at its gate and steer for each checkpoint in turn.
     startAt('circuit');
