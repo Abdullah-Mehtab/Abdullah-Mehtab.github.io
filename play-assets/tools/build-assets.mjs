@@ -1,7 +1,7 @@
 // ABOUTME: Prepares Portfolio Drive model assets for the Vite build.
 // ABOUTME: Reuses committed GLBs by default and rebuilds them only when requested.
 
-import { access, mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,8 +11,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, '..', '..');
 const vehicleOutput = resolve(root, 'play-src', 'assets', 'models', 'vehicles', 'sabre-turbo.glb');
 const runtimePropsOutput = resolve(root, 'play-src', 'assets', 'models', 'world', 'runtime-props.glb');
+const islandOutput = resolve(root, 'play-src', 'assets', 'models', 'world', 'island.glb');
 const manifest = resolve(root, 'play-src', 'assets', 'models', 'asset-manifest.json');
-const assetOutputs = [vehicleOutput, runtimePropsOutput];
+const assetOutputs = [vehicleOutput, runtimePropsOutput, islandOutput];
 
 await mkdir(dirname(vehicleOutput), { recursive: true });
 await mkdir(dirname(runtimePropsOutput), { recursive: true });
@@ -41,20 +42,31 @@ const fccBuildingScript = resolve(root, 'play-assets', 'source', 'blender', 'exp
 runBlender([vehicleBlenderScript, '--', '--output', vehicleOutput]);
 runBlender([fccBuildingScript, '--', '--kind', 'runtime-props', '--output', runtimePropsOutput]);
 
+// The island is built from the road and stop layout in worldData.js, handed to Blender as a JSON file.
+const islandScript = resolve(root, 'play-assets', 'source', 'blender', 'build_island.py');
+const layout = resolve(root, 'play-src', 'assets', 'models', 'world', 'island-layout.json');
+const exported = spawnSync(process.execPath, [resolve(root, 'play-assets', 'tools', 'export-layout.mjs'), layout], { cwd: root, stdio: 'inherit' });
+if (exported.status !== 0) throw new Error(`The island layout could not be exported (exit code ${exported.status}).`);
+runBlender(['--factory-startup', islandScript, '--', '--layout', layout, '--output', islandOutput]);
+await rm(layout);
+
 await writeFile(manifest, JSON.stringify({
   schemaVersion: 1,
   builder: 'blender',
   assets: {
     sabreTurbo: 'models/vehicles/sabre-turbo.glb',
-    runtimeProps: 'models/world/runtime-props.glb'
+    runtimeProps: 'models/world/runtime-props.glb',
+    island: 'models/world/island.glb'
   }
 }, null, 2));
 
 console.log(`Built the car with Blender: ${vehicleOutput}`);
 console.log(`Built the FCC building with Blender: ${runtimePropsOutput}`);
+console.log(`Built the island with Blender: ${islandOutput}`);
 
 function runBlender(scriptArguments) {
-  const result = spawnSync(blenderBinary, ['--background', '--python', ...scriptArguments], { cwd: root, stdio: 'inherit' });
+  const flags = scriptArguments[0].startsWith('--') ? [scriptArguments.shift()] : [];
+  const result = spawnSync(blenderBinary, ['--background', ...flags, '--python', ...scriptArguments], { cwd: root, stdio: 'inherit' });
   if (result.status !== 0) {
     throw new Error(`Blender asset export failed with exit code ${result.status}: ${scriptArguments[0]}`);
   }

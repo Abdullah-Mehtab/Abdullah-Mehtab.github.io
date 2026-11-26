@@ -80,8 +80,6 @@ export const roadPaths = [
   },
 ];
 
-export const roadSegments = roadPaths.flatMap((path) => pathToSegments(path));
-
 function pathToSegments(path) {
   const segments = [];
   const limit = path.closed ? path.points.length : path.points.length - 1;

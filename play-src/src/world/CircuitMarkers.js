@@ -60,6 +60,12 @@ export class CircuitMarkers {
   }
 
   update(elapsed = 0) {
+    // The markers belong to the time trial, so they are shown only while a lap is running.
+    const running = Boolean(this.world.circuit?.active);
+    this.circuitRingMesh.visible = running;
+    this.circuitArrowMesh.visible = running;
+    this.circuitBeaconMesh.visible = running;
+    if (!running) return;
     const circuit = this.world.circuit || {};
     const activeTarget = circuit.active ? circuit.checkpoint + 1 : 0;
     const targetCount = circuitCheckpoints.length - 1;

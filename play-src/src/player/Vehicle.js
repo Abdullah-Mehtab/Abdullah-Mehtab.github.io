@@ -2,35 +2,31 @@
 // ABOUTME: Adds lights, smoke, skid marks, surface feedback, respawn, and muscle-car tricks.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { VehicleController } from '../physics/VehicleController.js';
-import { ISLAND_RADIUS, WORLD_HALF_SIZE, zonePresentation } from '../world/worldData.js';
+import { SUSPENSION_REST_LENGTH, SUSPENSION_TRAVEL, VehicleController, WHEEL_OFFSETS, WHEEL_RADIUS } from '../physics/VehicleController.js';
+import { WORLD_HALF_SIZE, zonePresentation } from '../world/worldData.js';
 import { mergeStaticMeshesInGroup } from '../world/StaticBatching.js';
 import { applyEveningShading } from '../world/EveningLight.js';
 import sabreTurboModelUrl from '../../assets/models/vehicles/sabre-turbo.glb?url';
 
+// Where the wheels sit in their arches with the car standing still, as a height in the model, and the body offset
+// that puts them there. The two always go together: offset = -0.44 - 0.183 - standing, where 0.183 is the length
+// the suspension settles at under the car's weight.
+const WHEEL_STANCE = { standing: 0.25, bodyOffset: -0.873 };
+const UP = new THREE.Vector3(0, 1, 0);
 const START = new THREE.Vector3(...zonePresentation.landing.respawn.position);
-const START_HEADING = zonePresentation.landing.respawn.heading || 0;
-const VISUAL_Y_OFFSET = -0.88;
+// Height of the car model's origin below the centre of its physics body. It sets how low the body sits on its
+// wheels when the car stands still.
+const VISUAL_Y_OFFSET = WHEEL_STANCE.bodyOffset;
+// The band a wheel may be drawn in, as heights in the model, a little above and below where it sits standing.
+// The physics suspension moves a wheel 8 cm up and 28 cm down from there, far more than the arch can show. So
+// the drawn body rests on its wheels instead: it tilts and sinks or rises until each axle is back inside this
+// band with its tyres still on the ground.
+const WHEEL_HIGHEST_IN_ARCH = WHEEL_STANCE.standing + 0.03;
+const WHEEL_LOWEST_IN_ARCH = WHEEL_STANCE.standing - 0.06;
+// The drawn body never tilts further than this from the physics body, in radians.
+const BODY_SETTLE_TILT_LIMIT = 0.12;
 const BODY_VISUAL_LIFT = 0.08;
 const LIGHT_Y_OFFSET = VISUAL_Y_OFFSET + BODY_VISUAL_LIFT;
-const CONTACT_SHADOW_Y_OFFSET = -0.985;
-const ROAD_VISUAL_CLEARANCE = 0.035;
-const ROAD_VISUAL_FALLBACK_Y = 0.066;
-const GRASS_VISUAL_Y = 0.062;
-const SAND_VISUAL_Y = 0.044;
-const WHEEL_DROOP_OFFSET_Y = -0.12;
-const WHEEL_MAX_EXTENSION_Y = -0.34;
-const WHEEL_MAX_COMPRESSION_Y = 0.18;
-const RIDE_HEIGHT_REFERENCE_SUSPENSION = 0.18;
-const RIDE_HEIGHT_MAX_VISUAL_LIFT = 0.19;
-const RIDE_HEIGHT_SPEED_START = 2;
-const RIDE_HEIGHT_SPEED_FULL = 14;
-const RIDE_HEIGHT_RESPONSE = 14;
-const RIDE_HEIGHT_COMPRESSION_SCALE = 1.45;
-const RIDE_HEIGHT_ROAD_SPEED_LIFT = 0.035;
-const RIDE_HEIGHT_ROAD_SPEED_LIFT_START = 36;
-const RIDE_HEIGHT_ROAD_SPEED_LIFT_FULL = 62;
-const RIDE_HEIGHT_WHEELIE_EXTRA_LIFT = 0.105;
 const VEHICLE_BODY_RENDER_ORDER = 8;
 const VEHICLE_GLASS_RENDER_ORDER = 9;
 const BALLAST_COLLIDER_LOCAL_Y = -0.58;
@@ -83,8 +79,8 @@ export class Vehicle {
     };
     this.surfaceTrailDustCounter = makeSurfaceCounter();
     this.surfaceDragEvents = makeSurfaceCounter();
-    this.bodyVisualRideHeight = 0;
     this.effectDummy = new THREE.Object3D();
+    this.wheelContact = new THREE.Vector3();
     this.lightDummy = new THREE.Object3D();
     this.effectColor = new THREE.Color();
     this.effectPools = {};
@@ -110,7 +106,8 @@ export class Vehicle {
     this.createContactShadow();
     this.createLights();
     this.createEffectPools();
-    this.loadVehicleModel();
+    // Resolves when the car model is in place, and rejects if it cannot be loaded.
+    this.ready = this.loadVehicleModel();
     this.scene.add(this.group);
     this.respawn();
   }
@@ -160,17 +157,37 @@ export class Vehicle {
     this.controller = new VehicleController({ physics: this.physics, body: this.body });
   }
 
+  // A soft dark patch on the ground right under the car. The evening sun is low, so the cast shadow falls well
+  // to one side; without this the car reads as hovering.
   createContactShadow() {
-    const shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(1.9, 28),
-      new THREE.MeshBasicMaterial({ color: 0x070b0c, transparent: true, opacity: 0.12, depthWrite: false })
-    );
-    shadow.name = 'VehicleContactShadow';
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.set(0, CONTACT_SHADOW_Y_OFFSET, -0.15);
-    shadow.scale.set(0.82, 1.55, 1);
-    shadow.renderOrder = 5;
-    this.group.add(shadow);
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const context = canvas.getContext('2d');
+    const gradient = context.createRadialGradient(32, 32, 4, 32, 32, 32);
+    // An alpha map is read from the picture's brightness, so the patch is painted white fading to black.
+    gradient.addColorStop(0, 'rgb(255, 255, 255)');
+    gradient.addColorStop(0.62, 'rgb(215, 215, 215)');
+    gradient.addColorStop(1, 'rgb(0, 0, 0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 64, 64);
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x120a2a,
+      alphaMap: new THREE.CanvasTexture(canvas),
+      transparent: true,
+      opacity: 0.7,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -8,
+      polygonOffsetUnits: -8
+    });
+    this.contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(4.3, 7.8).rotateX(-Math.PI / 2), material);
+    this.groundNormal = new THREE.Vector3();
+    this.shadowTurn = new THREE.Quaternion();
+    this.contactShadow.name = 'VehicleContactShadow';
+    this.contactShadow.renderOrder = 5;
+    // In the scene, not on the car: it has to stay flat on the ground when the car pitches, rolls or jumps.
+    this.scene.add(this.contactShadow);
   }
 
   createLights() {
@@ -307,17 +324,9 @@ export class Vehicle {
     return { mesh, items, cursor: 0, activeCount: 0 };
   }
 
-  loadVehicleModel() {
-    const loader = new GLTFLoader();
-    loader.load(
-      sabreTurboModelUrl,
-      (gltf) => this.installVehicleModel(gltf.scene),
-      undefined,
-      (error) => {
-        console.error('Vehicle model failed to load', error);
-        this.createFallbackModel();
-      }
-    );
+  async loadVehicleModel() {
+    const gltf = await new GLTFLoader().loadAsync(sabreTurboModelUrl);
+    this.installVehicleModel(gltf.scene);
   }
 
   installVehicleModel(model) {
@@ -363,24 +372,10 @@ export class Vehicle {
     this.captureWheelVisuals(model);
   }
 
-  createFallbackModel() {
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 0.72, 5.0),
-      new THREE.MeshStandardMaterial({ color: 0x9d3c16, roughness: 0.38, metalness: 0.35 })
-    );
-    body.position.y = 0.45;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    body.renderOrder = VEHICLE_BODY_RENDER_ORDER;
-    this.modelRoot.add(body);
-  }
-
   update(input, dt) {
     const translation = this.body.translation();
-    const distanceFromCenter = Math.hypot(translation.x, translation.z);
     if (
       translation.y < -12 ||
-      distanceFromCenter > ISLAND_RADIUS + 8 ||
       Math.abs(translation.x) > WORLD_HALF_SIZE + 18 ||
       Math.abs(translation.z) > WORLD_HALF_SIZE + 18
     ) {
@@ -425,6 +420,29 @@ export class Vehicle {
   postPhysics() {
     this.syncModel();
     this.updateVisualRumble(0);
+    this.updateWheelSuspensionVisuals();
+    this.updateContactShadow();
+  }
+
+  // Lays the dark patch on the ground under the car, turned the way the car points, and fades it as the car
+  // leaves the ground.
+  updateContactShadow() {
+    const island = this.world.island;
+    const position = this.group.position;
+    const ground = island.heightAt(position.x, position.z);
+    const standingHeight = -(WHEEL_OFFSETS[0].y - SUSPENSION_REST_LENGTH - WHEEL_RADIUS);
+    const lifted = Math.max(0, position.y - ground - standingHeight);
+    // The patch lies along the slope of the ground, not level, so it never cuts into a hillside.
+    this.groundNormal.set(
+      island.heightAt(position.x - 1, position.z) - island.heightAt(position.x + 1, position.z),
+      2,
+      island.heightAt(position.x, position.z - 1) - island.heightAt(position.x, position.z + 1)
+    ).normalize();
+    this.contactShadow.quaternion.setFromUnitVectors(UP, this.groundNormal).multiply(this.shadowTurn.setFromAxisAngle(UP, this.heading));
+    this.contactShadow.position.set(position.x, ground + 0.01, position.z);
+    // No patch on the sea bed: it would show through the water as a dark ring around pale wheels.
+    const underwater = island.depthAt(position.x, position.z) > 0.03;
+    this.contactShadow.material.opacity = underwater ? 0 : 0.7 * Math.max(0, 1 - lifted / 1.5);
   }
 
   idleDampen() {
@@ -563,12 +581,7 @@ export class Vehicle {
       ? (1 - landingAge / 0.28) * this.lastLandingIntensity * 0.012
       : 0;
     const totalAmount = amount + landingRumble;
-    const rideHeight = this.updateBodyVisualRideHeight(dt, state);
-    this.modelRoot.position.set(
-      0,
-      VISUAL_Y_OFFSET + rideHeight + Math.sin(this.visualRumbleTime * 35) * totalAmount,
-      0
-    );
+    this.modelRoot.position.set(0, VISUAL_Y_OFFSET + Math.sin(this.visualRumbleTime * 35) * totalAmount, 0);
     this.modelRoot.rotation.set(
       Math.sin(this.visualRumbleTime * 22) * totalAmount * 0.18,
       0,
@@ -576,48 +589,8 @@ export class Vehicle {
     );
   }
 
-  updateBodyVisualRideHeight(dt, state = {}) {
-    const target = this.getBodyVisualRideHeightTarget(state);
-    if (dt <= 0) return this.bodyVisualRideHeight;
-    this.bodyVisualRideHeight += (target - this.bodyVisualRideHeight) * Math.min(1, dt * RIDE_HEIGHT_RESPONSE);
-    return this.bodyVisualRideHeight;
-  }
-
-  getBodyVisualRideHeightTarget(state = {}) {
-    const wheelController = this.controller?.controller;
-    if (!wheelController) return 0;
-
-    let compressionTotal = 0;
-    let contactCount = 0;
-    for (let index = 0; index < WHEEL_VISUAL_SPECS.length; index += 1) {
-      if (!wheelController.wheelIsInContact?.(index)) continue;
-      const length = wheelController.wheelSuspensionLength?.(index);
-      if (!Number.isFinite(length)) continue;
-      compressionTotal += Math.max(0, RIDE_HEIGHT_REFERENCE_SUSPENSION - length);
-      contactCount += 1;
-    }
-    if (!contactCount) return 0;
-
-    const speedFactor = THREE.MathUtils.smoothstep(
-      this.speed,
-      RIDE_HEIGHT_SPEED_START,
-      RIDE_HEIGHT_SPEED_FULL
-    );
-    const burnoutFactor = state.burnout ? 0.18 : 1;
-    const wheelieLift = state.wheelie ? RIDE_HEIGHT_WHEELIE_EXTRA_LIFT : 0;
-    const surfaceId = getSurfaceEffectId(this.surface);
-    const roadSpeedLift = !state.burnout && !state.wheelie && (surfaceId === 'road' || surfaceId.endsWith('-road'))
-      ? THREE.MathUtils.smoothstep(this.speed, RIDE_HEIGHT_ROAD_SPEED_LIFT_START, RIDE_HEIGHT_ROAD_SPEED_LIFT_FULL) * RIDE_HEIGHT_ROAD_SPEED_LIFT
-      : 0;
-    return THREE.MathUtils.clamp(
-      (compressionTotal / contactCount) * RIDE_HEIGHT_COMPRESSION_SCALE * speedFactor * burnoutFactor + roadSpeedLift + wheelieLift,
-      0,
-      RIDE_HEIGHT_MAX_VISUAL_LIFT
-    );
-  }
-
   updateWheelVisuals(dt) {
-    this.updateWheelSuspensionVisuals(dt);
+    this.updateWheelSuspensionVisuals();
     for (const wheel of this.wheels) {
       wheel.rotation.x += this.controller.speed * dt * 4.2;
     }
@@ -635,47 +608,60 @@ export class Vehicle {
         return {
           ...spec,
           root,
-          baseY: root.position.y,
-          currentOffsetY: 0,
+          // Height of the wheel's parent above the model's origin, and of the wheel's lowest point below its own.
+          parentY: root.parent.getWorldPosition(new THREE.Vector3()).y - model.getWorldPosition(new THREE.Vector3()).y,
           localBottomY: measureLocalBottomY(root)
         };
       })
       .filter(Boolean);
   }
 
-  updateWheelSuspensionVisuals(dt) {
-    if (!this.wheelVisuals.length) return;
-    this.group.updateMatrixWorld(true);
-    const surfaceY = this.getVisibleWheelSurfaceY();
-    const lerp = Math.min(1, dt * 28);
+  // Each wheel is drawn where the physics has it: hanging from the body by its suspension, so its lowest point
+  // is the point that touches the ground. The body is never moved to meet the wheels.
+  updateWheelSuspensionVisuals() {
     const wheelController = this.controller?.controller;
-
-    for (const visual of this.wheelVisuals) {
-      const root = visual.root;
-      if (!root?.parent) continue;
-      let targetOffsetY = WHEEL_DROOP_OFFSET_Y;
-      if (wheelController?.wheelIsInContact?.(visual.index)) {
-        const contact = wheelController.wheelContactPoint(visual.index);
-        const targetBottomY = Math.max(contact?.y ?? surfaceY, surfaceY) + ROAD_VISUAL_CLEARANCE;
-        const currentBottomY = wheelBottomWorldY(visual);
-        const parentYScale = Math.max(0.35, Math.abs(root.parent.matrixWorld.elements[5] || 1));
-        const offsetDeltaY = (targetBottomY - currentBottomY) / parentYScale;
-        targetOffsetY = THREE.MathUtils.clamp(
-          root.position.y - visual.baseY + offsetDeltaY,
-          WHEEL_MAX_EXTENSION_Y,
-          WHEEL_MAX_COMPRESSION_Y
-        );
-      }
-      visual.currentOffsetY += (targetOffsetY - visual.currentOffsetY) * lerp;
-      root.position.y = visual.baseY + visual.currentOffsetY;
+    if (!wheelController || !this.wheelVisuals.length) return;
+    this.group.updateMatrixWorld(true);
+    const baseY = this.modelRoot.position.y;
+    const wheels = this.wheelVisuals.map((visual) => {
+      // Height of the wheel's lowest point below the body's centre. On the ground that is the point the physics
+      // says the tyre touches; in the air the wheel hangs at the end of its suspension.
+      const contact = wheelController.wheelIsInContact(visual.index) ? wheelController.wheelContactPoint(visual.index) : null;
+      const bottom = contact
+        ? this.group.worldToLocal(this.wheelContact.set(contact.x, contact.y, contact.z)).y
+        : WHEEL_OFFSETS[visual.index].y - (SUSPENSION_REST_LENGTH + SUSPENSION_TRAVEL) - WHEEL_RADIUS;
+      return { visual, bottom, grounded: Boolean(contact), z: WHEEL_OFFSETS[visual.index].z, front: WHEEL_OFFSETS[visual.index].front };
+    });
+    // Where each wheel would be drawn in the model if the body did not move at all.
+    const heightOf = (wheel, lift, sinTilt, cosTilt) => (wheel.bottom - baseY - lift + wheel.z * sinTilt) / cosTilt
+      - wheel.visual.parentY - wheel.visual.localBottomY;
+    // How far each axle's wheels are outside the band, taken over the wheels that are on the ground.
+    const outside = (front) => {
+      const grounded = wheels.filter((wheel) => wheel.front === front && wheel.grounded);
+      if (!grounded.length) return null;
+      const height = grounded.reduce((sum, wheel) => sum + heightOf(wheel, 0, 0, 1), 0) / grounded.length;
+      return THREE.MathUtils.clamp(height, WHEEL_LOWEST_IN_ARCH, WHEEL_HIGHEST_IN_ARCH) - height;
+    };
+    const frontOutside = outside(true);
+    const rearOutside = outside(false);
+    const frontZ = WHEEL_OFFSETS.find((wheel) => wheel.front).z;
+    const rearZ = WHEEL_OFFSETS.find((wheel) => !wheel.front).z;
+    // Tilt and raise the drawn body so both axles come back inside the band. With one axle in the air the body
+    // only rises or sinks; with both in the air it does not move.
+    let sinTilt = 0;
+    let lift = 0;
+    if (frontOutside !== null && rearOutside !== null) {
+      sinTilt = THREE.MathUtils.clamp((frontOutside - rearOutside) / (frontZ - rearZ), -BODY_SETTLE_TILT_LIMIT, BODY_SETTLE_TILT_LIMIT);
+      lift = (frontZ * sinTilt - frontOutside + rearZ * sinTilt - rearOutside) / 2;
+    } else if (frontOutside !== null || rearOutside !== null) {
+      lift = -(frontOutside ?? rearOutside);
     }
-  }
-
-  getVisibleWheelSurfaceY() {
-    const surfaceId = getSurfaceEffectId(this.surface);
-    if (surfaceId === 'sand' || surfaceId === 'shore' || surfaceId === 'water') return SAND_VISUAL_Y;
-    if (surfaceId === 'grass') return GRASS_VISUAL_Y;
-    return this.world?.roads?.roadGroup?.userData?.foundationMaxRoadY ?? ROAD_VISUAL_FALLBACK_Y;
+    const cosTilt = Math.sqrt(1 - sinTilt * sinTilt);
+    this.modelRoot.position.y = baseY + lift;
+    this.modelRoot.rotation.x += Math.asin(sinTilt);
+    for (const wheel of wheels) {
+      wheel.visual.root.position.y = THREE.MathUtils.clamp(heightOf(wheel, lift, sinTilt, cosTilt), WHEEL_LOWEST_IN_ARCH, WHEEL_HIGHEST_IN_ARCH);
+    }
   }
 
   updateVehicleLights(input, state) {
@@ -942,7 +928,12 @@ export class Vehicle {
     this.effectTotals[counterName][id] = (this.effectTotals[counterName][id] || 0) + 1;
   }
 
-  respawn(position = START, heading = START_HEADING) {
+  respawn(position, heading) {
+    if (!position) {
+      const pose = this.world.getRespawnPose('landing');
+      position = pose.position;
+      heading = pose.heading;
+    }
     this.body.setTranslation({ x: position.x, y: position.y, z: position.z }, true);
     this.body.setRotation(yawQuaternion(heading), true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
@@ -964,7 +955,6 @@ export class Vehicle {
     };
     this.surfaceTrailDustCounter = makeSurfaceCounter();
     this.lastLandingIntensity = 0;
-    this.bodyVisualRideHeight = 0;
     this.lastPosition.copy(position);
     this.syncModel();
   }
@@ -1004,13 +994,6 @@ function measureLocalBottomY(root) {
     }
   });
   return Number.isFinite(minY) ? minY : -0.34;
-}
-
-function wheelBottomWorldY(visual) {
-  if (!visual?.root) return 0;
-  const bottom = new THREE.Vector3(0, visual.localBottomY, 0);
-  visual.root.updateMatrixWorld(true);
-  return bottom.applyMatrix4(visual.root.matrixWorld).y;
 }
 
 function normalizeSurface(surface) {

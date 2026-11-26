@@ -1,0 +1,311 @@
+// ABOUTME: Loads the island built in Blender: one terrain that is both the picture and the collision shape, plus its roads.
+// ABOUTME: Answers what the ground is at any point: its height, how sandy it is, and which road runs there.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import islandUrl from '../../assets/models/world/island.glb?url';
+import { applyEveningShading } from './EveningLight.js';
+
+// Base colours of the ground before light. The terrain's own data picks between them.
+const GROUND_COLOURS = {
+  grassDeep: 0x35633a,
+  grassLight: 0x6f8f3e,
+  grassDry: 0xa39a52,
+  earth: 0x6b5a40,
+  sandDry: 0xd9b98a,
+  sandWet: 0x8f755c
+};
+
+// The grass colour at a point, as shader code shared by the ground and by the grass blades that stand on it, so
+// a blade is always the colour of the ground under it.
+export const GROUND_COLOUR_GLSL = `
+uniform vec3 u_grassDeep;
+uniform vec3 u_grassLight;
+uniform vec3 u_grassDry;
+float groundHash( vec2 p ) {
+	vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
+	p3 += dot( p3, p3.yzx + 33.33 );
+	return fract( ( p3.x + p3.y ) * p3.z );
+}
+float groundNoise( vec2 p ) {
+	vec2 i = floor( p );
+	vec2 f = fract( p );
+	f = f * f * ( 3.0 - 2.0 * f );
+	return mix( mix( groundHash( i ), groundHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( groundHash( i + vec2( 0.0, 1.0 ) ), groundHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
+}
+// Broad patches of deeper and lighter green, with drier ground showing through here and there.
+vec3 groundGrassColour( vec2 p, float richness ) {
+	float broad = groundNoise( p * 0.045 );
+	float mid = groundNoise( p * 0.31 + 17.0 );
+	vec3 grass = mix( u_grassDeep, u_grassLight, smoothstep( 0.3, 0.7, broad * 0.6 + richness * 0.4 ) );
+	return mix( grass, u_grassDry, smoothstep( 0.7, 0.95, mid ) * 0.22 );
+}
+`;
+
+// How strongly each road layer is pulled towards the camera in the depth buffer. The layers lie exactly on the
+// terrain, at the same height, so nothing floats and nothing sinks; this alone decides which one is drawn.
+const ROAD_LAYER_PULL = { shoulder: -2, surface: -4, marks: -6 };
+
+export async function loadIslandModel() {
+  const gltf = await new GLTFLoader().loadAsync(islandUrl);
+  return gltf.scene;
+}
+
+export class Island {
+  constructor(world, model) {
+    this.world = world;
+    this.model = model;
+    this.roads = [];
+  }
+
+  build() {
+    const ground = this.model.getObjectByName('ground');
+    if (!ground?.geometry) throw new Error('The island model has no terrain named "ground".');
+    this.readTerrain(ground);
+    this.dressGround(ground);
+
+    this.roadGroup = new THREE.Group();
+    this.roadGroup.name = 'roads';
+    const roadMeshes = [];
+    this.model.traverse((object) => {
+      if (object.isMesh && object.name.startsWith('road_')) roadMeshes.push(object);
+    });
+    if (!roadMeshes.length) throw new Error('The island model has no roads.');
+    for (const mesh of roadMeshes) this.dressRoad(mesh);
+    if (!this.roads.length) throw new Error('No road in the island model carries a centre line.');
+
+    this.world.scene.add(ground, this.roadGroup);
+    this.world.physics.createFixedTrimesh([0, 0, 0], ground.geometry.attributes.position.array, ground.geometry.index.array, {
+      debugName: 'ground_collider',
+      visualName: 'ground',
+      friction: 1.08,
+      restitution: 0.01
+    });
+  }
+
+  // The terrain is a square grid. Its heights and its data are copied into plain arrays so the game can ask about
+  // any point without touching the mesh.
+  readTerrain(ground) {
+    const { grid, span, water_y: waterY } = ground.userData;
+    const position = ground.geometry.attributes.position;
+    const data = ground.geometry.attributes.color;
+    if (!grid || !span || position.count !== grid * grid) {
+      throw new Error(`The terrain is not the ${grid} by ${grid} grid its own properties describe (${position.count} points).`);
+    }
+    if (!data || data.itemSize !== 4) throw new Error('The terrain carries no four-channel data attribute.');
+    if (!Number.isFinite(waterY)) throw new Error('The terrain does not say where sea level is.');
+    this.grid = grid;
+    this.span = span;
+    this.waterY = waterY;
+    this.heights = new Float32Array(grid * grid);
+    this.sand = new Float32Array(grid * grid);
+    this.data = new Uint8Array(grid * grid * 4);
+    const cell = span / (grid - 1);
+    for (let index = 0; index < position.count; index += 1) {
+      const column = Math.round((position.getX(index) + span / 2) / cell);
+      const row = Math.round((position.getZ(index) + span / 2) / cell);
+      this.heights[row * grid + column] = position.getY(index);
+      this.sand[row * grid + column] = data.getX(index);
+      const at = (row * grid + column) * 4;
+      this.data[at] = Math.round(data.getX(index) * 255);
+      this.data[at + 1] = Math.round(data.getY(index) * 255);
+      this.data[at + 2] = Math.round(data.getZ(index) * 255);
+      this.data[at + 3] = Math.round(data.getW(index) * 255);
+    }
+    // The shader reads the data under its own name; "color" would make three tint the ground with it.
+    ground.geometry.setAttribute('terrain', data);
+    ground.geometry.deleteAttribute('color');
+  }
+
+  dressGround(ground) {
+    const material = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    material.name = 'ground';
+    const colours = Object.fromEntries(Object.entries(GROUND_COLOURS).map(([name, hex]) => [`u_${name}`, { value: new THREE.Color(hex) }]));
+    this.groundColourUniforms = colours;
+    // Where grass blades stand: the centre of their patch and its half width. The grass sets these. Under the
+    // blades the ground is drawn darker, as the earth between them; with no blades it shows the grass colour.
+    this.grassCover = { u_grassCentre: { value: new THREE.Vector2() }, u_grassReach: { value: 0 } };
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, colours, this.grassCover);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec4 terrain;\nvarying vec4 vTerrain;\nvarying vec2 vGroundPosition;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrain = terrain;\nvGroundPosition = position.xz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+varying vec4 vTerrain;
+varying vec2 vGroundPosition;
+uniform vec3 u_earth;
+uniform vec3 u_sandDry;
+uniform vec3 u_sandWet;
+uniform vec2 u_grassCentre;
+uniform float u_grassReach;
+${GROUND_COLOUR_GLSL}`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+	float groundMid = groundNoise( vGroundPosition * 0.31 + 17.0 );
+	float groundFine = groundNoise( vGroundPosition * 2.3 + 5.0 );
+	// Under the blades the ground is darker than the grass colour; beyond them it is the grass colour, so the
+	// edge of the bladed patch cannot be seen.
+	float groundUnderBlades = u_grassReach > 0.0 ? 1.0 - smoothstep( 0.7, 0.98, length( vGroundPosition - u_grassCentre ) / u_grassReach ) : 0.0;
+	vec3 groundGrass = groundGrassColour( vGroundPosition, vTerrain.g ) * mix( 1.0, 0.78, groundUnderBlades ) * ( 0.94 + groundFine * 0.12 );
+	// Worn earth in a narrow, uneven strip beside the roads.
+	float groundWorn = smoothstep( 0.3, 0.85, vTerrain.a * ( 0.6 + groundMid * 0.8 ) );
+	groundGrass = mix( groundGrass, u_earth * ( 0.9 + groundFine * 0.2 ), groundWorn * 0.6 );
+	// Sand takes over towards the coast along a ragged edge, and darkens where the sea wets it.
+	float groundSandAmount = smoothstep( 0.4, 0.6, vTerrain.r + ( groundMid - 0.5 ) * 0.3 );
+	vec3 groundSand = mix( u_sandDry, u_sandWet, smoothstep( 0.15, 0.85, vTerrain.b ) ) * ( 0.95 + groundFine * 0.1 );
+	diffuseColor.rgb = mix( groundGrass, groundSand, groundSandAmount );`);
+    };
+    material.customProgramCacheKey = () => 'island-ground';
+    ground.material = applyEveningShading(material);
+    ground.receiveShadow = true;
+    ground.castShadow = false;
+  }
+
+  dressRoad(mesh) {
+    const layer = mesh.name.split('_').pop();
+    if (!(layer in ROAD_LAYER_PULL)) throw new Error(`The road mesh "${mesh.name}" is not a shoulder, a surface or marks.`);
+    const material = new THREE.MeshLambertMaterial({ color: mesh.material.color.clone(), side: THREE.DoubleSide });
+    material.name = mesh.material.name;
+    material.polygonOffset = true;
+    // The dirt track is drawn under the paved roads where they meet.
+    const pull = ROAD_LAYER_PULL[layer] + (mesh.userData.paved ? 0 : 1);
+    material.polygonOffsetFactor = pull;
+    material.polygonOffsetUnits = pull;
+    mesh.material = applyEveningShading(material);
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    this.roadGroup.add(mesh);
+
+    if (layer !== 'surface') return;
+    const { road_id: id, hierarchy, width, closed, centerline } = mesh.userData;
+    if (!id || !Array.isArray(centerline) || centerline.length < 4) {
+      throw new Error(`The road surface "${mesh.name}" carries no centre line.`);
+    }
+    this.roads.push({ id, name: id, hierarchy, width, closed: Boolean(closed), points: Float32Array.from(centerline) });
+  }
+
+  // Height of the ground at a point, read from the same grid the picture and the collider are made of.
+  heightAt(x, z) {
+    return this.sample(this.heights, x, z, this.heights[0]);
+  }
+
+  // 0 on grass, 1 on sand.
+  sandAt(x, z) {
+    return this.sample(this.sand, x, z, 0);
+  }
+
+  // How deep the sea is at a point. Zero or less on dry land.
+  depthAt(x, z) {
+    return this.waterY - this.heightAt(x, z);
+  }
+
+  sample(values, x, z, outside) {
+    const cell = this.span / (this.grid - 1);
+    const fx = (x + this.span / 2) / cell;
+    const fz = (z + this.span / 2) / cell;
+    if (fx < 0 || fz < 0 || fx > this.grid - 1 || fz > this.grid - 1) return outside;
+    const column = Math.min(this.grid - 2, Math.floor(fx));
+    const row = Math.min(this.grid - 2, Math.floor(fz));
+    const tx = fx - column;
+    const tz = fz - row;
+    const at = (r, c) => values[r * this.grid + c];
+    // Each grid square is two triangles split along the diagonal from this corner to the far one, as in the mesh.
+    return tz >= tx
+      ? at(row, column) + (at(row + 1, column) - at(row, column)) * tz + (at(row + 1, column + 1) - at(row + 1, column)) * tx
+      : at(row, column) + (at(row, column + 1) - at(row, column)) * tx + (at(row + 1, column + 1) - at(row, column + 1)) * tz;
+  }
+
+  // The road whose surface covers a point, widened by a margin, or null. Measured against the same centre line
+  // the road mesh was built from.
+  roadAt(x, z, margin = 0) {
+    let best = null;
+    let bestDistance = Infinity;
+    for (const road of this.roads) {
+      const reach = road.width / 2 + margin;
+      const points = road.points;
+      const count = points.length / 2;
+      const segments = road.closed ? count : count - 1;
+      for (let index = 0; index < segments; index += 1) {
+        const ax = points[index * 2];
+        const az = points[index * 2 + 1];
+        const next = (index + 1) % count;
+        const bx = points[next * 2] - ax;
+        const bz = points[next * 2 + 1] - az;
+        const t = Math.max(0, Math.min(1, ((x - ax) * bx + (z - az) * bz) / (bx * bx + bz * bz || 1)));
+        const distance = Math.hypot(x - ax - bx * t, z - az - bz * t);
+        if (distance <= reach && distance - road.width / 2 < bestDistance) {
+          bestDistance = distance - road.width / 2;
+          best = road;
+        }
+      }
+    }
+    return best;
+  }
+
+  // The nearest point in a road's right-hand lane, and the heading along the road there that is closest to the
+  // heading asked for. Null when no road is within reach.
+  roadPoseNear(x, z, heading, reach = 40) {
+    let best = null;
+    for (const road of this.roads) {
+      if (road.hierarchy === 'dirt') continue;
+      const points = road.points;
+      const count = points.length / 2;
+      const segments = road.closed ? count : count - 1;
+      for (let index = 0; index < segments; index += 1) {
+        const ax = points[index * 2];
+        const az = points[index * 2 + 1];
+        const next = (index + 1) % count;
+        const bx = points[next * 2] - ax;
+        const bz = points[next * 2 + 1] - az;
+        const length = Math.hypot(bx, bz) || 1;
+        const t = Math.max(0, Math.min(1, ((x - ax) * bx + (z - az) * bz) / (length * length)));
+        const px = ax + bx * t;
+        const pz = az + bz * t;
+        const distance = Math.hypot(x - px, z - pz);
+        if (distance > reach || (best && distance >= best.distance)) continue;
+        // Keep clear of where another road joins, so the car is not put in the mouth of a junction.
+        if (this.roads.some((other) => other !== road && this.distanceToRoad(other, px, pz) < other.width / 2 + road.width)) continue;
+        let along = Math.atan2(bx, bz);
+        if (Math.cos(along - heading) < 0) along += Math.PI;
+        const lane = road.width / 4;
+        best = { distance, x: px + Math.cos(along) * lane, z: pz - Math.sin(along) * lane, heading: along };
+      }
+    }
+    return best;
+  }
+
+  distanceToRoad(road, x, z) {
+    let nearest = Infinity;
+    const points = road.points;
+    for (let index = 0; index < points.length; index += 2) nearest = Math.min(nearest, Math.hypot(x - points[index], z - points[index + 1]));
+    return nearest;
+  }
+
+  // A texture of the terrain's heights for the sea to read, so the shoreline is wherever the terrain meets sea level.
+  getHeightTexture() {
+    if (this.heightTexture) return this.heightTexture;
+    let low = Infinity;
+    let high = -Infinity;
+    for (const height of this.heights) {
+      low = Math.min(low, height);
+      high = Math.max(high, height);
+    }
+    const bytes = new Uint8Array(this.grid * this.grid);
+    for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.round(((this.heights[index] - low) / (high - low)) * 255);
+    const texture = new THREE.DataTexture(bytes, this.grid, this.grid, THREE.RedFormat, THREE.UnsignedByteType);
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    this.heightTexture = { texture, low, high, span: this.span };
+    return this.heightTexture;
+  }
+
+  // A texture of the terrain's data: red is sand, green is grass richness, blue is wetness, alpha is nearness to a road.
+  getDataTexture() {
+    if (this.dataTexture) return this.dataTexture;
+    this.dataTexture = new THREE.DataTexture(this.data, this.grid, this.grid, THREE.RGBAFormat, THREE.UnsignedByteType);
+    this.dataTexture.magFilter = THREE.LinearFilter;
+    this.dataTexture.minFilter = THREE.LinearFilter;
+    this.dataTexture.needsUpdate = true;
+    return this.dataTexture;
+  }
+}

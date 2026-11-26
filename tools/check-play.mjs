@@ -40,9 +40,9 @@ const ROAD_CLEAR_HEIGHT = 2.5;
 // One way to break the page per name, and words the failure it must cause has to contain. Used by --prove.
 const FAULTS = {
   'missing-model': 'runtime-props.glb',
-  'missing-car': 'car model',
+  'missing-car': 'sabre-turbo.glb',
   'no-fcc': 'VIS_Landmark_education',
-  'hidden-ground': 'ToyIslandGrassPlateau',
+  'hidden-ground': 'ground (',
   'ghost-wall': 'FAULT_wall has no visible shape',
   'oversized-collider': 'FAULT_wide reaches',
   'road-block': 'FAULT_block',
@@ -55,9 +55,9 @@ const FAULTS = {
 // The kept parts of the world, by the name the page gives them. Each must exist, be visible, hold triangles,
 // and change the picture when it is hidden.
 const KEPT_PARTS = [
-  { name: 'ToyIslandGrassPlateau', what: 'the ground', pose: 'overview' },
-  { name: 'ROAD_Network', what: 'the roads', pose: 'overview' },
-  { name: 'ToyIslandOcean', what: 'the sea', pose: 'overview' },
+  { name: 'ground', what: 'the ground', pose: 'overview' },
+  { name: 'roads', what: 'the roads', pose: 'overview' },
+  { name: 'sea', what: 'the sea', pose: 'overview' },
   { name: 'MedievalIslandSkyDome', what: 'the sky', pose: 'spawn' },
   { name: 'Vehicle', what: 'the car', pose: 'car' },
   { name: 'VIS_Landmark_education', what: 'the FCC building', pose: 'zone:education' }
@@ -398,13 +398,44 @@ function installProbe() {
 
   const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
 
+  // The straight-line trials need a straight road with nothing in the way. The longest one is found from the
+  // roads themselves: the stretch whose direction changes least over 170 m.
+  const straight = (() => {
+    let best = null;
+    for (const road of world.island.roads) {
+      const points = road.points;
+      const count = points.length / 2;
+      for (let i = 0; i + 1 < count; i += 4) {
+        let length = 0;
+        let j = i;
+        while (j + 1 < count && length < 170) { length += Math.hypot(points[j * 2 + 2] - points[j * 2], points[j * 2 + 3] - points[j * 2 + 1]); j += 1; }
+        if (length < 170) break;
+        const heading = Math.atan2(points[j * 2] - points[i * 2], points[j * 2 + 1] - points[i * 2 + 1]);
+        let bend = 0;
+        for (let k = i; k < j; k += 1) bend = Math.max(bend, Math.abs(wrap(Math.atan2(points[k * 2 + 2] - points[k * 2], points[k * 2 + 3] - points[k * 2 + 1]) - heading)));
+        if (!best || bend < best.bend) best = { bend, heading, x: points[i * 2 + 16], z: points[i * 2 + 17] };
+      }
+    }
+    return best;
+  })();
+  const startOnStraight = () => {
+    hold([]);
+    world.circuit.active = false;
+    const pose = world.island.roadPoseNear(straight.x, straight.z, straight.heading, 5);
+    vehicle.respawn({ x: pose.x, y: world.island.heightAt(pose.x, pose.z) + 1.05, z: pose.z }, pose.heading);
+    vehicle.controller.steering = 0;
+    vehicle.controller.throttle = 0;
+    game.physics.accumulator = 0;
+    probe.step(90);
+  };
+
   probe.car = () => {
     const result = {};
     const trace = [];
     const sample = (label) => trace.push({ label, ...state() });
 
     // Which way is left: read from what the car does, not assumed.
-    startAt('landing');
+    startOnStraight();
     hold(['forward']);
     probe.step(60);
     const before = vehicle.heading;
@@ -413,7 +444,7 @@ function installProbe() {
     const turned = wrap(vehicle.heading - before);
     result.steer = { turned: r3(Math.abs(turned)), leftSign: Math.sign(turned) || 1 };
 
-    startAt('landing');
+    startOnStraight();
     hold(['forward']);
     const launchSpeeds = [];
     probe.step(180, (index) => { if ((index + 1) % 60 === 0) { launchSpeeds.push(state().speed); sample('launch'); } });
@@ -435,7 +466,7 @@ function installProbe() {
       distance: r3(Math.hypot(brakeEnd.x - brakeFrom.x, brakeEnd.z - brakeFrom.z))
     };
 
-    startAt('landing');
+    startOnStraight();
     hold(['forward', 'boost']);
     const boostSpeeds = [];
     let boostSeen = false;
@@ -445,7 +476,7 @@ function installProbe() {
     });
     result.boost = { speedAt1s: boostSpeeds[0], speedAt2s: boostSpeeds[1], speedAt3s: boostSpeeds[2], boostSeen };
 
-    startAt('landing');
+    startOnStraight();
     hold(['forward', 'backward']);
     let burnoutFrames = 0;
     let maxHeld = 0;
@@ -466,7 +497,7 @@ function installProbe() {
     sample('wheelie');
     result.burnout = { burnoutFrames, maxSpeedWhileHeld: r3(maxHeld), wheelieSeen, maxNoseLift: r3(maxNose), speedAfter: state().speed };
 
-    startAt('landing');
+    startOnStraight();
     hold(['forward']);
     probe.step(90);
     const ground = state().y;
@@ -743,6 +774,10 @@ function installProbe() {
   };
 
   const grab = () => {
+    // With bloom on, one frame is several passes. The counts are added up over all of them; left to reset
+    // themselves they would show only the last pass, which is a single full-screen rectangle.
+    game.renderer.info.autoReset = false;
+    game.renderer.info.reset();
     probe.draw();
     const gl = game.renderer.getContext();
     const width = gl.drawingBufferWidth;
@@ -811,9 +846,10 @@ function installProbe() {
     scene.traverse((object) => {
       if (!object.isMesh || !object.geometry?.attributes.position || !visibleInScene(object)) return;
       for (let node = object; node; node = node.parent) {
-        if (node === vehicle.group || node.name === 'ROAD_Network') return;
-        // The car's own dust, smoke and skid marks, its water splashes, and the sky's clouds and their shadows.
-        if (/^(DEBUG_|VehicleFX_|WaterWheel|Atmosphere_|Cloud_|Cinematic)/.test(node.name)) return;
+        if (node === vehicle.group || node.name === 'roads') return;
+        // The car's own dust and smoke and the dark patch it lays on the ground under itself, and the sky's clouds.
+        // Grass blades and the pools of lamplight are drawn on the ground but are not things standing on it.
+        if (/^(DEBUG_|VehicleFX_|VehicleContactShadow|Atmosphere_|Cloud_|Cinematic|grass$|lamp_pools$)/.test(node.name)) return;
       }
       const box = worldBox(object);
       if (!box) return;
@@ -874,10 +910,10 @@ function installProbe() {
     const cell = 6;
     const grid = new Map();
     let roadTriangles = 0;
-    const network = scene.getObjectByName('ROAD_Network');
+    const network = scene.getObjectByName('roads');
     network?.traverse((object) => {
-      // The edge layer is the asphalt plus its shoulders.
-      if (!object.isMesh || !object.geometry || !/foundation_(edge|surface)/.test(object.name)) return;
+      // The shoulder layer is the driving surface plus its verges.
+      if (!object.isMesh || !object.geometry || !/_(shoulder|surface)$/.test(object.name)) return;
       eachTriangle(object, (a, b, c) => {
         const tri = [[a[0], a[2]], [b[0], b[2]], [c[0], c[2]]];
         roadTriangles += 1;
@@ -895,7 +931,7 @@ function installProbe() {
     for (const { object, box } of scenery()) {
       if (box[1] > ROAD_CLEAR_HEIGHT) continue;
       // The ground itself lies under every road.
-      if (/^ToyIsland/.test(object.name)) continue;
+      if (object.name === 'ground' || object.name === 'sea') continue;
       let hits = 0;
       let lowest = Infinity;
       eachTriangle(object, (a, b, c) => {
@@ -922,7 +958,7 @@ function installProbe() {
     const solids = probe.colliders().filter((collider) => !collider.sensor && collider.type !== 'trimesh').map((collider) => collider.box);
     const items = [];
     for (const { object, box } of scenery()) {
-      if (/^ToyIsland/.test(object.name)) continue;
+      if (object.name === 'ground' || object.name === 'sea') continue;
       const tall = box[4] - box[1];
       const area = (box[3] - box[0]) * (box[5] - box[2]);
       if (tall < 1 || box[1] > ROAD_CLEAR_HEIGHT || area < 1) continue;
@@ -970,7 +1006,7 @@ function installProbe() {
       const fcc = scene.getObjectByName('VIS_Landmark_education');
       fcc.parent.remove(fcc);
     }
-    if (name === 'hidden-ground') scene.getObjectByName('ToyIslandGrassPlateau').material.visible = false;
+    if (name === 'hidden-ground') scene.getObjectByName('ground').material.visible = false;
     if (name === 'ghost-wall') game.physics.createFixedBox([40, 2, 40], [6, 4, 1], { debugName: 'FAULT_wall' });
     if (name === 'oversized-collider') {
       game.physics.createFixedBox([-74, 6, 58], [40, 12, 40], { debugName: 'FAULT_wide', visualName: 'VIS_Landmark_education' });

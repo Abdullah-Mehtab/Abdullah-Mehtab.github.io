@@ -3,6 +3,7 @@
   "builder": "blender",
   "assets": {
     "sabreTurbo": "models/vehicles/sabre-turbo.glb",
-    "runtimeProps": "models/world/runtime-props.glb"
+    "runtimeProps": "models/world/runtime-props.glb",
+    "island": "models/world/island.glb"
   }
 }

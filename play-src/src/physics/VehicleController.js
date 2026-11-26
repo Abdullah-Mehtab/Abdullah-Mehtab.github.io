@@ -2,14 +2,17 @@
 // ABOUTME: Preserves muscle-car tricks while letting road, grass, sand, shore, and water feel distinct.
 import * as THREE from 'three';
 
-const WHEEL_OFFSETS = [
+export const WHEEL_OFFSETS = [
   { x: -0.88, y: -0.36, z: 1.58, front: true },
   { x: 0.88, y: -0.36, z: 1.58, front: true },
   { x: -0.88, y: -0.36, z: -1.64, front: false },
   { x: 0.88, y: -0.36, z: -1.64, front: false }
 ];
 
-const WHEEL_RADIUS = 0.43;
+export const WHEEL_RADIUS = 0.43;
+// How long each suspension is with no load, and how far it can shorten or lengthen from there.
+export const SUSPENSION_REST_LENGTH = 0.28;
+export const SUSPENSION_TRAVEL = 0.18;
 const BURNOUT_START_SPEED = 2.6;
 const DEFAULT_SURFACE = { id: 'road', audioId: 'road', forwardGrip: 1, sideGrip: 1, engineFactor: 1, topSpeedFactor: 1 };
 
@@ -48,7 +51,7 @@ export class VehicleController {
         { x: wheel.x, y: wheel.y, z: wheel.z },
         { x: 0, y: -1, z: 0 },
         { x: -1, y: 0, z: 0 },
-        0.28,
+        SUSPENSION_REST_LENGTH,
         this.radius
       );
     }
@@ -58,7 +61,7 @@ export class VehicleController {
       this.controller.setWheelSuspensionStiffness(i, 34);
       this.controller.setWheelSuspensionCompression(i, 12.8);
       this.controller.setWheelSuspensionRelaxation(i, 14.2);
-      this.controller.setWheelMaxSuspensionTravel(i, 0.18);
+      this.controller.setWheelMaxSuspensionTravel(i, SUSPENSION_TRAVEL);
       this.controller.setWheelMaxSuspensionForce(i, 430);
     }
   }

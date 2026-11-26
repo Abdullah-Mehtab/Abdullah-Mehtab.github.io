@@ -1,0 +1,509 @@
+# ABOUTME: Builds the /play island in Blender: one terrain mesh with a real sea floor, and the roads laid on it.
+# ABOUTME: The game uses the same terrain mesh for the picture and for collision, so the two cannot disagree.
+#
+# Run: blender --background --factory-startup --python build_island.py -- --layout layout.json --output island.glb
+# The layout file comes from play-assets/tools/export-layout.mjs.
+#
+# Names the game relies on:
+#   ground                  the terrain, a square grid of GRID x GRID points
+#   road_<id>_shoulder      the verge strip under a road
+#   road_<id>_surface       the driving surface; carries the road's centre line as a custom property
+#   road_<id>_marks         painted lines
+#   lamp                    one street lamp, standing at the origin, its lantern reaching towards +z
+#   lamp_places             an empty whose "places" property lists x, z and facing for every lamp
+# The terrain's colour attribute is data, not colour: R sand, G grass richness, B wetness, A nearness to a road.
+
+import argparse
+import json
+import math
+import sys
+
+import bpy
+import numpy as np
+
+SPAN = 400.0          # metres covered by the terrain, centred on the island
+GRID = 201            # points per side, so one cell is 2 m
+WATER_Y = -0.55       # sea level, the same number the game uses
+SEA_FLOOR_Y = -3.4
+ROAD_SAMPLE_STEP = 1.5
+
+
+def main():
+    args = parse_args()
+    with open(args.layout, "r", encoding="utf-8") as handle:
+        layout = json.load(handle)
+
+    reset_scene()
+    roads = [prepare_road(road) for road in layout["roads"]]
+    xs = np.linspace(-SPAN / 2, SPAN / 2, GRID)
+    gx, gz = np.meshgrid(xs, xs, indexing="xy")  # gx[row, col]: x varies along columns, z along rows
+
+    road_distance = distance_to_roads(gx, gz, roads)
+    ratio = coast_ratio(gx, gz, layout["islandRadius"])
+    check_roads_are_on_flat_ground(roads, layout["islandRadius"])
+
+    height = terrain_height(gx, gz, ratio, road_distance, layout["zones"])
+    data = terrain_data(gx, gz, ratio, height, road_distance)
+    ground = build_ground(gx, gz, height, data)
+
+    sampler = HeightSampler(xs, height)
+    for road in roads:
+        road["mouth"] = mouth_line(road, roads)
+    for road in roads:
+        build_road(road, [other for other in roads if other is not road], sampler)
+    build_lamp()
+    place_lamps(roads)
+
+    export(args.output)
+    if args.blend:
+        bpy.ops.wm.save_as_mainfile(filepath=args.blend)
+    print(f"island: {len(ground.data.vertices)} terrain points, {len(roads)} roads, "
+          f"height {height.min():.2f} to {height.max():.2f} m")
+
+
+def parse_args():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--layout", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--blend", default="")
+    return parser.parse_args(argv)
+
+
+def reset_scene():
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete()
+    for block in list(bpy.data.meshes) + list(bpy.data.materials):
+        block.user_clear()
+
+
+# ---- shape of the island -------------------------------------------------------------------------------------
+
+def outline_radius(angle, island_radius):
+    """Distance from the centre to the waterline in a given direction. Three slow waves give the coast its
+    bays, plus a headland to the north, a shallow bay to the west and a shelf to the south."""
+    def bump(center, width):
+        delta = np.arctan2(np.sin(angle - center), np.cos(angle - center))
+        return np.exp(-(delta ** 2) / width)
+
+    wave = 0.052 * np.sin(angle * 3.0 + 0.4) + 0.038 * np.cos(angle * 5.0 - 0.8) + 0.018 * np.sin(angle * 9.0 + 1.7)
+    shape = 0.92 + wave + 0.09 * bump(math.pi * 0.5, 0.28) - 0.04 * bump(math.pi * 0.96, 0.18) + 0.045 * bump(math.pi * 1.48, 0.22)
+    return island_radius * shape
+
+
+def coast_ratio(x, z, island_radius):
+    """0 at the centre of the island, 1 at the waterline, above 1 out at sea."""
+    return np.hypot(x, z) / outline_radius(np.arctan2(z, x), island_radius)
+
+
+def smoothstep(low, high, value):
+    t = np.clip((value - low) / (high - low), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def rolling(x, z):
+    """Slow, low hills. Fixed sine waves, so every build gives the same island."""
+    return (np.sin(x * 0.031 + 1.3) * np.cos(z * 0.027 - 0.4) * 0.55
+            + np.sin((x + z) * 0.019 + 2.1) * 0.35
+            + np.cos(x * 0.011 - z * 0.043 + 0.7) * 0.25)
+
+
+FLAT_UNTIL = 0.935    # the land is level out to this share of the way to the waterline
+
+
+def terrain_height(x, z, ratio, road_distance, zones):
+    # The coast: level land, a beach that slopes to the waterline, then the sea bed falling away.
+    beach = smoothstep(FLAT_UNTIL, 1.0, ratio)
+    sea = smoothstep(1.0, 1.28, ratio)
+    height = WATER_Y * beach + (SEA_FLOOR_Y - WATER_Y) * sea
+
+    # Inland hills, kept away from roads and stops so driving surfaces and building sites stay level.
+    stop_distance = np.full_like(x, 1e9)
+    for zone in zones:
+        stop_distance = np.minimum(stop_distance, np.hypot(x - zone["x"], z - zone["z"]) - zone["radius"])
+    clear_of_roads = smoothstep(9.0, 30.0, road_distance)
+    clear_of_stops = smoothstep(4.0, 22.0, stop_distance)
+    inland = 1.0 - smoothstep(0.78, 0.9, ratio)
+    hills = (rolling(x, z) * 0.5 + 0.5) * 2.2
+    return height + hills * clear_of_roads * clear_of_stops * inland
+
+
+def terrain_data(x, z, ratio, height, road_distance):
+    wobble = np.sin(x * 0.21 + 0.6) * np.cos(z * 0.17 - 1.1) * 0.012 + np.sin((x - z) * 0.09) * 0.01
+    sand = smoothstep(0.9, 0.955, ratio + wobble)
+    richness = np.clip(rolling(x * 1.7 + 40.0, z * 1.7 - 25.0) * 0.5 + 0.5, 0.0, 1.0)
+    wet = 1.0 - smoothstep(0.0, 0.5, np.abs(height - WATER_Y))
+    wet = np.maximum(wet, smoothstep(0.0, 0.4, WATER_Y - height))
+    near_road = 1.0 - smoothstep(0.4, 4.5, road_distance)
+    return np.stack([sand, richness, wet, near_road], axis=-1)
+
+
+# ---- roads ---------------------------------------------------------------------------------------------------
+
+def prepare_road(road):
+    points = np.array(road["points"], dtype=float)
+    center = catmull_rom(points, road["closed"])
+    return {**road, "center": center}
+
+
+def catmull_rom(points, closed):
+    """A smooth line through the control points, sampled about every ROAD_SAMPLE_STEP metres."""
+    count = len(points)
+    samples = []
+    segments = count if closed else count - 1
+    for index in range(segments):
+        if closed:
+            p0, p1, p2, p3 = (points[(index + offset) % count] for offset in (-1, 0, 1, 2))
+        else:
+            p1, p2 = points[index], points[index + 1]
+            p0 = points[index - 1] if index > 0 else p1 + (p1 - p2)
+            p3 = points[index + 2] if index + 2 < count else p2 + (p2 - p1)
+        steps = max(2, int(math.ceil(np.linalg.norm(p2 - p1) / ROAD_SAMPLE_STEP)))
+        for step in range(steps):
+            t = step / steps
+            samples.append(0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
+                                  + (-p0 + 3 * p1 - 3 * p2 + p3) * t ** 3))
+    if not closed:
+        samples.append(points[-1])
+    return np.array(samples)
+
+
+def distance_to_roads(x, z, roads):
+    """For every terrain point, how far its nearest road edge is. Negative means on the road."""
+    best = np.full(x.shape, 1e9)
+    flat = np.stack([x.ravel(), z.ravel()], axis=1)
+    for road in roads:
+        center = road["center"]
+        nearest = np.full(len(flat), 1e9)
+        for start in range(0, len(center), 64):
+            chunk = center[start:start + 64]
+            d = np.linalg.norm(flat[:, None, :] - chunk[None, :, :], axis=2).min(axis=1)
+            nearest = np.minimum(nearest, d)
+        best = np.minimum(best, nearest.reshape(x.shape) - road["width"] / 2)
+    return best
+
+
+def check_roads_are_on_flat_ground(roads, island_radius):
+    for road in roads:
+        center = road["center"]
+        edge = road["width"] / 2 + road["shoulder"]
+        radius = np.hypot(center[:, 0], center[:, 1]) + edge
+        ratio = radius / outline_radius(np.arctan2(center[:, 1], center[:, 0]), island_radius)
+        if ratio.max() > FLAT_UNTIL:
+            worst = center[int(ratio.argmax())]
+            raise SystemExit(f"Road {road['id']} reaches the beach slope at x={worst[0]:.1f} z={worst[1]:.1f} "
+                             f"(ratio {ratio.max():.3f}, level land ends at {FLAT_UNTIL}). Move the road or the coast.")
+
+
+class HeightSampler:
+    def __init__(self, xs, height):
+        self.xs = xs
+        self.height = height
+
+    def at(self, x, z):
+        step = self.xs[1] - self.xs[0]
+        fx = np.clip((x - self.xs[0]) / step, 0, len(self.xs) - 1.001)
+        fz = np.clip((z - self.xs[0]) / step, 0, len(self.xs) - 1.001)
+        ix, iz = int(fx), int(fz)
+        tx, tz = fx - ix, fz - iz
+        h = self.height
+        return ((h[iz, ix] * (1 - tx) + h[iz, ix + 1] * tx) * (1 - tz)
+                + (h[iz + 1, ix] * (1 - tx) + h[iz + 1, ix + 1] * tx) * tz)
+
+
+def ribbon(center, closed, half_width, sampler, offset=0.0):
+    """A strip of the given half width following a centre line, lying on the terrain."""
+    count = len(center)
+    vertices, faces = [], []
+    for index in range(count):
+        before = center[(index - 1) % count] if closed or index > 0 else center[index]
+        after = center[(index + 1) % count] if closed or index < count - 1 else center[index]
+        tangent = after - before
+        tangent = tangent / max(1e-9, np.linalg.norm(tangent))
+        side = np.array([tangent[1], -tangent[0]])
+        middle = center[index] + side * offset
+        for sign in (-1.0, 1.0):
+            p = middle + side * half_width * sign
+            vertices.append(to_blender(p[0], sampler.at(p[0], p[1]), p[1]))
+    last = count if closed else count - 1
+    for index in range(last):
+        a = index * 2
+        b = ((index + 1) % count) * 2
+        faces.append((a, a + 1, b + 1, b))
+    return vertices, faces
+
+
+def dashes(center, closed, sampler, others, length=2.2, gap=5.6, half_width=0.075):
+    vertices, faces = [], []
+    travelled, next_start = 0.0, gap
+    count = len(center)
+    for index in range(count - (0 if closed else 1)):
+        a, b = center[index], center[(index + 1) % count]
+        segment = np.linalg.norm(b - a)
+        if travelled + segment >= next_start:
+            tangent = (b - a) / max(1e-9, segment)
+            side = np.array([tangent[1], -tangent[0]])
+            start = a + tangent * (next_start - travelled)
+            end = start + tangent * length
+            next_start += length + gap
+            if not (clear_of_other_roads(start, others) and clear_of_other_roads(end, others)):
+                travelled += segment
+                continue
+            base = len(vertices)
+            for point in (start - side * half_width, start + side * half_width, end + side * half_width, end - side * half_width):
+                vertices.append(to_blender(point[0], sampler.at(point[0], point[1]), point[1]))
+            faces.append((base, base + 1, base + 2, base + 3))
+        travelled += segment
+    return vertices, faces
+
+
+# Driving surface and verge colours. Every paved road shares one asphalt, so where two roads overlap at a junction
+# nothing shows. The dirt track is drawn under the paved roads.
+ASPHALT = ((0.118, 0.120, 0.150), (0.205, 0.200, 0.215))
+DIRT = ((0.300, 0.215, 0.140), (0.330, 0.250, 0.170))
+
+
+def mouth_line(road, roads):
+    """The road's centre line, pulled back at any end that finishes on another road, so the line stops at the
+    other road's edge. Used to find where this road opens into others."""
+    center = road["center"]
+    if road["closed"]:
+        return center
+    keep = np.ones(len(center), dtype=bool)
+    for other in roads:
+        if other is road:
+            continue
+        for end in (center[0], center[-1]):
+            if np.linalg.norm(other["center"] - end, axis=1).min() < 1.0:
+                keep &= np.linalg.norm(center - end, axis=1) > other["width"] / 2
+    return center[keep] if keep.any() else center
+
+
+def clear_of_other_roads(point, others):
+    """True when a painted mark at this point would not lie on another road's surface or across its opening."""
+    for other in others:
+        if np.linalg.norm(other["mouth"] - point, axis=1).min() < other["width"] / 2 + 0.45:
+            return False
+    return True
+
+
+def edge_line(center, closed, sampler, others, offset, half_width=0.06):
+    """A painted line along one edge of the road, left out wherever another road joins or crosses."""
+    count = len(center)
+    vertices, faces = [], []
+    previous = None
+    for index in range(count + (1 if closed else 0)):
+        i = index % count
+        before = center[(i - 1) % count] if closed or i > 0 else center[i]
+        after = center[(i + 1) % count] if closed or i < count - 1 else center[i]
+        tangent = after - before
+        tangent = tangent / max(1e-9, np.linalg.norm(tangent))
+        side = np.array([tangent[1], -tangent[0]])
+        middle = center[i] + side * offset
+        if not clear_of_other_roads(middle, others):
+            previous = None
+            continue
+        pair = []
+        for sign in (-1.0, 1.0):
+            p = middle + side * half_width * sign
+            pair.append(len(vertices))
+            vertices.append(to_blender(p[0], sampler.at(p[0], p[1]), p[1]))
+        if previous is not None:
+            faces.append((previous[0], previous[1], pair[1], pair[0]))
+        previous = pair
+    return vertices, faces
+
+
+def build_road(road, others, sampler):
+    paved = road["hierarchy"] != "dirt"
+    surface_colour, shoulder_colour = ASPHALT if paved else DIRT
+    half = road["width"] / 2
+    center, closed = road["center"], road["closed"]
+
+    vertices, faces = ribbon(center, closed, half + road["shoulder"], sampler)
+    shoulder = make_object(f"road_{road['id']}_shoulder", vertices, faces, material("road_verge" if paved else "road_dirt_verge", shoulder_colour))
+    shoulder["paved"] = 1 if paved else 0
+
+    vertices, faces = ribbon(center, closed, half, sampler)
+    surface = make_object(f"road_{road['id']}_surface", vertices, faces, material("road_asphalt" if paved else "road_dirt", surface_colour))
+    surface["paved"] = 1 if paved else 0
+    surface["road_id"] = road["id"]
+    surface["hierarchy"] = road["hierarchy"]
+    surface["width"] = road["width"]
+    surface["closed"] = 1 if closed else 0
+    surface["centerline"] = [round(float(value), 3) for point in center for value in point]
+
+    if paved:
+        vertices, faces = dashes(center, closed, sampler, others)
+        for sign in (-1.0, 1.0):
+            edge_vertices, edge_faces = edge_line(center, closed, sampler, others, sign * (half - 0.22))
+            base = len(vertices)
+            vertices += edge_vertices
+            faces += [tuple(index + base for index in face) for face in edge_faces]
+        marks = make_object(f"road_{road['id']}_marks", vertices, faces, material("road_mark", (0.82, 0.74, 0.58)))
+        marks["paved"] = 1
+
+
+# ---- street lamps --------------------------------------------------------------------------------------------
+
+LAMP_SPACING = 34.0          # metres between lamps along a road
+LAMP_FROM_ROAD_EDGE = 0.9    # how far outside the verge a post stands
+LAMP_CLEAR_OF_JUNCTION = 11.0
+
+
+def tapered_column(y0, y1, r0, r1, sides=8):
+    vertices, faces = [], []
+    for y, r in ((y0, r0), (y1, r1)):
+        for index in range(sides):
+            angle = index / sides * math.tau
+            vertices.append((math.cos(angle) * r, y, math.sin(angle) * r))
+    for index in range(sides):
+        after = (index + 1) % sides
+        faces.append((index, sides + index, sides + after, after))
+    faces.append(tuple(range(sides - 1, -1, -1)))
+    faces.append(tuple(range(sides, sides * 2)))
+    return vertices, faces
+
+
+def block(center, size):
+    cx, cy, cz = center
+    hx, hy, hz = size[0] / 2, size[1] / 2, size[2] / 2
+    vertices = [(cx + sx * hx, cy + sy * hy, cz + sz * hz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return vertices, faces
+
+
+def build_lamp():
+    """A plain street lamp: a foot, a slim post, an arm reaching over the road and a lantern hanging from it."""
+    metal_parts = [
+        tapered_column(0.0, 0.28, 0.17, 0.12),
+        tapered_column(0.28, 4.05, 0.085, 0.055),
+        block((0.0, 4.1, 0.72), (0.09, 0.09, 1.6)),
+        block((0.0, 4.02, 1.5), (0.5, 0.1, 0.62)),
+    ]
+    glass_parts = [block((0.0, 3.9, 1.5), (0.38, 0.14, 0.5))]
+    vertices, faces, face_materials = [], [], []
+    for material_index, parts in enumerate((metal_parts, glass_parts)):
+        for part_vertices, part_faces in parts:
+            base = len(vertices)
+            vertices += [to_blender(*vertex) for vertex in part_vertices]
+            faces += [tuple(index + base for index in face) for face in part_faces]
+            face_materials += [material_index] * len(part_faces)
+    lamp = make_object("lamp", vertices, faces, material("lamp_metal", (0.06, 0.06, 0.08)))
+    lamp.data.materials.append(material("lamp_glass", (1.0, 0.8, 0.5)))
+    for polygon, material_index in zip(lamp.data.polygons, face_materials):
+        polygon.material_index = material_index
+    # Some of the hand-listed faces wind inwards; this turns every face outwards.
+    bpy.context.view_layer.objects.active = lamp
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.normals_make_consistent(inside=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def place_lamps(roads):
+    """Lamps stand along one side of every paved road, evenly spaced, and keep clear of junctions."""
+    places = []
+    for road in roads:
+        if road["hierarchy"] == "dirt":
+            continue
+        others = [other for other in roads if other is not road]
+        center = road["center"]
+        count = len(center)
+        travelled, next_lamp = 0.0, LAMP_SPACING / 2
+        for index in range(count - (0 if road["closed"] else 1)):
+            a, b = center[index], center[(index + 1) % count]
+            segment = np.linalg.norm(b - a)
+            if travelled + segment >= next_lamp:
+                tangent = (b - a) / max(1e-9, segment)
+                side = np.array([tangent[1], -tangent[0]])
+                on_road = a + tangent * (next_lamp - travelled)
+                post = on_road + side * (road["width"] / 2 + road["shoulder"] + LAMP_FROM_ROAD_EDGE)
+                next_lamp += LAMP_SPACING
+                near_other = min(np.linalg.norm(other["center"] - on_road, axis=1).min() for other in others)
+                on_another = any(np.linalg.norm(other["center"] - post, axis=1).min() < other["width"] / 2 + other["shoulder"] + 0.6 for other in others)
+                if near_other >= LAMP_CLEAR_OF_JUNCTION and not on_another:
+                    toward_road = on_road - post
+                    places += [round(float(post[0]), 3), round(float(post[1]), 3), round(math.atan2(toward_road[0], toward_road[1]), 4)]
+            travelled += segment
+    holder = bpy.data.objects.new("lamp_places", None)
+    bpy.context.scene.collection.objects.link(holder)
+    holder["places"] = places
+    print(f"island: {len(places) // 3} lamps")
+
+
+# ---- Blender objects -----------------------------------------------------------------------------------------
+
+def to_blender(x, y, z):
+    """Game space has y up and z towards the viewer. Blender has z up; the exporter turns it back."""
+    return (float(x), float(-z), float(y))
+
+
+def material(name, colour):
+    existing = bpy.data.materials.get(name)
+    if existing:
+        return existing
+    created = bpy.data.materials.new(name)
+    created.use_nodes = True
+    shader = created.node_tree.nodes.get("Principled BSDF")
+    shader.inputs["Base Color"].default_value = (*colour, 1.0)
+    shader.inputs["Roughness"].default_value = 0.9
+    return created
+
+
+def make_object(name, vertices, faces, mat):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    obj.data.materials.append(mat)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def build_ground(x, z, height, data):
+    rows, cols = x.shape
+    vertices = [to_blender(x[r, c], height[r, c], z[r, c]) for r in range(rows) for c in range(cols)]
+    faces = []
+    for r in range(rows - 1):
+        for c in range(cols - 1):
+            a = r * cols + c
+            # Wound so the face normal points up in game space.
+            faces.append((a, a + cols, a + cols + 1, a + 1))
+    ground = make_object("ground", vertices, faces, material("ground", (0.2, 0.45, 0.2)))
+    ground["grid"] = GRID
+    ground["span"] = SPAN
+    ground["water_y"] = WATER_Y
+    attribute = ground.data.color_attributes.new(name="terrain", type="FLOAT_COLOR", domain="POINT")
+    attribute.data.foreach_set("color", data.reshape(-1, 4).astype(np.float32).ravel())
+    ground.data.color_attributes.active_color = attribute
+    for polygon in ground.data.polygons:
+        polygon.use_smooth = True
+    return ground
+
+
+def export(path):
+    wanted = {
+        "filepath": path,
+        "export_format": "GLB",
+        "export_extras": True,
+        "export_yup": True,
+        "export_apply": True,
+        "export_normals": True,
+        "export_texcoords": False,
+        "export_materials": "EXPORT",
+        "export_vertex_color": "ACTIVE",
+        "export_all_vertex_colors": False,
+        "export_active_vertex_color_when_no_material": True,
+        "export_cameras": False,
+        "export_lights": False,
+        "export_animations": False,
+    }
+    known = {prop.identifier for prop in bpy.ops.export_scene.gltf.get_rna_type().properties}
+    skipped = sorted(set(wanted) - known)
+    if skipped:
+        print(f"island: this Blender's glTF exporter has no option named {', '.join(skipped)}")
+    bpy.ops.export_scene.gltf(**{key: value for key, value in wanted.items() if key in known})
+
+
+main()

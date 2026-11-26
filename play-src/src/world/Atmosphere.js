@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { EVENING } from './EveningLight.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WORLD_HALF_SIZE } from './worldData.js';
-import { QUALITY_PROFILES, pseudoRandom } from './WorldMaterials.js';
+import { QUALITY_PROFILES } from './quality.js';
 const SKY_WISP_LIMITS = { low: 4, medium: 10, high: 16 };
 const CLOUD_BANK_LIMITS = { low: 0, medium: 8, high: 12 };
 const CLOUD_BANK_LOBES = 5;
@@ -37,7 +37,6 @@ export class Atmosphere {
     this.createClouds();
     this.createCloudBanks();
     this.createSkyWisps();
-    this.createCloudShadows();
   }
 
   createSkyDome() {
@@ -352,24 +351,6 @@ export class Atmosphere {
     this.skyWispMesh.instanceMatrix.needsUpdate = true;
   }
 
-  createCloudShadows() {
-    const maxClouds = QUALITY_PROFILES.high.clouds;
-    const geometry = new THREE.CircleGeometry(1, 24);
-    const material = new THREE.MeshBasicMaterial({
-      color: 0x14352d,
-      transparent: true,
-      opacity: 0.115,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
-    this.cloudShadowMesh = new THREE.InstancedMesh(geometry, material, maxClouds);
-    this.cloudShadowMesh.name = 'Atmosphere_Cloud_Shadows';
-    this.cloudShadowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.world.scene.add(this.cloudShadowMesh);
-    this.applyQuality();
-    this.writeCloudShadows(0);
-  }
-
   applyQuality() {
     const profile = this.world.getQualityProfile();
     for (let i = 0; i < this.clouds.length; i += 1) {
@@ -419,26 +400,16 @@ export class Atmosphere {
       cloud.position.x += Math.sin(elapsed * 0.035 + i) * dt * 0.1;
       cloud.position.z += Math.cos(elapsed * 0.025 + i * 0.7) * dt * 0.06;
     }
-    this.writeCloudShadows(elapsed);
     this.writeCloudBanks(elapsed);
     this.writeSkyWisps(elapsed);
     if (this.skyWispMesh) {
       this.skyWispMesh.material.opacity = 0.12 + Math.sin(elapsed * 0.12) * 0.02;
     }
   }
+}
 
-  writeCloudShadows(elapsed) {
-    if (!this.cloudShadowMesh) return;
-    const visible = this.cloudShadowMesh.count;
-    for (let i = 0; i < visible; i += 1) {
-      const cloud = this.clouds[i];
-      const drift = Math.sin(elapsed * 0.08 + i) * 2.6;
-      this.shadowDummy.position.set(cloud.position.x * 0.55 + drift, 0.13, cloud.position.z * 0.55);
-      this.shadowDummy.rotation.set(-Math.PI / 2, 0, cloud.rotation.y * 0.35);
-      this.shadowDummy.scale.set(18 + (i % 4) * 3.2, 9 + (i % 3) * 2.1, 1);
-      this.shadowDummy.updateMatrix();
-      this.cloudShadowMesh.setMatrixAt(i, this.shadowDummy.matrix);
-    }
-    this.cloudShadowMesh.instanceMatrix.needsUpdate = true;
-  }
+// A repeatable number between 0 and 1 for a seed, so the sky is the same on every load.
+function pseudoRandom(seed) {
+  const value = Math.sin(seed * 999.91) * 43758.5453;
+  return value % 1 + (value < 0 ? 1 : 0);
 }

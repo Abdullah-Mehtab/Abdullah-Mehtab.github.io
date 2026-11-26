@@ -10,7 +10,7 @@ export const EVENING = {
   shade: new THREE.Color(0x8c86dc),
   shadeStrength: 0.75,
   // Where the sun sits, as a direction from the island towards it.
-  sunDirection: new THREE.Vector3(-184, 58, -158).normalize(),
+  sunDirection: new THREE.Vector3(-184, 96, -158).normalize(),
   skyZenith: new THREE.Color(0x20215c),
   skyUpper: new THREE.Color(0x7a4a94),
   skyHorizon: new THREE.Color(0xf58a6e),
@@ -22,10 +22,14 @@ export const EVENING = {
   seaDeep: new THREE.Color(0x24347f),
   seaShallow: new THREE.Color(0x3d86b4),
   seaHorizon: new THREE.Color(0xc77f96),
-  seaGlint: new THREE.Color(0xffd9a8)
+  seaGlint: new THREE.Color(0xffd9a8),
+  seaFoam: new THREE.Color(0xffe6d2),
+  // The colour of lamplight and of anything else that glows warm.
+  lamp: new THREE.Color(0xffb46a)
 };
 
-const SHADOW_HALF_WIDTH = 70;
+// The shadow map covers this far each side of the car. Smaller is sharper: 2048 texels over 90 m is 4.4 cm each.
+const SHADOW_HALF_WIDTH = 45;
 const SHADOW_DISTANCE = 220;
 
 const shared = {
@@ -52,6 +56,11 @@ export class EveningLight {
     this.sun.shadow.camera.far = SHADOW_DISTANCE * 2;
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.12;
+    this.sun.shadow.radius = 2.5;
+    // The directions across and up the shadow map, for moving it in whole texels.
+    this.across = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), EVENING.sunDirection).normalize();
+    this.upMap = new THREE.Vector3().crossVectors(EVENING.sunDirection, this.across).normalize();
+    this.centre = new THREE.Vector3();
     scene.add(this.sun, this.sun.target);
     scene.background = EVENING.skyHorizon.clone();
     scene.fog = new THREE.Fog(EVENING.fog.clone(), EVENING.fogNear, EVENING.fogFar);
@@ -60,7 +69,13 @@ export class EveningLight {
 
   // Keeps the shadow map centred on the point of interest, which is the car.
   follow(position) {
-    this.sun.target.position.set(position.x, 0, position.z);
+    // Moved only in whole texels of the shadow map. Moved smoothly, every shadow edge would shimmer as the car drives.
+    const texel = (SHADOW_HALF_WIDTH * 2) / this.sun.shadow.mapSize.x;
+    this.centre.set(position.x, 0, position.z);
+    const across = Math.round(this.centre.dot(this.across) / texel) * texel;
+    const up = Math.round(this.centre.dot(this.upMap) / texel) * texel;
+    const along = this.centre.dot(EVENING.sunDirection);
+    this.sun.target.position.copy(this.across).multiplyScalar(across).addScaledVector(this.upMap, up).addScaledVector(EVENING.sunDirection, along);
     this.sun.position.copy(this.sun.target.position).addScaledVector(EVENING.sunDirection, SHADOW_DISTANCE);
   }
 }

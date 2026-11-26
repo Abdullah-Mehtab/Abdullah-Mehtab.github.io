@@ -34,6 +34,35 @@ export class PhysicsWorld {
     return body;
   }
 
+  // An upright cylinder that stands until something hits it, then falls and rolls. Its origin is the middle of its
+  // foot, so whatever is drawn for it can simply copy its position and rotation.
+  createLooseCylinder(foot, height, radius, options = {}) {
+    const bodyDesc = this.RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(foot[0], foot[1], foot[2])
+      .setLinearDamping(0.4)
+      .setAngularDamping(0.6);
+    const body = this.world.createRigidBody(bodyDesc);
+    const collider = this.RAPIER.ColliderDesc
+      .cylinder(height / 2, radius)
+      .setTranslation(0, height / 2, 0)
+      .setDensity(options.density ?? 0.5)
+      .setFriction(options.friction ?? 0.7)
+      .setRestitution(options.restitution ?? 0.1);
+    this.world.createCollider(collider, body);
+    // Asleep until touched, so a thin post does not tip over on its own.
+    body.sleep();
+    this.recordStaticCollider('cylinder', [foot[0], foot[1] + height / 2, foot[2]], {
+      name: options.debugName || 'LooseCylinder',
+      visualName: options.visualName || null,
+      halfHeight: height / 2,
+      radius,
+      rotation: [0, 0, 0],
+      sensor: false,
+      loose: true
+    });
+    return body;
+  }
+
   createFixedTrimesh(position, vertices, indices, options = {}) {
     const bodyDesc = this.RAPIER.RigidBodyDesc.fixed().setTranslation(position[0], position[1], position[2]);
     if (options.rotation) {
@@ -81,7 +110,7 @@ export class PhysicsWorld {
   castStaticCameraRay(origin, direction, maxDistance) {
     let nearest = null;
     for (const collider of this.staticColliders) {
-      if (collider.sensor || collider.type === 'trimesh') continue;
+      if (collider.sensor || collider.loose || collider.type === 'trimesh') continue;
       const toi = intersectStaticCollider(origin, direction, collider);
       if (!Number.isFinite(toi) || toi < 0 || toi > maxDistance) continue;
       if (!nearest || toi < nearest.toi) {

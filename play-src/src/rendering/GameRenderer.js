@@ -8,8 +8,8 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 const QUALITY_PROFILES = {
   low: { pixelRatio: 1, minPixelRatio: 0.45, maxRenderPixels: 1100000, shadows: false, post: false, bloom: 0.04 },
-  medium: { pixelRatio: 1.15, minPixelRatio: 0.5, maxRenderPixels: 1720000, shadows: true, post: true, bloom: 0.12 },
-  high: { pixelRatio: 1.2, minPixelRatio: 0.5, maxRenderPixels: 1900000, shadows: true, post: true, bloom: 0.16 }
+  medium: { pixelRatio: 1.15, minPixelRatio: 0.5, maxRenderPixels: 1720000, shadows: true, post: true, bloom: 0.34 },
+  high: { pixelRatio: 1.2, minPixelRatio: 0.5, maxRenderPixels: 1900000, shadows: true, post: true, bloom: 0.42 }
 };
 const DEFAULT_QUALITY_PROFILE = QUALITY_PROFILES.medium;
 
@@ -69,7 +69,8 @@ export class GameRenderer {
     if (this.composer && this.bloom) return this.composer;
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.18, 0.58, 0.92);
+    // Only what is brighter than white glows: lanterns and lamps, not the sky or the sand.
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.34, 0.58, 1.0);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.resize();

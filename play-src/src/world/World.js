@@ -1,19 +1,15 @@
 // ABOUTME: Orchestrates terrain, roads, landmarks, interactions, and world updates for /play.
 // ABOUTME: Preserves portfolio zone contracts while allowing the island layout to be rebuilt.
 import * as THREE from 'three';
-import {
-  ISLAND_RADIUS,
-  circuitCheckpoints,
-  roadSegments,
-  zonePresentation
-} from './worldData.js';
+import { circuitCheckpoints, zonePresentation } from './worldData.js';
 import { Atmosphere } from './Atmosphere.js';
 import { CircuitMarkers } from './CircuitMarkers.js';
-import { Roads } from './Roads.js';
-import { Terrain } from './Terrain.js';
-import { Water } from './Water.js';
+import { Grass } from './Grass.js';
+import { Island } from './Island.js';
+import { Lamps } from './Lamps.js';
+import { QUALITY_ORDER, QUALITY_PROFILES } from './quality.js';
+import { Sea } from './Sea.js';
 import { Zones } from './Zones.js';
-import { createWorldMaterials, getIslandBoundaryRatio, QUALITY_ORDER, QUALITY_PROFILES, WATER_Y } from './WorldMaterials.js';
 
 const SURFACES = {
   road: { id: 'road', label: 'road', forwardGrip: 1, sideGrip: 1, engineFactor: 1, topSpeedFactor: 1, drag: 1, dustColor: 0x6f6250, skidColor: 0x161410, skidMarks: true },
@@ -33,14 +29,13 @@ const ROAD_SURFACES = {
 };
 
 export class World {
-  constructor({ scene, physics, environmentAssets }) {
+  constructor({ scene, physics, environmentAssets, islandModel }) {
     this.scene = scene;
     this.physics = physics;
     this.environmentAssets = environmentAssets;
-    this.materials = createWorldMaterials();
+    this.islandModel = islandModel;
     this.zones = [];
     this.surfaceState = { label: 'land', inWater: false, nearShore: false };
-    this.roadSegments = roadSegments;
     this.checkpoints = circuitCheckpoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
     this.landscapeQuality = this.readLandscapeQuality();
     this.circuit = {
@@ -67,16 +62,18 @@ export class World {
   }
 
   build() {
-    this.terrain = new Terrain(this);
-    this.water = new Water(this);
-    this.roads = new Roads(this);
+    this.island = new Island(this, this.islandModel);
+    this.sea = new Sea(this);
+    this.grass = new Grass(this);
+    this.lamps = new Lamps(this);
     this.zonesSystem = new Zones(this);
     this.circuitMarkers = new CircuitMarkers(this);
     this.atmosphere = new Atmosphere(this);
 
-    this.terrain.build();
-    this.water.build();
-    this.roads.build();
+    this.island.build();
+    this.sea.build();
+    this.grass.build();
+    this.lamps.build();
     this.zonesSystem.build();
     this.circuitMarkers.build();
     this.atmosphere.build();
@@ -101,9 +98,8 @@ export class World {
     if (!QUALITY_PROFILES[quality]) return this.landscapeQuality;
     this.landscapeQuality = quality;
     localStorage.setItem('portfolio-drive-landscape-quality', quality);
-    this.water.applyQuality();
-    this.roads.applyQuality();
     this.atmosphere.applyQuality();
+    this.grass.applyQuality();
     this.onQualityChange?.(quality);
     return this.landscapeQuality;
   }
@@ -124,7 +120,16 @@ export class World {
     return best;
   }
 
+  // Where the car is put for a stop: the place written for it, moved onto the nearest road and turned to face
+  // along that road, so the car never arrives across a lane or pointing at a field.
   getRespawnPose(zoneId = 'landing') {
+    const pose = this.getWrittenRespawnPose(zoneId);
+    const onRoad = this.island.roadPoseNear(pose.position.x, pose.position.z, pose.heading);
+    if (!onRoad) return pose;
+    return { position: new THREE.Vector3(onRoad.x, this.island.heightAt(onRoad.x, onRoad.z) + 1.05, onRoad.z), heading: onRoad.heading };
+  }
+
+  getWrittenRespawnPose(zoneId) {
     const zone = this.zones.find((item) => item.id === zoneId) || this.zones.find((item) => item.id === 'landing');
     if (!zone) {
       return { position: new THREE.Vector3(4, 1.45, 26), heading: 0 };
@@ -178,26 +183,26 @@ export class World {
 
   getSurfaceInfo(position) {
     if (!position) return SURFACES.road;
-    const boundaryRatio = getIslandBoundaryRatio(position.x, position.z, ISLAND_RADIUS);
-    const inWater = boundaryRatio > 1.012 || position.y < WATER_Y + 0.24;
-    const roadPath = this.roads?.getSurfaceAt(position.x, position.z, 0.9);
+    const depth = this.island.depthAt(position.x, position.z);
+    const road = this.island.roadAt(position.x, position.z);
     let surface = SURFACES.grass;
-    if (inWater) {
+    if (depth > 0.12) {
       surface = SURFACES.water;
-    } else if (roadPath) {
-      surface = roadSurfaceForPath(roadPath);
-    } else if (boundaryRatio > 0.965) {
+    } else if (road) {
+      surface = roadSurfaceForPath(road);
+    } else if (depth > -0.3) {
+      // The strip of beach the sea reaches.
       surface = SURFACES.shore;
-    } else if (boundaryRatio > 0.88) {
+    } else if (this.island.sandAt(position.x, position.z) > 0.5) {
       surface = SURFACES.sand;
     }
     this.surfaceState = {
       label: surface.label,
       inWater: surface.id === 'water',
       nearShore: surface.id === 'shore' || surface.id === 'sand',
-      onRoad: Boolean(roadPath),
-      roadId: roadPath?.id || null,
-      roadHierarchy: roadPath?.hierarchy || null,
+      onRoad: Boolean(road),
+      roadId: road?.id || null,
+      roadHierarchy: road?.hierarchy || null,
       audioId: surface.audioId || surface.id,
       effectId: surface.effectId || surface.id
     };
@@ -257,7 +262,9 @@ export class World {
   }
 
   update(dt, elapsed, vehiclePosition, vehicle) {
-    this.water.update(dt, elapsed, vehiclePosition, vehicle);
+    this.sea.update(dt, elapsed, vehicle);
+    this.grass.update(elapsed, vehiclePosition);
+    this.lamps.update();
     this.updateCircuitFeedback(dt);
     this.circuitMarkers.update(elapsed);
     this.atmosphere.update(dt, elapsed);

@@ -11,9 +11,17 @@ import { Vehicle } from '../player/Vehicle.js';
 import { CameraRig } from '../player/CameraRig.js';
 import { loadEnvironmentAssets } from '../world/EnvironmentAssets.js';
 import { EveningLight } from '../world/EveningLight.js';
+import { loadIslandModel } from '../world/Island.js';
 import { World } from '../world/World.js';
 import { UI } from '../ui/UI.js';
 import { GameRenderer } from '../rendering/GameRenderer.js';
+
+// What the car is given when the player is not driving: nothing pressed, brakes held.
+const PARKED_INPUT = {
+  actions: { forward: false, backward: false, left: false, right: false, boost: false, handbrake: false, brake: true, jump: false },
+  joystick: { x: 0, y: 0 },
+  consume: () => false
+};
 
 export class Game {
   constructor(RAPIER) {
@@ -42,11 +50,13 @@ export class Game {
     this.audio = new AudioSystem();
     this.achievements = new Achievements();
     this.physics = new PhysicsWorld(this.RAPIER);
-    this.environmentAssets = await loadEnvironmentAssets();
+    const [environmentAssets, islandModel] = await Promise.all([loadEnvironmentAssets(), loadIslandModel()]);
+    this.environmentAssets = environmentAssets;
     this.world = new World({
       scene: this.scene,
       physics: this.physics,
-      environmentAssets: this.environmentAssets
+      environmentAssets,
+      islandModel
     });
     this.world.onQualityChange = (quality) => this.rendererSystem.setQuality(quality);
     this.rendererSystem.setQuality(this.world.landscapeQuality);
@@ -57,6 +67,7 @@ export class Game {
       audio: this.audio,
       world: this.world
     });
+    await this.vehicle.ready;
     this.cameraRig = new CameraRig(this.camera, this.vehicle, this.input, this.physics);
     this.analytics = new Analytics();
     this.ui = new UI({ game: this, achievements: this.achievements, audio: this.audio });
@@ -161,9 +172,10 @@ export class Game {
 
     const canDrive = this.started && !this.ui.isPanelOpen();
     this.physics.step(dt, (fixedDt) => {
-      if (canDrive) {
-        this.vehicle.update(this.input, fixedDt);
-      }
+      // The car's suspension is part of this update, so it runs on every step. Before the drive starts and while
+      // a panel is open the car simply gets no input and holds its brakes; without the update it would drop
+      // onto its belly.
+      this.vehicle.update(canDrive ? this.input : PARKED_INPUT, fixedDt);
     });
     this.vehicle.postPhysics();
 
