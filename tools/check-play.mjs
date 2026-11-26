@@ -1,0 +1,1103 @@
+// ABOUTME: Loads the built /play page in a test browser and measures what it really builds and does.
+// ABOUTME: Fails when a model, a visible part, a collider's shape, a link or a car behaviour is missing.
+
+// Usage:
+//   node tools/check-play.mjs                    run the checks, exit 1 on any failure
+//   node tools/check-play.mjs --snapshot <name>  also save what was measured under .claude-tools/<name>/
+//   node tools/check-play.mjs --pictures         with --snapshot: also save a picture from each camera pose
+//   node tools/check-play.mjs --prove            break the page one way at a time and require each check to fail
+//   node tools/check-play.mjs --defer colliders,roads   print those rules' findings without failing on them
+//
+// An empty result is a failure here, never a pass: a check that finds nothing to measure says so.
+// The page is served from this repository by this script. Every request to anywhere else is stopped and
+// counted, so a run can never write to the live Supabase data or raise the shared potato counter.
+
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { dirname, extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const toolsRoot = resolve(repoRoot, '.claude-tools');
+const args = process.argv.slice(2);
+const snapshotName = readFlagValue('--snapshot');
+const wantPictures = args.includes('--pictures');
+const fault = readFlagValue('--fault');
+// Groups of rules that are measured and printed in this run without failing it. Each one names a defect that
+// is already recorded and has a planned fix; the flag is removed from package.json when that fix lands.
+const deferred = new Set((readFlagValue('--defer') || '').split(',').filter(Boolean));
+const deferredFindings = [];
+const failures = [];
+const notes = [];
+// A collider may reach this far past what is seen before it counts as a wall the player cannot see.
+const COLLIDER_OVERHANG_LIMIT = 0.5;
+// Anything lower than this over a road is in the way of the car, which is about 1.5 m tall.
+const ROAD_CLEAR_HEIGHT = 2.5;
+
+// One way to break the page per name, and words the failure it must cause has to contain. Used by --prove.
+const FAULTS = {
+  'missing-model': 'polish-props.glb',
+  'missing-car': 'car model',
+  'no-fcc': 'VIS_Landmark_education',
+  'hidden-ground': 'ToyIslandGrassPlateau',
+  'ghost-wall': 'FAULT_wall has no visible shape',
+  'oversized-collider': 'FAULT_wide reaches',
+  'road-block': 'FAULT_block',
+  'outside-request': 'outside this repository',
+  'no-wheelie': 'wheelie',
+  'no-jump': 'jump',
+  'dead-link': 'does not exist'
+};
+
+// The kept parts of the world, by the name the page gives them. Each must exist, be visible, hold triangles,
+// and change the picture when it is hidden.
+const KEPT_PARTS = [
+  { name: 'ToyIslandGrassPlateau', what: 'the ground', pose: 'overview' },
+  { name: 'ROAD_Network', what: 'the roads', pose: 'overview' },
+  { name: 'ToyIslandOcean', what: 'the sea', pose: 'overview' },
+  { name: 'MedievalIslandSkyDome', what: 'the sky', pose: 'spawn' },
+  { name: 'Vehicle', what: 'the car', pose: 'car' },
+  { name: 'VIS_Landmark_education', what: 'the FCC building', pose: 'zone:education' }
+];
+
+if (args.includes('--prove')) {
+  process.exit(proveChecksFail());
+}
+if (fault && !(fault in FAULTS)) {
+  console.error(`Unknown fault "${fault}". Known: ${Object.keys(FAULTS).join(', ')}`);
+  process.exit(2);
+}
+
+const chromePath = findTestBrowser();
+const snapshotDir = snapshotName ? insideTools(snapshotName) : null;
+const modelFiles = await readModelNames();
+const server = await startServer();
+const browser = await puppeteer.launch({
+  executablePath: chromePath,
+  headless: true,
+  // Without a profile folder puppeteer makes one in the system temp folder, outside the repository.
+  userDataDir: resolve(toolsRoot, 'play-check-profile'),
+  args: ['--no-sandbox', '--disable-setuid-sandbox', '--autoplay-policy=no-user-gesture-required']
+});
+
+let measured = null;
+try {
+  measured = await measurePage({ analyticsOff: true });
+  if (snapshotDir && measured.ready) {
+    // What a local preview does when nothing switches the analytics off. Recorded, not a failure of this run.
+    const open = await measurePage({ analyticsOff: false, loadOnly: true });
+    measured.withoutAnalyticsSwitch = { outsideRequests: open.outsideRequests };
+  }
+} finally {
+  await browser.close();
+  await new Promise((done) => server.instance.close(done));
+}
+
+if (snapshotDir && measured?.ready) await saveSnapshot(snapshotDir, measured);
+
+for (const note of notes) console.log(`note: ${note}`);
+for (const finding of deferredFindings) console.log(`not judged in this run (${[...deferred].join(', ')}): ${finding}`);
+if (failures.length) {
+  console.error(`check-play failed with ${failures.length} issue(s):`);
+  for (const failure of failures) console.error(`- ${failure}`);
+  process.exit(1);
+}
+console.log(`check-play passed: ${measured.summary}`);
+
+// ---------------------------------------------------------------------------------------------------------
+
+async function measurePage({ analyticsOff, loadOnly = false }) {
+  const result = { ready: false, outsideRequests: [], consoleErrors: [], pageErrors: [], badResponses: [], modelResponses: {} };
+  const page = await browser.newPage();
+  const record = !loadOnly;
+  try {
+    await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
+    await page.setRequestInterception(true);
+    page.on('request', (request) => {
+      const url = request.url();
+      if (url.startsWith(server.base) || url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('about:')) {
+        request.continue();
+        return;
+      }
+      result.outsideRequests.push(`${request.method()} ${url.split('?')[0]}`);
+      request.abort();
+    });
+    page.on('response', (response) => {
+      const url = response.url();
+      if (!url.startsWith(server.base)) return;
+      const file = url.slice(server.base.length).split('?')[0];
+      if (file.endsWith('.glb')) result.modelResponses[file.split('/').pop()] = response.status();
+      if (response.status() >= 400) result.badResponses.push(`${response.status()} ${file}`);
+    });
+    page.on('console', (message) => {
+      // A stopped request to another site prints its own console error; it is counted as an outside request.
+      if (message.type() === 'error' && !/net::ERR_FAILED|net::ERR_BLOCKED_BY_CLIENT/.test(message.text())) {
+        result.consoleErrors.push(message.text().slice(0, 300));
+      }
+    });
+    page.on('pageerror', (error) => result.pageErrors.push(String(error.message).slice(0, 300)));
+    await page.evaluateOnNewDocument((off) => {
+      // The profile folder is reused between runs, so saved progress from the last run is cleared first.
+      localStorage.clear();
+      localStorage.setItem('portfolio-drive-landscape-quality', 'medium');
+      localStorage.setItem('portfolio-drive-muted', '1');
+      if (off) localStorage.setItem('portfolio-drive-disable-analytics', '1');
+    }, analyticsOff);
+
+    await page.goto(`${server.base}/play/`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+    try {
+      await page.waitForFunction(
+        () => window.__portfolioDrive?.ready?.() && document.getElementById('loading')?.classList.contains('is-hidden'),
+        { timeout: 120000 }
+      );
+      result.ready = true;
+    } catch {
+      if (record) {
+        failures.push(`The page did not finish loading in 120 s, so nothing else could be measured. Page errors: ${result.pageErrors.join(' | ') || 'none'}. Console errors: ${result.consoleErrors.join(' | ') || 'none'}.`);
+      }
+      return result;
+    }
+    if (loadOnly) {
+      // The page records its visit shortly after loading; wait long enough to see it try.
+      await new Promise((done) => setTimeout(done, 4000));
+      return result;
+    }
+
+    const carModel = await page.waitForFunction(
+      () => { const first = window.__portfolioDrive.game.vehicle.modelRoot.children[0]; return first ? first.name || '(an unnamed box)' : false; },
+      { timeout: 60000 }
+    ).then((handle) => handle.jsonValue()).catch(() => null);
+    if (carModel !== 'VehicleModel_SabreTurboGLB') {
+      failures.push(`The car model did not load: the page shows ${carModel ? `"${carModel}"` : 'nothing'} where VehicleModel_SabreTurboGLB belongs.`);
+    }
+
+    await page.evaluate(installProbe);
+    result.graphics = await page.evaluate(() => window.__playCheck.graphics());
+    if (snapshotDir) result.frameTimes = await page.evaluate(() => window.__playCheck.frameTimes(5000));
+
+    await page.evaluate(() => window.__playCheck.freeze());
+    if (fault) await page.evaluate((name) => window.__playCheck.breakPage(name), fault);
+
+    result.scene = await page.evaluate(() => window.__playCheck.scene());
+    result.colliders = await page.evaluate(() => window.__playCheck.colliders());
+    result.parts = await page.evaluate((parts) => window.__playCheck.parts(parts), KEPT_PARTS);
+    result.frames = await page.evaluate(() => window.__playCheck.frames());
+    result.onRoads = await page.evaluate(() => window.__playCheck.onRoads());
+    result.notSolid = await page.evaluate(() => window.__playCheck.notSolid());
+    result.car = await page.evaluate(() => window.__playCheck.car());
+    result.zones = await page.evaluate(() => window.__playCheck.zones());
+    if (snapshotDir) result.carAgain = await page.evaluate(() => window.__playCheck.car());
+    if (snapshotDir && wantPictures) result.pictures = await page.evaluate(() => window.__playCheck.pictures());
+
+    judge(result);
+  } finally {
+    await page.close();
+  }
+  return result;
+}
+
+function judge(result) {
+  const failIn = (group, message) => (deferred.has(group) ? deferredFindings : failures).push(message);
+  // Loading.
+  for (const error of result.pageErrors) failures.push(`The page threw an error: ${error}`);
+  for (const error of result.consoleErrors) failures.push(`The page logged an error: ${error}`);
+  for (const bad of result.badResponses) failures.push(`A file the page asked for was not served: ${bad}`);
+  if (!modelFiles.length) failures.push('No model file names were found in play/game-assets/index.js, so model loading could not be checked.');
+  for (const file of modelFiles) {
+    const status = result.modelResponses[file];
+    if (status !== 200) failures.push(`The model ${file} ${status ? `was answered with ${status}` : 'was never requested'}; the page needs it.`);
+  }
+  for (const request of result.outsideRequests) {
+    failures.push(`The page tried to reach a server outside this repository during a test: ${request}`);
+  }
+
+  // The kept parts exist and draw.
+  if (result.scene.objects.length < 20) failures.push(`The scene holds only ${result.scene.objects.length} objects, so there was no world to measure.`);
+  if (result.frames.spawn.colours < 64) {
+    failures.push(`The first view shows only ${result.frames.spawn.colours} different colours across the screen; a world is not being drawn.`);
+  }
+  for (const part of result.parts) {
+    if (!part.found) {
+      failures.push(`${part.name} (${part.what}) is not in the scene.`);
+    } else if (!part.visible || part.triangles < 1) {
+      failures.push(`${part.name} (${part.what}) is in the scene but ${part.visible ? 'holds no triangles' : 'is hidden'}.`);
+    } else if (part.changed < 0.005) {
+      failures.push(`Hiding ${part.name} (${part.what}) changes ${(part.changed * 100).toFixed(2)}% of the picture taken looking at it, so it is not being drawn.`);
+    }
+  }
+
+  // Colliders match what is visible.
+  if (!result.colliders.length) failures.push('The physics world holds no colliders, so the car has nothing to drive on.');
+  for (const collider of result.colliders) {
+    if (collider.sensor) continue;
+    if (!collider.visual) {
+      failIn('colliders', `The collider ${collider.name} has no visible shape: it ${collider.visualName ? `names ${collider.visualName}, which is ${collider.visualFound ? 'hidden' : 'not in the scene'}` : 'names none'}.`);
+    } else if (collider.overhang > COLLIDER_OVERHANG_LIMIT) {
+      failIn('colliders', `The collider ${collider.name} reaches ${collider.overhang.toFixed(2)} m past the visible shape ${collider.visualName}; anything over ${COLLIDER_OVERHANG_LIMIT} m is a wall the player cannot see.`);
+    }
+  }
+
+  // Nothing on a road.
+  if (result.onRoads.roadTriangles < 1) {
+    failures.push('No road surface was found in the scene, so whether anything sits on a road could not be checked.');
+  }
+  for (const item of result.onRoads.items) {
+    failIn('roads', `${item.path} sits on a road or its shoulder: ${item.triangles} of its triangles overlap the road surface below ${ROAD_CLEAR_HEIGHT} m, lowest at ${item.lowest} m.`);
+  }
+
+  // The car.
+  const car = result.car;
+  if (car.steer.turned < 0.05) failures.push(`Steering left for half a second turned the car ${car.steer.turned.toFixed(3)} rad; steering does nothing.`);
+  if (car.launch.speedAt3s < 15) failures.push(`From rest the car reached ${car.launch.speedAt3s} m/s in 3 s; it should pass 15.`);
+  if (car.boost.speedAt3s < car.launch.speedAt3s * 1.1) failures.push(`With boost the car reached ${car.boost.speedAt3s} m/s in 3 s against ${car.launch.speedAt3s} without; boost adds nothing.`);
+  if (car.brake.stoppedAfterFrames === null) failures.push(`The brake did not stop the car within 5 s from ${car.brake.fromSpeed} m/s.`);
+  if (car.burnout.burnoutFrames < 30 || car.burnout.maxSpeedWhileHeld > 4.5) {
+    failures.push(`Holding forward and reverse from rest gave ${car.burnout.burnoutFrames} of 72 frames of burnout with the car reaching ${car.burnout.maxSpeedWhileHeld} m/s; a burnout holds the car near still.`);
+  }
+  if (!car.burnout.wheelieSeen || car.burnout.maxNoseLift < 0.05) {
+    failures.push(`Releasing reverse after a burnout gave no wheelie: wheelie state ${car.burnout.wheelieSeen ? 'seen' : 'never seen'}, nose lifted ${car.burnout.maxNoseLift} (0.05 is about 3 degrees).`);
+  }
+  if (car.jump.rise < 0.3 || car.jump.landedAfterFrames === null) {
+    failures.push(`The jump lifted the car ${car.jump.rise} m and it ${car.jump.landedAfterFrames === null ? 'did not land on its wheels within 3 s' : 'landed'}; a jump clears 0.3 m and lands.`);
+  }
+  if (!car.loop.finished || car.loop.respawns > 0) {
+    failures.push(`Driving the circuit ${car.loop.finished ? 'finished' : `stopped at checkpoint ${car.loop.checkpoint} of ${car.loop.checkpoints}`} with ${car.loop.respawns} respawn(s) in ${car.loop.frames} frames; the car must be able to drive the whole loop.`);
+  }
+
+  // Every stop opens, says something, and its links lead somewhere.
+  if (!result.zones.length) failures.push('The world holds no zones, so no stop could be opened.');
+  for (const zone of result.zones) {
+    if (!zone.opened) failures.push(`The stop ${zone.id} did not open a panel.`);
+    else if (zone.lines + zone.links.length < 1) failures.push(`The stop ${zone.id} opened an empty panel.`);
+    for (const link of zone.links) {
+      if (link.target !== '_blank') failures.push(`The link "${link.label}" at ${zone.id} does not open in a new tab.`);
+      if (/^(https?:|mailto:)/.test(link.href)) continue;
+      const file = localFileForLink(link.href);
+      if (!file || !existsSync(file)) failures.push(`The link "${link.label}" at ${zone.id} points at ${link.href}, which does not exist in this repository.`);
+    }
+  }
+
+  const solid = result.colliders.filter((collider) => !collider.sensor).length;
+  result.summary = `${result.scene.objects.length} objects, ${result.scene.triangles} triangles in the scene, ${solid} solid colliders, ${result.zones.length} stops, circuit driven in ${(result.car.loop.frames / 60).toFixed(1)} s of game time`;
+  if (result.notSolid.count) {
+    notes.push(`${result.notSolid.count} visible objects taller than 1 m stand on the island with no collider, so the car passes through them (largest: ${result.notSolid.items.slice(0, 3).map((item) => item.path).join(', ')}).`);
+  }
+}
+
+
+// Everything below runs inside the page.
+function installProbe() {
+  const game = window.__portfolioDrive.game;
+  const scene = game.scene;
+  const world = game.world;
+  const vehicle = game.vehicle;
+  const ROAD_CLEAR_HEIGHT = 2.5;
+  const r3 = (value) => Math.round(value * 1000) / 1000;
+  const probe = { frame: 0 };
+  window.__playCheck = probe;
+
+  probe.graphics = () => {
+    const gl = game.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return {
+      renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown',
+      canvas: [game.renderer.domElement.width, game.renderer.domElement.height],
+      quality: world.landscapeQuality
+    };
+  };
+
+  // Real frames, driven by the browser, with the car driving forward. Reported only: this number depends on
+  // what else the machine is doing.
+  probe.frameTimes = (milliseconds) => new Promise((done) => {
+    game.startDriving();
+    game.input.actions.forward = true;
+    const deltas = [];
+    let last = null;
+    const started = performance.now();
+    const tick = (now) => {
+      if (last !== null) deltas.push(now - last);
+      last = now;
+      if (now - started < milliseconds) requestAnimationFrame(tick);
+      else {
+        game.input.actions.forward = false;
+        deltas.sort((a, b) => a - b);
+        const at = (fraction) => r3(deltas[Math.min(deltas.length - 1, Math.floor(deltas.length * fraction))] || 0);
+        done({ frames: deltas.length, median: at(0.5), p95: at(0.95), worst: at(1) });
+      }
+    };
+    requestAnimationFrame(tick);
+  });
+
+  // From here on the page advances only when asked, one sixtieth of a second at a time, and draws only when
+  // asked. The same inputs then give the same motion on every run.
+  probe.freeze = () => {
+    game.renderer.setAnimationLoop(null);
+    probe.draw = game.rendererSystem.render.bind(game.rendererSystem);
+    game.rendererSystem.render = () => {};
+    game.ticker.last = 0;
+    game.physics.accumulator = 0;
+    probe.frame = 0;
+    game.startDriving();
+    probe.respawns = 0;
+    const respawn = vehicle.respawn.bind(vehicle);
+    vehicle.respawn = (...values) => { probe.respawns += 1; return respawn(...values); };
+  };
+
+  probe.step = (count, each) => {
+    for (let index = 0; index < count; index += 1) {
+      probe.frame += 1;
+      // The clock is rewound before every frame so each frame is the same length to the last bit. Counting
+      // time upward instead makes frame lengths differ by rounding, and the physics then steps unevenly.
+      game.ticker.last = 0;
+      game.loop(1000 / 60);
+      if (each && each(index) === false) return index + 1;
+    }
+    return count;
+  };
+
+  const hold = (names) => {
+    for (const name of Object.keys(game.input.actions)) game.input.actions[name] = names.includes(name);
+  };
+
+  const state = () => {
+    const p = vehicle.body.translation();
+    const v = vehicle.body.linvel();
+    const q = vehicle.body.rotation();
+    const drive = vehicle.controller.driveState || {};
+    return {
+      x: r3(p.x), y: r3(p.y), z: r3(p.z),
+      speed: r3(Math.hypot(v.x, v.z)),
+      rise: r3(v.y),
+      heading: r3(vehicle.heading),
+      // The height of the car's forward direction: above zero means the nose is up.
+      nose: r3(2 * (q.y * q.z - q.w * q.x)),
+      wheels: vehicle.controller.groundedWheels,
+      burnout: Boolean(drive.burnout),
+      wheelie: Boolean(drive.wheelie),
+      boost: Boolean(drive.boost)
+    };
+  };
+
+  // Every trial starts from the same state: the car placed exactly, its steering and throttle at zero (a respawn
+  // leaves both where they were), and the physics clock empty.
+  const startAt = (zoneId) => {
+    hold([]);
+    world.circuit.active = false;
+    game.respawn(zoneId);
+    vehicle.controller.steering = 0;
+    vehicle.controller.throttle = 0;
+    game.physics.accumulator = 0;
+    probe.step(90);
+  };
+
+  const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
+
+  probe.car = () => {
+    const result = {};
+    const trace = [];
+    const sample = (label) => trace.push({ label, ...state() });
+
+    // Which way is left: read from what the car does, not assumed.
+    startAt('landing');
+    hold(['forward']);
+    probe.step(60);
+    const before = vehicle.heading;
+    hold(['forward', 'left']);
+    probe.step(30);
+    const turned = wrap(vehicle.heading - before);
+    result.steer = { turned: r3(Math.abs(turned)), leftSign: Math.sign(turned) || 1 };
+
+    startAt('landing');
+    hold(['forward']);
+    const launchSpeeds = [];
+    probe.step(180, (index) => { if ((index + 1) % 60 === 0) { launchSpeeds.push(state().speed); sample('launch'); } });
+    result.launch = { speedAt1s: launchSpeeds[0], speedAt2s: launchSpeeds[1], speedAt3s: launchSpeeds[2] };
+
+    // Braking carries straight on from the launch.
+    const brakeFrom = state();
+    hold(['brake']);
+    let stoppedAfter = null;
+    probe.step(300, (index) => {
+      if (state().speed < 0.5) { stoppedAfter = index + 1; return false; }
+      return true;
+    });
+    const brakeEnd = state();
+    sample('brake');
+    result.brake = {
+      fromSpeed: brakeFrom.speed,
+      stoppedAfterFrames: stoppedAfter,
+      distance: r3(Math.hypot(brakeEnd.x - brakeFrom.x, brakeEnd.z - brakeFrom.z))
+    };
+
+    startAt('landing');
+    hold(['forward', 'boost']);
+    const boostSpeeds = [];
+    let boostSeen = false;
+    probe.step(180, (index) => {
+      if (state().boost) boostSeen = true;
+      if ((index + 1) % 60 === 0) { boostSpeeds.push(state().speed); sample('boost'); }
+    });
+    result.boost = { speedAt1s: boostSpeeds[0], speedAt2s: boostSpeeds[1], speedAt3s: boostSpeeds[2], boostSeen };
+
+    startAt('landing');
+    hold(['forward', 'backward']);
+    let burnoutFrames = 0;
+    let maxHeld = 0;
+    probe.step(72, () => {
+      const now = state();
+      if (now.burnout) burnoutFrames += 1;
+      maxHeld = Math.max(maxHeld, now.speed);
+    });
+    sample('burnout');
+    hold(['forward']);
+    let wheelieSeen = false;
+    let maxNose = -1;
+    probe.step(90, () => {
+      const now = state();
+      if (now.wheelie) wheelieSeen = true;
+      maxNose = Math.max(maxNose, now.nose);
+    });
+    sample('wheelie');
+    result.burnout = { burnoutFrames, maxSpeedWhileHeld: r3(maxHeld), wheelieSeen, maxNoseLift: r3(maxNose), speedAfter: state().speed };
+
+    startAt('landing');
+    hold(['forward']);
+    probe.step(90);
+    const ground = state().y;
+    game.input.pressed.add('jump');
+    let top = ground;
+    let left = false;
+    let landedAfter = null;
+    probe.step(180, (index) => {
+      const now = state();
+      top = Math.max(top, now.y);
+      if (now.wheels < 2) left = true;
+      if (left && now.wheels >= 2) { landedAfter = index + 1; return false; }
+      return true;
+    });
+    sample('jump');
+    result.jump = { rise: r3(top - ground), leftGround: left, landedAfterFrames: landedAfter };
+
+    // The circuit: start at its gate and steer for each checkpoint in turn.
+    startAt('circuit');
+    probe.respawns = 0;
+    game.startCircuit();
+    const checkpoints = world.checkpoints;
+    const finishedBefore = world.circuit.finishedCount;
+    let onRoadFrames = 0;
+    let slowFrames = 0;
+    const loopFrames = probe.step(7200, (index) => {
+      if (world.circuit.finishedCount > finishedBefore) return false;
+      const target = checkpoints[Math.min(checkpoints.length - 1, world.circuit.checkpoint + 1)];
+      const now = state();
+      const error = wrap(Math.atan2(target.x - now.x, target.z - now.z) - vehicle.heading);
+      const limit = Math.abs(error) > 0.5 ? 12 : 30;
+      const names = [];
+      if (now.speed < limit) names.push('forward');
+      else if (now.speed > limit + 6) names.push('brake');
+      if (Math.abs(error) > 0.04) names.push(error * result.steer.leftSign > 0 ? 'left' : 'right');
+      hold(names);
+      if (world.surfaceState?.onRoad) onRoadFrames += 1;
+      if (index > 180 && now.speed < 1) slowFrames += 1;
+      if (index % 120 === 0) sample('loop');
+      return true;
+    });
+    hold([]);
+    result.loop = {
+      finished: world.circuit.finishedCount > finishedBefore,
+      frames: loopFrames,
+      checkpoint: world.circuit.checkpoint,
+      checkpoints: checkpoints.length - 1,
+      respawns: probe.respawns,
+      onRoadShare: r3(onRoadFrames / Math.max(1, loopFrames)),
+      framesNearStill: slowFrames,
+      lap: r3(world.circuit.lastLap || 0)
+    };
+    world.circuit.active = false;
+    result.trace = trace;
+    return result;
+  };
+
+  // ---- the scene ----
+
+  const visibleInScene = (object) => {
+    for (let node = object; node; node = node.parent) if (!node.visible) return false;
+    return true;
+  };
+
+  const pathOf = (object) => {
+    const names = [];
+    for (let node = object; node && node !== scene; node = node.parent) names.unshift(node.name || `(${node.type})`);
+    return names.join('/');
+  };
+
+  const triangleCount = (object) => {
+    const geometry = object.geometry;
+    if (!geometry) return 0;
+    const base = geometry.index ? geometry.index.count / 3 : (geometry.attributes.position?.count || 0) / 3;
+    return Math.round(base * (object.isInstancedMesh ? object.count : 1));
+  };
+
+  const localBox = (object) => {
+    if (object.isInstancedMesh) {
+      object.computeBoundingBox();
+      return object.boundingBox;
+    }
+    if (!object.geometry.boundingBox) object.geometry.computeBoundingBox();
+    return object.geometry.boundingBox;
+  };
+
+  const worldBox = (object) => {
+    const box = localBox(object);
+    if (!box || box.isEmpty()) return null;
+    const moved = box.clone().applyMatrix4(object.matrixWorld);
+    return [moved.min.x, moved.min.y, moved.min.z, moved.max.x, moved.max.y, moved.max.z];
+  };
+
+  const treeBox = (root) => {
+    let union = null;
+    root.traverse((object) => {
+      if (!object.isMesh || !object.geometry || !visibleInScene(object)) return;
+      const box = worldBox(object);
+      if (!box) return;
+      if (!union) union = box.slice();
+      else for (let axis = 0; axis < 3; axis += 1) {
+        union[axis] = Math.min(union[axis], box[axis]);
+        union[axis + 3] = Math.max(union[axis + 3], box[axis + 3]);
+      }
+    });
+    return union;
+  };
+
+  const hashNumbers = (seed, read, count) => {
+    let hash = seed;
+    for (let index = 0; index < count; index += 1) {
+      const value = read(index) | 0;
+      hash = Math.imul(hash ^ (value & 0xff), 16777619);
+      hash = Math.imul(hash ^ ((value >>> 8) & 0xff), 16777619);
+      hash = Math.imul(hash ^ ((value >>> 16) & 0xff), 16777619);
+      hash = Math.imul(hash ^ (value >>> 24), 16777619);
+    }
+    return hash;
+  };
+
+  // A fingerprint of a mesh's shape: its points to the millimetre and its triangle order.
+  const shapeHash = (object) => {
+    const geometry = object.geometry;
+    const position = geometry.attributes.position;
+    let hash = 2166136261;
+    if (position) {
+      hash = hashNumbers(hash, (index) => Math.round(position.getX(index) * 1000), position.count);
+      hash = hashNumbers(hash, (index) => Math.round(position.getY(index) * 1000), position.count);
+      hash = hashNumbers(hash, (index) => Math.round(position.getZ(index) * 1000), position.count);
+    }
+    if (geometry.index) hash = hashNumbers(hash, (index) => geometry.index.getX(index), geometry.index.count);
+    return (hash >>> 0).toString(16).padStart(8, '0');
+  };
+
+  const materialOf = (object) => {
+    const material = Array.isArray(object.material) ? object.material[0] : object.material;
+    if (!material) return null;
+    return {
+      type: material.type,
+      name: material.name || '',
+      colour: material.color ? `#${material.color.getHexString()}` : null,
+      glow: material.emissive ? `#${material.emissive.getHexString()}` : null,
+      roughness: material.roughness ?? null,
+      metalness: material.metalness ?? null,
+      opacity: material.opacity,
+      seeThrough: Boolean(material.transparent),
+      textured: Boolean(material.map)
+    };
+  };
+
+  probe.scene = () => {
+    scene.updateMatrixWorld(true);
+    const objects = [];
+    let triangles = 0;
+    scene.traverse((object) => {
+      if (object === scene) return;
+      const entry = { path: pathOf(object), type: object.type, visible: visibleInScene(object) };
+      const e = object.matrixWorld.elements;
+      entry.at = [r3(e[12]), r3(e[13]), r3(e[14])];
+      if (object.isMesh && object.geometry) {
+        entry.triangles = triangleCount(object);
+        entry.points = object.geometry.attributes.position?.count || 0;
+        if (object.isInstancedMesh) entry.instances = object.count;
+        entry.box = worldBox(object)?.map(r3) || null;
+        entry.shape = shapeHash(object);
+        entry.material = materialOf(object);
+        if (entry.visible) triangles += entry.triangles;
+      }
+      if (object.isLight) {
+        entry.light = { colour: `#${object.color.getHexString()}`, strength: r3(object.intensity) };
+      }
+      objects.push(entry);
+    });
+    const groups = scene.children.map((child) => {
+      let meshes = 0;
+      let tris = 0;
+      child.traverse((object) => {
+        if (object.isMesh && object.geometry && visibleInScene(object)) { meshes += 1; tris += triangleCount(object); }
+      });
+      return { name: child.name || `(${child.type})`, type: child.type, visible: child.visible, meshes, triangles: tris };
+    });
+    return { objects, triangles, groups };
+  };
+
+  // ---- colliders ----
+
+  const boxOfCollider = (collider) => {
+    const [cx, cy, cz] = collider.position;
+    if (collider.type === 'trimesh') {
+      const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+      for (let index = 0; index < collider.vertices.length; index += 3) {
+        for (let axis = 0; axis < 3; axis += 1) {
+          const value = collider.vertices[index + axis] + collider.position[axis];
+          box[axis] = Math.min(box[axis], value);
+          box[axis + 3] = Math.max(box[axis + 3], value);
+        }
+      }
+      return box;
+    }
+    if (collider.type === 'ball') {
+      const r = collider.radius;
+      return [cx - r, cy - r, cz - r, cx + r, cy + r, cz + r];
+    }
+    const half = collider.type === 'cylinder'
+      ? [collider.radius, collider.halfHeight, collider.radius]
+      : [collider.size[0] / 2, collider.size[1] / 2, collider.size[2] / 2];
+    const [rx, ry, rz] = collider.rotation || [0, 0, 0];
+    const a = Math.cos(rx), b = Math.sin(rx), c = Math.cos(ry), d = Math.sin(ry), e = Math.cos(rz), f = Math.sin(rz);
+    const m = [
+      [c * e, -c * f, d],
+      [a * f + b * e * d, a * e - b * f * d, -b * c],
+      [b * f - a * e * d, b * e + a * f * d, a * c]
+    ];
+    const reach = [0, 1, 2].map((row) => Math.abs(m[row][0]) * half[0] + Math.abs(m[row][1]) * half[1] + Math.abs(m[row][2]) * half[2]);
+    return [cx - reach[0], cy - reach[1], cz - reach[2], cx + reach[0], cy + reach[1], cz + reach[2]];
+  };
+
+  probe.colliders = () => {
+    scene.updateMatrixWorld(true);
+    return game.physics.getColliderDebugData().map((collider) => {
+      const box = boxOfCollider(collider);
+      const visualObject = collider.visualName ? scene.getObjectByName(collider.visualName) : null;
+      const visualBox = visualObject && visibleInScene(visualObject) ? treeBox(visualObject) : null;
+      let overhang = null;
+      let cover = null;
+      if (visualBox) {
+        overhang = 0;
+        for (let axis = 0; axis < 3; axis += 1) {
+          // A collider may sit lower than what is seen (it has thickness under the ground), never wider or taller.
+          if (axis !== 1) overhang = Math.max(overhang, visualBox[axis] - box[axis]);
+          overhang = Math.max(overhang, box[axis + 3] - visualBox[axis + 3]);
+        }
+        const area = (b) => Math.max(0, b[3] - b[0]) * Math.max(0, b[5] - b[2]);
+        cover = area(visualBox) > 0 ? area(box) / area(visualBox) : null;
+      }
+      return {
+        name: collider.name,
+        type: collider.type,
+        sensor: Boolean(collider.sensor),
+        visualName: collider.visualName || null,
+        visualFound: Boolean(visualObject),
+        visual: Boolean(visualBox),
+        box: box.map(r3),
+        visualBox: visualBox?.map(r3) || null,
+        overhang: overhang === null ? null : r3(overhang),
+        footprintCover: cover === null ? null : r3(cover),
+        points: collider.vertices ? collider.vertices.length / 3 : null
+      };
+    });
+  };
+
+  // ---- drawing ----
+
+  const aim = (pose) => {
+    game.camera.position.set(pose.from[0], pose.from[1], pose.from[2]);
+    game.camera.fov = pose.fov || 50;
+    game.camera.updateProjectionMatrix();
+    game.camera.lookAt(pose.at[0], pose.at[1], pose.at[2]);
+    game.camera.updateMatrixWorld(true);
+  };
+
+  const poseFor = (name) => {
+    if (name === 'overview') return { from: [0.01, 330, 0], at: [0, 0, 0], fov: 60 };
+    if (name === 'spawn') {
+      const p = vehicle.position;
+      return { from: [p.x - 4, p.y + 5, p.z - 13], at: [p.x + 2, p.y + 1.5, p.z + 8], fov: 58 };
+    }
+    if (name === 'car') {
+      const p = vehicle.position;
+      return { from: [p.x + 5, p.y + 3, p.z - 7], at: [p.x, p.y + 0.4, p.z], fov: 50 };
+    }
+    const pose = world.getPresentationPose(name.replace('zone:', ''));
+    return { from: pose.position.toArray(), at: pose.target.toArray(), fov: pose.fov };
+  };
+
+  const grab = () => {
+    probe.draw();
+    const gl = game.renderer.getContext();
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    const pixels = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    const samples = [];
+    for (let y = 4; y < height; y += 8) {
+      for (let x = 4; x < width; x += 8) {
+        const offset = (y * width + x) * 4;
+        samples.push((pixels[offset] << 16) | (pixels[offset + 1] << 8) | pixels[offset + 2]);
+      }
+    }
+    return { samples, calls: game.renderer.info.render.calls, triangles: game.renderer.info.render.triangles };
+  };
+
+  probe.parts = (parts) => {
+    startAt('landing');
+    return parts.map((part) => {
+      const object = scene.getObjectByName(part.name);
+      if (!object) return { ...part, found: false };
+      let triangles = 0;
+      object.traverse((child) => { if (child.isMesh && child.geometry) triangles += triangleCount(child); });
+      const visible = visibleInScene(object);
+      aim(poseFor(part.pose));
+      const shown = grab().samples;
+      const was = object.visible;
+      object.visible = false;
+      const hidden = grab().samples;
+      object.visible = was;
+      let differing = 0;
+      for (let index = 0; index < shown.length; index += 1) if (shown[index] !== hidden[index]) differing += 1;
+      return { ...part, found: true, visible, triangles, changed: r3(differing / Math.max(1, shown.length)) };
+    });
+  };
+
+  const poseNames = () => ['spawn', 'overview', ...world.zones.map((zone) => `zone:${zone.id}`)];
+
+  probe.frames = () => {
+    const result = {};
+    for (const name of poseNames()) {
+      aim(poseFor(name));
+      const frame = grab();
+      result[name.replace('zone:', '')] = { calls: frame.calls, triangles: frame.triangles, colours: new Set(frame.samples).size };
+    }
+    return result;
+  };
+
+  probe.pictures = () => {
+    const result = {};
+    for (const name of poseNames()) {
+      aim(poseFor(name));
+      probe.draw();
+      result[name.replace('zone:', '')] = game.renderer.domElement.toDataURL('image/png');
+    }
+    return result;
+  };
+
+  // ---- what stands where ----
+
+  // The objects a player would call scenery: on the island, smaller than a district, and not the car, the
+  // ground, the roads, the sea or the sky.
+  const scenery = () => {
+    const list = [];
+    scene.updateMatrixWorld(true);
+    scene.traverse((object) => {
+      if (!object.isMesh || !object.geometry?.attributes.position || !visibleInScene(object)) return;
+      for (let node = object; node; node = node.parent) {
+        if (node === vehicle.group || node.name === 'ROAD_Network') return;
+        // The car's own dust, smoke and skid marks, its water splashes, and the sky's clouds and their shadows.
+        if (/^(DEBUG_|VehicleFX_|WaterWheel|Atmosphere_|Cloud_|Cinematic)/.test(node.name)) return;
+      }
+      const box = worldBox(object);
+      if (!box) return;
+      const wide = Math.max(box[3] - box[0], box[5] - box[2]);
+      const middle = Math.hypot((box[0] + box[3]) / 2, (box[2] + box[5]) / 2);
+      if (wide > 90 || middle > 175) return;
+      list.push({ object, box });
+    });
+    return list;
+  };
+
+  const eachTriangle = (object, visit) => {
+    const position = object.geometry.attributes.position;
+    const index = object.geometry.index;
+    const count = index ? index.count : position.count;
+    const matrices = [];
+    if (object.isInstancedMesh) {
+      const local = object.matrixWorld.clone();
+      for (let instance = 0; instance < object.count; instance += 1) {
+        object.getMatrixAt(instance, local);
+        matrices.push(object.matrixWorld.clone().multiply(local).elements.slice());
+      }
+    } else {
+      matrices.push(object.matrixWorld.elements);
+    }
+    const point = (e, i) => {
+      const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+      return [e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]];
+    };
+    for (const e of matrices) {
+      for (let i = 0; i + 2 < count; i += 3) {
+        const a = point(e, index ? index.getX(i) : i);
+        const b = point(e, index ? index.getX(i + 1) : i + 1);
+        const c = point(e, index ? index.getX(i + 2) : i + 2);
+        visit(a, b, c);
+      }
+    }
+  };
+
+  // Do two flat triangles (x and z only) overlap by more than a touch.
+  const overlap = (t1, t2) => {
+    for (const [tri, other] of [[t1, t2], [t2, t1]]) {
+      for (let i = 0; i < 3; i += 1) {
+        const p = tri[i];
+        const q = tri[(i + 1) % 3];
+        const nx = q[1] - p[1];
+        const nz = p[0] - q[0];
+        const side = (point) => (point[0] - p[0]) * nx + (point[1] - p[1]) * nz;
+        const inside = side(tri[(i + 2) % 3]);
+        const sign = inside >= 0 ? 1 : -1;
+        if (other.every((point) => side(point) * sign <= 0.0001)) return false;
+      }
+    }
+    return true;
+  };
+
+  probe.onRoads = () => {
+    const cell = 6;
+    const grid = new Map();
+    let roadTriangles = 0;
+    const network = scene.getObjectByName('ROAD_Network');
+    network?.traverse((object) => {
+      // The edge layer is the asphalt plus its shoulders.
+      if (!object.isMesh || !object.geometry || !/foundation_(edge|surface)/.test(object.name)) return;
+      eachTriangle(object, (a, b, c) => {
+        const tri = [[a[0], a[2]], [b[0], b[2]], [c[0], c[2]]];
+        roadTriangles += 1;
+        const minX = Math.floor(Math.min(a[0], b[0], c[0]) / cell), maxX = Math.floor(Math.max(a[0], b[0], c[0]) / cell);
+        const minZ = Math.floor(Math.min(a[2], b[2], c[2]) / cell), maxZ = Math.floor(Math.max(a[2], b[2], c[2]) / cell);
+        for (let x = minX; x <= maxX; x += 1) for (let z = minZ; z <= maxZ; z += 1) {
+          const key = `${x},${z}`;
+          if (!grid.has(key)) grid.set(key, []);
+          grid.get(key).push(tri);
+        }
+      });
+    });
+    const items = [];
+    if (!roadTriangles) return { roadTriangles, items };
+    for (const { object, box } of scenery()) {
+      if (box[1] > ROAD_CLEAR_HEIGHT) continue;
+      // The ground itself lies under every road.
+      if (/^ToyIsland/.test(object.name)) continue;
+      let hits = 0;
+      let lowest = Infinity;
+      eachTriangle(object, (a, b, c) => {
+        const low = Math.min(a[1], b[1], c[1]);
+        if (low > ROAD_CLEAR_HEIGHT) return;
+        const tri = [[a[0], a[2]], [b[0], b[2]], [c[0], c[2]]];
+        const minX = Math.floor(Math.min(a[0], b[0], c[0]) / cell), maxX = Math.floor(Math.max(a[0], b[0], c[0]) / cell);
+        const minZ = Math.floor(Math.min(a[2], b[2], c[2]) / cell), maxZ = Math.floor(Math.max(a[2], b[2], c[2]) / cell);
+        for (let x = minX; x <= maxX; x += 1) for (let z = minZ; z <= maxZ; z += 1) {
+          const roads = grid.get(`${x},${z}`);
+          if (roads && roads.some((road) => overlap(tri, road))) {
+            hits += 1;
+            lowest = Math.min(lowest, low);
+            return;
+          }
+        }
+      });
+      if (hits) items.push({ path: pathOf(object), triangles: hits, lowest: r3(lowest) });
+    }
+    return { roadTriangles, items };
+  };
+
+  probe.notSolid = () => {
+    const solids = probe.colliders().filter((collider) => !collider.sensor && collider.type !== 'trimesh').map((collider) => collider.box);
+    const items = [];
+    for (const { object, box } of scenery()) {
+      if (/^ToyIsland/.test(object.name)) continue;
+      const tall = box[4] - box[1];
+      const area = (box[3] - box[0]) * (box[5] - box[2]);
+      if (tall < 1 || box[1] > ROAD_CLEAR_HEIGHT || area < 1) continue;
+      const touches = solids.some((solid) => box[0] < solid[3] && box[3] > solid[0] && box[2] < solid[5] && box[5] > solid[2]);
+      if (!touches) items.push({ path: pathOf(object), tall: r3(tall), area: r3(area) });
+    }
+    items.sort((a, b) => b.area * b.tall - a.area * a.tall);
+    return { count: items.length, items: items.slice(0, 200) };
+  };
+
+  // ---- stops ----
+
+  probe.zones = () => {
+    hold([]);
+    world.circuit.active = false;
+    const panel = document.getElementById('panel');
+    return world.zones.map((zone) => {
+      game.ui.openZone(zone, { skipScan: true });
+      const opened = !panel.hidden;
+      const entry = {
+        id: zone.id,
+        at: [r3(zone.position.x), r3(zone.position.z)],
+        radius: zone.radius,
+        opened,
+        title: document.getElementById('panel-title').textContent,
+        lines: document.querySelectorAll('#panel-body p, #panel-body h3').length,
+        text: [...document.querySelectorAll('#panel-body p, #panel-body h3')].map((node) => node.textContent),
+        links: [...document.querySelectorAll('#panel-actions a')].map((link) => ({
+          label: link.textContent,
+          href: link.getAttribute('href'),
+          target: link.target
+        })),
+        buttons: [...document.querySelectorAll('#panel-actions button')].map((item) => item.textContent)
+      };
+      game.ui.closePanel();
+      world.circuit.active = false;
+      return entry;
+    });
+  };
+
+  // ---- breaking the page on purpose, for --prove ----
+
+  probe.breakPage = (name) => {
+    if (name === 'no-fcc') {
+      const fcc = scene.getObjectByName('VIS_Landmark_education');
+      fcc.parent.remove(fcc);
+    }
+    if (name === 'hidden-ground') scene.getObjectByName('ToyIslandGrassPlateau').material.visible = false;
+    if (name === 'ghost-wall') game.physics.createFixedBox([40, 2, 40], [6, 4, 1], { debugName: 'FAULT_wall' });
+    if (name === 'oversized-collider') {
+      game.physics.createFixedBox([-74, 6, 58], [40, 12, 40], { debugName: 'FAULT_wide', visualName: 'VIS_Landmark_education' });
+    }
+    if (name === 'road-block') {
+      const block = scene.getObjectByName('VIS_Landmark_education').clone(true);
+      block.name = 'FAULT_block';
+      block.position.set(56, 0, -100);
+      block.scale.setScalar(0.2);
+      scene.add(block);
+    }
+    if (name === 'outside-request') fetch('https://example.com/collect', { method: 'POST', body: 'x' }).catch(() => {});
+    if (name === 'no-wheelie') vehicle.controller.launchWheelie = () => false;
+    if (name === 'no-jump') vehicle.controller.jump = () => false;
+    if (name === 'dead-link') world.zones.find((zone) => zone.actions?.length).actions[0].href = '../no-such-page.html';
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+
+function readFlagValue(flag) {
+  const index = args.indexOf(flag);
+  return index === -1 ? null : args[index + 1] || null;
+}
+
+function insideTools(name) {
+  const target = resolve(toolsRoot, name);
+  if (!target.startsWith(toolsRoot + sep)) throw new Error(`A snapshot must stay inside .claude-tools: ${name}`);
+  return target;
+}
+
+// The browser named in CHROME_PATH. On Windows nothing else is tried: a system search there lands on the
+// Chrome the owner is using. CI runs on Linux, where the image's own Chrome is the test browser.
+function findTestBrowser() {
+  const named = process.env.CHROME_PATH;
+  if (named) {
+    if (!existsSync(named)) throw new Error(`CHROME_PATH names a file that does not exist: ${named}`);
+    return named;
+  }
+  if (process.platform !== 'win32') {
+    const found = ['/usr/bin/google-chrome', '/usr/bin/chromium-browser', '/usr/bin/chromium',
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((candidate) => existsSync(candidate));
+    if (found) return found;
+  }
+  throw new Error('Set CHROME_PATH to chrome-headless-shell (or another Chrome kept for testing) to run the /play check.');
+}
+
+async function readModelNames() {
+  const bundle = await readFile(resolve(repoRoot, 'play', 'game-assets', 'index.js'), 'utf8');
+  return [...new Set(bundle.match(/[\w-]+\.glb/g) || [])];
+}
+
+function localFileForLink(href) {
+  const url = new URL(href, 'http://local/play/');
+  let pathname = decodeURIComponent(url.pathname);
+  if (pathname.endsWith('/')) pathname += 'index.html';
+  const file = resolve(repoRoot, `.${pathname}`);
+  return file.startsWith(repoRoot + sep) ? file : null;
+}
+
+async function startServer() {
+  const types = new Map([
+    ['.html', 'text/html; charset=utf-8'], ['.js', 'text/javascript; charset=utf-8'], ['.css', 'text/css; charset=utf-8'],
+    ['.json', 'application/json; charset=utf-8'], ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.svg', 'image/svg+xml'],
+    ['.glb', 'model/gltf-binary'], ['.wasm', 'application/wasm'], ['.pdf', 'application/pdf']
+  ]);
+  const withheld = fault === 'missing-model' ? 'polish-props.glb' : fault === 'missing-car' ? 'sabre-turbo.glb' : null;
+  const instance = createServer(async (request, response) => {
+    let pathname = decodeURIComponent(new URL(request.url, 'http://local').pathname);
+    if (pathname.endsWith('/')) pathname += 'index.html';
+    const file = resolve(repoRoot, `.${pathname}`);
+    if (!file.startsWith(repoRoot + sep) || (withheld && file.endsWith(withheld))) {
+      response.writeHead(404);
+      response.end('not found');
+      return;
+    }
+    try {
+      const data = await readFile(file);
+      response.writeHead(200, { 'content-type': types.get(extname(file).toLowerCase()) || 'application/octet-stream' });
+      response.end(data);
+    } catch {
+      response.writeHead(404);
+      response.end('not found');
+    }
+  });
+  await new Promise((done) => instance.listen(0, '127.0.0.1', done));
+  return { instance, base: `http://127.0.0.1:${instance.address().port}` };
+}
+
+async function saveSnapshot(dir, result) {
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  const { scene, pictures, car, carAgain, ...rest } = result;
+  const sameMotion = carAgain ? JSON.stringify(carAgain.trace) === JSON.stringify(car.trace) : null;
+  const firstDifference = sameMotion === false
+    ? car.trace.map((entry, index) => ({ first: entry, second: carAgain.trace[index] })).find((pair) => JSON.stringify(pair.first) !== JSON.stringify(pair.second))
+    : null;
+  await writeFile(resolve(dir, 'scene.json'), JSON.stringify(scene, null, 1));
+  await writeFile(resolve(dir, 'car.json'), JSON.stringify({ ...car, sameMotionOnASecondRun: sameMotion, firstDifference }, null, 1));
+  await writeFile(resolve(dir, 'world.json'), JSON.stringify({ takenAt: new Date().toISOString(), modelFiles, ...rest }, null, 1));
+  if (pictures) {
+    await mkdir(resolve(dir, 'pictures'), { recursive: true });
+    for (const [name, dataUrl] of Object.entries(pictures)) {
+      await writeFile(resolve(dir, 'pictures', `${name}.png`), Buffer.from(dataUrl.split(',')[1], 'base64'));
+    }
+  }
+  console.log(`Snapshot saved to ${dir}${sameMotion === false ? ' (the car did not move the same way on a second run)' : ''}`);
+}
+
+// Runs this script once clean and once per fault. The clean run must pass; each broken run must fail and
+// name what was broken. A check that still passes on a broken page is not a check.
+function proveChecksFail() {
+  const run = (extra) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...extra], { encoding: 'utf8', env: process.env });
+  let wrong = 0;
+  const clean = run([]);
+  console.log(`clean page: ${clean.status === 0 ? 'passes' : 'FAILS'}`);
+  if (clean.status !== 0) {
+    wrong += 1;
+    console.log(clean.stderr || clean.stdout);
+  }
+  for (const [name, words] of Object.entries(FAULTS)) {
+    const broken = run(['--fault', name]);
+    const output = `${broken.stdout}\n${broken.stderr}`;
+    const caught = broken.status === 1 && output.includes(words);
+    console.log(`${name}: ${caught ? 'caught' : 'NOT CAUGHT'}`);
+    if (!caught) {
+      wrong += 1;
+      console.log(output.trim().split('\n').slice(0, 12).join('\n'));
+    }
+  }
+  console.log(wrong ? `${wrong} case(s) wrong.` : `All ${Object.keys(FAULTS).length} broken pages were caught and the clean page passes.`);
+  return wrong ? 1 : 0;
+}
