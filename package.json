@@ -7,14 +7,14 @@
     "check:site": "node tools/check-site.mjs",
     "dev:site": "node tools/serve-site.mjs",
     "check:screenshots": "node tools/check-site.mjs --screenshots",
-    "check:play": "node tools/check-play.mjs",
+    "check:play": "node tools/check-play.mjs --source",
     "cleanup:artifacts": "node tools/cleanup-codex-tmp.mjs",
     "play:assets": "node play-assets/tools/build-assets.mjs",
     "play:validate-map": "node play-assets/tools/validate-map.mjs",
     "play:dev": "vite --config play-src/vite.config.mjs --host 127.0.0.1",
     "play:build": "npm run play:validate-map && npm run play:assets && vite build --config play-src/vite.config.mjs",
     "play:preview": "vite preview --config play-src/vite.config.mjs --host 127.0.0.1",
-    "test": "npm run play:validate-map && node kali-src/test-mux-page.mjs && node kali-src/test-carry.mjs && node kali-src/test-network.mjs && node tools/check-play.mjs --defer colliders,roads && npm run check:site",
+    "test": "npm run play:validate-map && node kali-src/test-mux-page.mjs && node kali-src/test-carry.mjs && node kali-src/test-network.mjs && node tools/check-play.mjs --source && npm run check:site",
     "test:kali": "node kali-src/test-page.mjs"
   },
   "dependencies": {

@@ -62,16 +62,12 @@ export class Vehicle {
     this.frontWheels = [];
     this.wheelVisuals = [];
     this.speed = 0;
-    this.airTime = 0;
-    this.lastBoostPad = null;
-    this.distanceAccumulator = 0;
     this.lastPosition = START.clone();
     this.visualRumbleTime = 0;
     this.surface = DEFAULT_SURFACE;
     this.airborneTime = 0;
     this.wasAirborne = false;
     this.lastAirborneVerticalSpeed = 0;
-    this.landingEvents = 0;
     this.lastLandingAt = -Infinity;
     this.lastLandingIntensity = 0;
     this.surfaceDustAccumulator = 0;
@@ -87,26 +83,11 @@ export class Vehicle {
     this.surfaceTrailDustCounter = makeSurfaceCounter();
     this.surfaceDragEvents = makeSurfaceCounter();
     this.bodyVisualRideHeight = 0;
-    this.lastBodyVisualRideHeightTarget = 0;
-    this.lastSurfaceDrag = { surface: DEFAULT_SURFACE.id, damp: 1, beforeSpeed: 0, afterSpeed: 0 };
     this.effectDummy = new THREE.Object3D();
     this.lightDummy = new THREE.Object3D();
     this.effectColor = new THREE.Color();
     this.effectPools = {};
     this.lightGlowSpecs = [];
-    this.lightState = {
-      lensInstances: 0,
-      headlightPoolInstances: 0,
-      visibleLensInstances: 0,
-      visibleHeadlightLenses: 0,
-      visibleBrakeLenses: 0,
-      visibleReverseLenses: 0,
-      visibleBoostLenses: 0,
-      visibleHeadlightPools: 0,
-      brakeGlowScale: 0,
-      reverseGlowScale: 0,
-      boostGlowScale: 0
-    };
     this.effectTotals = {
       trail: 0,
       smoke: 0,
@@ -435,7 +416,6 @@ export class Vehicle {
     if (state.burnout) this.spawnRearSmoke(true, surface);
     if (state.wheelie && this.controller.speed > 4) this.spawnRearSmoke(false, surface);
     if (state.boost && this.controller.speed > 8) this.spawnBoostFlame();
-    if (state.handbrake && this.controller.speed > 6) this.spawnSkidMark(surface);
     if (this.controller.speed > 10 || (state.handbrake && this.controller.speed > 4)) this.spawnTrail(state.boost, state.handbrake, surface);
     this.updateSurfaceDust(dt, surface);
   }
@@ -455,7 +435,6 @@ export class Vehicle {
     const pos = this.position;
     const distance = pos.distanceTo(this.lastPosition);
     if (distance < 6) {
-      this.distanceAccumulator += distance;
       this.achievements.addDistance(distance);
     }
     this.lastPosition.copy(pos);
@@ -469,12 +448,6 @@ export class Vehicle {
     this.body.setLinvel({ x: velocity.x * damp, y: velocity.y, z: velocity.z * damp }, true);
     const surfaceId = getSurfaceEffectId(surface);
     this.surfaceDragEvents[surfaceId] = (this.surfaceDragEvents[surfaceId] || 0) + 1;
-    this.lastSurfaceDrag = {
-      surface: surfaceId,
-      damp: Number(damp.toFixed(3)),
-      beforeSpeed: Number(beforeSpeed.toFixed(2)),
-      afterSpeed: Number((beforeSpeed * damp).toFixed(2))
-    };
   }
 
   updateSurfaceDust(dt, surface) {
@@ -550,7 +523,6 @@ export class Vehicle {
     if (this.wasAirborne && this.airborneTime > 0.08) {
       const dropSpeed = Math.abs(Math.min(0, this.lastAirborneVerticalSpeed));
       const intensity = THREE.MathUtils.clamp(this.airborneTime * 1.7 + dropSpeed * 0.14 + this.speed * 0.004, 0.22, 1.35);
-      this.landingEvents += 1;
       this.lastLandingAt = performance.now() * 0.001;
       this.lastLandingIntensity = intensity;
       this.spawnLandingDust(intensity, surface);
@@ -604,7 +576,6 @@ export class Vehicle {
 
   updateBodyVisualRideHeight(dt, state = {}) {
     const target = this.getBodyVisualRideHeightTarget(state);
-    this.lastBodyVisualRideHeightTarget = target;
     if (dt <= 0) return this.bodyVisualRideHeight;
     this.bodyVisualRideHeight += (target - this.bodyVisualRideHeight) * Math.min(1, dt * RIDE_HEIGHT_RESPONSE);
     return this.bodyVisualRideHeight;
@@ -705,36 +676,6 @@ export class Vehicle {
     return this.world?.roads?.roadGroup?.userData?.foundationMaxRoadY ?? ROAD_VISUAL_FALLBACK_Y;
   }
 
-  getWheelGroundingStats() {
-    const roadY = this.world?.roads?.roadGroup?.userData?.foundationMaxRoadY ?? ROAD_VISUAL_FALLBACK_Y;
-    const surfaceY = this.getVisibleWheelSurfaceY();
-    const wheelController = this.controller?.controller;
-    return this.wheelVisuals.map((visual) => {
-      const bottomY = wheelBottomWorldY(visual);
-      const contact = wheelController?.wheelContactPoint?.(visual.index) || null;
-      const hardPoint = wheelController?.wheelHardPoint?.(visual.index) || null;
-      return {
-        index: visual.index,
-        rootName: visual.rootName,
-        inContact: Boolean(wheelController?.wheelIsInContact?.(visual.index)),
-        suspensionLength: roundMetric(wheelController?.wheelSuspensionLength?.(visual.index)),
-        contactY: roundMetric(contact?.y),
-        hardPointY: roundMetric(hardPoint?.y),
-        bottomY: roundMetric(bottomY),
-        visualOffsetY: roundMetric(visual.root.position.y - visual.baseY),
-        clearanceAboveRoad: roundMetric(bottomY - roadY),
-        clearanceAboveSurface: roundMetric(bottomY - surfaceY)
-      };
-    });
-  }
-
-  getBodyVisualRideHeightStats() {
-    return {
-      current: roundMetric(this.bodyVisualRideHeight),
-      target: roundMetric(this.lastBodyVisualRideHeightTarget)
-    };
-  }
-
   updateVehicleLights(input, state) {
     const braking = input.actions.brake || input.actions.handbrake || (input.actions.backward && this.controller.localSpeed > 1);
     const reversing = input.actions.backward && this.controller.localSpeed < -0.5;
@@ -785,20 +726,6 @@ export class Vehicle {
       this.writeLightInstance(this.lightGlowMesh, index, spec, amount);
     });
     this.lightGlowMesh.instanceMatrix.needsUpdate = true;
-
-    this.lightState = {
-      lensInstances: this.lightGlowSpecs.filter((spec) => spec.type !== 'headlightPool').length,
-      headlightPoolInstances: this.lightGlowSpecs.filter((spec) => spec.type === 'headlightPool').length,
-      visibleLensInstances,
-      visibleHeadlightLenses: visibleByType.headlight,
-      visibleBrakeLenses: visibleByType.brake,
-      visibleReverseLenses: visibleByType.reverse,
-      visibleBoostLenses: visibleByType.boost,
-      visibleHeadlightPools: visibleByType.headlightPool,
-      brakeGlowScale: Number(scaleByType.brake.toFixed(2)),
-      reverseGlowScale: Number(scaleByType.reverse.toFixed(2)),
-      boostGlowScale: Number(scaleByType.boost.toFixed(2))
-    };
   }
 
   writeLightInstance(mesh, index, spec, amount) {
@@ -936,28 +863,6 @@ export class Vehicle {
     }
   }
 
-  spawnSkidMark(surface = this.surface) {
-    if (this.world?.foundationReplacementMode) return;
-    const currentSurface = normalizeSurface(surface);
-    if (currentSurface.skidMarks === false) return;
-    for (const side of [-0.82, 0.82]) {
-      const local = new THREE.Vector3(side, -0.84, -1.56);
-      const position = local.applyQuaternion(this.group.quaternion).add(this.group.position);
-      const spawned = this.spawnEffect('skid', {
-        position: new THREE.Vector3(position.x, 0.17, position.z),
-        velocity: new THREE.Vector3(),
-        rotationY: this.heading,
-        scale: 1,
-        stretch: [1, 1, 1],
-        growth: 0,
-        life: 4.5,
-        color: currentSurface.skidColor ?? 0x161410,
-        fadeScale: true
-      });
-      if (spawned) this.recordSurfaceEffect('surfaceSkid', currentSurface);
-    }
-  }
-
   updateTrails(dt) {
     this.updateEffectPools(dt);
   }
@@ -1030,52 +935,9 @@ export class Vehicle {
     mesh.setMatrixAt(index, this.effectDummy.matrix);
   }
 
-  getEffectStats() {
-    return {
-      spawnedTrail: this.effectTotals.trail,
-      spawnedSmoke: this.effectTotals.smoke,
-      spawnedBoost: this.effectTotals.boost,
-      spawnedSkid: this.effectTotals.skid,
-      landingDust: this.effectTotals.landingDust,
-      burnoutSmoke: this.effectTotals.burnoutSmoke,
-      wheelieSmoke: this.effectTotals.wheelieSmoke,
-      surfaceDustSmoke: this.effectTotals.surfaceDustSmoke,
-      surfaceTrail: { ...this.effectTotals.surfaceTrail },
-      surfaceSmoke: { ...this.effectTotals.surfaceSmoke },
-      surfaceSkid: { ...this.effectTotals.surfaceSkid },
-      surfaceDrag: { ...this.surfaceDragEvents },
-      lastSurfaceDrag: { ...this.lastSurfaceDrag },
-      activeTrail: this.effectPools.trail?.activeCount || 0,
-      activeSmoke: this.effectPools.smoke?.activeCount || 0,
-      activeBoost: this.effectPools.boost?.activeCount || 0,
-      activeSkid: this.effectPools.skid?.activeCount || 0,
-      lights: this.getLightStats()
-    };
-  }
-
-  getLightStats() {
-    return { ...this.lightState };
-  }
-
   recordSurfaceEffect(counterName, surface) {
     const id = getSurfaceEffectId(surface);
     this.effectTotals[counterName][id] = (this.effectTotals[counterName][id] || 0) + 1;
-  }
-
-  boostFromPad(pad) {
-    if (!pad || this.lastBoostPad === pad.id) return false;
-    const velocity = this.body.linvel();
-    const current = new THREE.Vector3(velocity.x, 0, velocity.z);
-    let direction = current.lengthSq() > 1 ? current.normalize() : new THREE.Vector3(0, 0, 1).applyQuaternion(this.group.quaternion).normalize();
-    if (!this.controller.boost(direction, 26)) return false;
-    this.lastBoostPad = pad.id;
-    this.achievements.unlock('boost_pad');
-    this.audio.click(940);
-    this.audio.sweep?.(140, 720, 0.2, 0.04);
-    window.setTimeout(() => {
-      if (this.lastBoostPad === pad.id) this.lastBoostPad = null;
-    }, 900);
-    return true;
   }
 
   respawn(position = START, heading = START_HEADING) {
@@ -1101,7 +963,6 @@ export class Vehicle {
     this.surfaceTrailDustCounter = makeSurfaceCounter();
     this.lastLandingIntensity = 0;
     this.bodyVisualRideHeight = 0;
-    this.lastBodyVisualRideHeightTarget = 0;
     this.lastPosition.copy(position);
     this.syncModel();
   }
@@ -1148,10 +1009,6 @@ function wheelBottomWorldY(visual) {
   const bottom = new THREE.Vector3(0, visual.localBottomY, 0);
   visual.root.updateMatrixWorld(true);
   return bottom.applyMatrix4(visual.root.matrixWorld).y;
-}
-
-function roundMetric(value) {
-  return Number.isFinite(value) ? Number(value.toFixed(4)) : null;
 }
 
 function normalizeSurface(surface) {

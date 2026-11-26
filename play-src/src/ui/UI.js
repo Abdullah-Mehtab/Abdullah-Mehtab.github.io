@@ -1,6 +1,6 @@
 // ABOUTME: Renders the /play HUD, map, menu, panels, prompts, and notifications.
 // ABOUTME: Keeps portfolio interactions available while the world stays drive-first.
-import { canalSegments, circuitCheckpoints, districtFootprints, ISLAND_RADIUS, MAP_PADDING, roadPaths, WORLD_HALF_SIZE, worldZones } from '../world/worldData.js';
+import { circuitCheckpoints, districtFootprints, ISLAND_RADIUS, MAP_PADDING, roadPaths, WORLD_HALF_SIZE, worldZones } from '../world/worldData.js';
 
 export class UI {
   constructor({ game, achievements, audio }) {
@@ -10,8 +10,6 @@ export class UI {
     this.projectIndex = 0;
     this.activeTab = 'options';
     this.mapState = { scale: 1, x: 0, y: 0, dragging: false, lastX: 0, lastY: 0 };
-    this.mapStats = {};
-    this.activeWhisperKey = null;
     this.lastNotification = { message: '', time: 0 };
     this.refs = {
       loading: document.getElementById('loading'),
@@ -23,8 +21,6 @@ export class UI {
       promptKind: document.getElementById('prompt-kind'),
       promptTitle: document.getElementById('prompt-title'),
       promptAction: document.getElementById('prompt-action'),
-      whisper: document.getElementById('whisper-feed'),
-      whisperText: document.getElementById('whisper-text'),
       circuitStatus: document.getElementById('circuit-status'),
       circuitProgress: document.getElementById('circuit-progress'),
       circuitTime: document.getElementById('circuit-time'),
@@ -117,21 +113,6 @@ export class UI {
     this.refs.prompt.hidden = true;
   }
 
-  updateWhisper(whisper) {
-    if (!this.refs.whisper || !this.refs.whisperText) return;
-    if (!whisper || this.isPanelOpen()) {
-      this.refs.whisper.hidden = true;
-      this.activeWhisperKey = null;
-      return;
-    }
-    if (this.activeWhisperKey !== whisper.key) {
-      this.refs.whisperText.textContent = whisper.message;
-      this.activeWhisperKey = whisper.key;
-    }
-    this.refs.whisper.style.setProperty('--zone-color', colorValue(whisper.color));
-    this.refs.whisper.hidden = false;
-  }
-
   openZone(zone, options = {}) {
     this.audio.click();
     if (zone.scanRequired && !options.skipScan && !this.game.world.securityScan.complete) {
@@ -162,14 +143,6 @@ export class UI {
       this.refs.panelBody.append(counter);
       const summon = button('Summon Potato', () => this.game.summonPotato());
       this.refs.panelActions.append(summon);
-    }
-    if (zone.id === 'data-pier') {
-      const status = document.createElement('p');
-      status.className = 'panel-muted';
-      status.textContent = this.game.analytics?.isEnabled
-        ? 'Signal collection is active.'
-        : 'Signal collection is offline.';
-      this.refs.panelBody.append(status);
     }
     this.addActions(zone.actions || []);
     this.refs.panel.hidden = false;
@@ -363,10 +336,6 @@ export class UI {
         this.game.respawn();
         this.closeMenu();
       }),
-      optionButton('Reset Props', 'Put loose objects back near their starting positions.', () => {
-        this.game.resetWorld();
-        this.notify('World props reset');
-      }),
       optionButton('Sound', this.audio.muted ? 'Currently muted.' : 'Currently enabled.', () => {
         const muted = this.audio.toggleMute();
         this.refs.soundButton.textContent = muted ? 'Muted' : 'Sound';
@@ -448,7 +417,7 @@ export class UI {
 
   renderMap() {
     clear(this.refs.worldMapLayer);
-    const baseStats = this.renderMapBase(this.refs.worldMapLayer, 'map');
+    this.renderMapBase(this.refs.worldMapLayer, 'map');
     for (const zone of worldZones) {
       const pin = document.createElement('button');
       pin.type = 'button';
@@ -470,11 +439,6 @@ export class UI {
     this.mapPlayer = document.createElement('span');
     this.mapPlayer.className = 'map-player';
     this.refs.worldMapLayer.append(this.mapPlayer);
-    this.mapStats = {
-      ...baseStats,
-      pins: worldZones.length,
-      legendItems: 5
-    };
     this.applyMapTransform();
   }
 
@@ -529,19 +493,6 @@ export class UI {
         label.style.setProperty('--district-color', district.color);
         container.append(label);
         stats.districtLabels += 1;
-      }
-    }
-    for (const canal of canalSegments) {
-      for (const [x, z, width, depth, rotation = 0] of pathToSegments(canal.points, false, canal.width)) {
-        const segment = document.createElement('span');
-        segment.className = `${mode}-canal`;
-        const coords = worldToMap(x, z);
-        segment.style.left = `${coords.x}%`;
-        segment.style.top = `${coords.y}%`;
-        segment.style.width = `${(width / (WORLD_HALF_SIZE * 2 + MAP_PADDING * 2)) * 100}%`;
-        segment.style.height = `${(depth / (WORLD_HALF_SIZE * 2 + MAP_PADDING * 2)) * 100}%`;
-        segment.style.transform = `translate(-50%, -50%) rotate(${rotation}rad)`;
-        container.append(segment);
       }
     }
     container.append(createRoadSvg(mode));
@@ -627,56 +578,6 @@ export class UI {
     }, 3600);
   }
 
-  setPotatoCount(count) {
-    this.game.world?.setPotatoCount?.(count);
-  }
-
-  getMapStats() {
-    return { ...this.mapStats };
-  }
-
-  getOverlayStats() {
-    const menuCard = this.refs.menu?.querySelector('.menu-card');
-    const mapCard = this.refs.mapModal?.querySelector('.map-card');
-    const worldMap = this.refs.worldMap;
-    return {
-      menuDashboard: Boolean(menuCard?.classList.contains('drive-console')),
-      mapDashboard: Boolean(mapCard?.classList.contains('drive-console')),
-      mapConsole: Boolean(mapCard?.classList.contains('map-console')),
-      menuVisible: Boolean(this.refs.menu && !this.refs.menu.hidden),
-      mapVisible: Boolean(this.refs.mapModal && !this.refs.mapModal.hidden),
-      menuCardWidth: Math.round(menuCard?.getBoundingClientRect?.().width || 0),
-      mapCardWidth: Math.round(mapCard?.getBoundingClientRect?.().width || 0),
-      worldMapWidth: Math.round(worldMap?.getBoundingClientRect?.().width || 0),
-      mapPins: this.refs.worldMapLayer?.querySelectorAll('.map-pin').length || 0,
-      activeMapPins: this.refs.worldMapLayer?.querySelectorAll('.map-pin.is-active').length || 0
-    };
-  }
-
-  getWhisperStats() {
-    const box = this.refs.whisper?.getBoundingClientRect?.();
-    return {
-      visible: Boolean(this.refs.whisper && !this.refs.whisper.hidden),
-      text: this.refs.whisperText?.textContent || '',
-      key: this.activeWhisperKey,
-      width: Math.round(box?.width || 0),
-      height: Math.round(box?.height || 0)
-    };
-  }
-
-  getCircuitStats() {
-    const box = this.refs.circuitStatus?.getBoundingClientRect?.();
-    return {
-      visible: Boolean(this.refs.circuitStatus && !this.refs.circuitStatus.hidden),
-      text: this.refs.circuitStatus?.textContent?.replace(/\s+/g, ' ').trim() || '',
-      progress: this.refs.circuitProgress?.textContent || '',
-      time: this.refs.circuitTime?.textContent || '',
-      best: this.refs.circuitBest?.textContent || '',
-      pulsing: Boolean(this.refs.circuitStatus?.classList.contains('is-pulsing')),
-      width: Math.round(box?.width || 0),
-      height: Math.round(box?.height || 0)
-    };
-  }
 }
 
 function worldToMap(x, z) {
@@ -698,7 +599,6 @@ const ROUTE_LABEL_LAYOUT = {
   'sentinel-ridge': { dx: 3.8, dy: -5.2, priority: 'minor', label: 'Sentinel' },
   'career-link': { dx: 4.6, dy: -3.8, priority: 'minor', label: 'Career' },
   'harbor-link': { dx: 4.2, dy: 4.2, priority: 'minor', label: 'Harbor' },
-  'data-pier': { dx: -7.6, dy: 0.4, priority: 'minor', label: 'Pier' },
   'behind-spur': { dx: -4.8, dy: 3.8, priority: 'minor', label: 'Build' },
   'awards-link': { dx: 4.2, dy: -7, priority: 'minor', label: 'Awards' }
 };
@@ -847,11 +747,6 @@ function optionButton(title, description, onClick) {
 
 function capitalize(value) {
   return `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
-}
-
-function colorValue(value) {
-  if (typeof value === 'number') return `#${value.toString(16).padStart(6, '0')}`;
-  return value || '#68d8ff';
 }
 
 function formatTime(seconds) {

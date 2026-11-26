@@ -8,7 +8,6 @@ export class CameraRig {
     this.vehicle = vehicle;
     this.input = input;
     this.physics = physics;
-    this.focus = new THREE.Vector3();
     this.smoothedTarget = new THREE.Vector3();
     this.mode = 'follow';
     this.cinematicTarget = null;
@@ -148,28 +147,5 @@ export class CameraRig {
       undefined,
       this.vehicle?.body || undefined
     );
-  }
-
-  probeOcclusion(target, desired) {
-    const resolved = this.resolveCameraOcclusion(target, desired);
-    return {
-      desiredDistance: Number(target.distanceTo(desired).toFixed(2)),
-      resolvedDistance: Number(target.distanceTo(resolved).toFixed(2)),
-      resolvedCloser: target.distanceTo(resolved) < target.distanceTo(desired) - 0.5,
-      hits: this.occlusionStats.hits,
-      tests: this.occlusionStats.tests
-    };
-  }
-
-  getDebugStats() {
-    return {
-      ...this.occlusionStats,
-      feel: {
-        maxFov: Number(this.feelStats.maxFov.toFixed(2)),
-        maxShake: Number(this.feelStats.maxShake.toFixed(2)),
-        maxSpeedPull: Number(this.feelStats.maxSpeedPull.toFixed(2)),
-        maxLateralPull: Number(this.feelStats.maxLateralPull.toFixed(2))
-      }
-    };
   }
 }

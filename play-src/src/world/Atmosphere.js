@@ -3,10 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WORLD_HALF_SIZE } from './worldData.js';
-import { QUALITY_PROFILES, WATER_Y, pseudoRandom } from './WorldMaterials.js';
-import { mergeStaticMeshesInGroup } from './StaticBatching.js';
-
-const DISTANT_ISLET_LIMITS = { low: 8, medium: 14, high: 20 };
+import { QUALITY_PROFILES, pseudoRandom } from './WorldMaterials.js';
 const SKY_WISP_LIMITS = { low: 4, medium: 10, high: 16 };
 const CLOUD_BANK_LIMITS = { low: 0, medium: 8, high: 12 };
 const CLOUD_BANK_LOBES = 5;
@@ -19,7 +16,6 @@ const CLOUD_COLORS = {
 export class Atmosphere {
   constructor(world) {
     this.world = world;
-    this.skyDome = null;
     this.clouds = [];
     this.sunDisk = null;
     this.sunGlows = [];
@@ -28,15 +24,10 @@ export class Atmosphere {
     this.cloudBanks = [];
     this.cloudBankMesh = null;
     this.cloudBankLimit = CLOUD_BANK_LIMITS.medium;
-    this.distantIslets = [];
-    this.distantIsletGroups = [];
-    this.distantIsletLimit = DISTANT_ISLET_LIMITS.medium;
     this.skyWispLimit = SKY_WISP_LIMITS.medium;
-    this.distantIsletTemplateAvailable = false;
     this.cloudShadowMesh = null;
     this.shadowDummy = new THREE.Object3D();
     this.wispDummy = new THREE.Object3D();
-    this.motionSamples = 0;
   }
 
   build() {
@@ -45,9 +36,6 @@ export class Atmosphere {
     this.createClouds();
     this.createCloudBanks();
     this.createSkyWisps();
-    if (!this.world.foundationReplacementMode) {
-      this.createDistantIslets();
-    }
     this.createCloudShadows();
   }
 
@@ -88,7 +76,6 @@ export class Atmosphere {
     });
     const dome = new THREE.Mesh(geometry, material);
     dome.name = 'MedievalIslandSkyDome';
-    this.skyDome = dome;
     this.world.scene.add(dome);
 
     const sunMaterial = new THREE.MeshBasicMaterial({
@@ -375,66 +362,6 @@ export class Atmosphere {
     this.writeCloudShadows(0);
   }
 
-  createDistantIslets() {
-    const assetName = 'EnvPolishDistantIslet';
-    this.distantIsletTemplateAvailable = this.world.environmentAssets?.has?.(assetName) === true;
-    if (!this.distantIsletTemplateAvailable) return;
-
-    const layers = [
-      { name: 'low', count: DISTANT_ISLET_LIMITS.low, start: 0, visibleOn: ['low', 'medium', 'high'], phase: 0.1 },
-      { name: 'medium', count: DISTANT_ISLET_LIMITS.medium - DISTANT_ISLET_LIMITS.low, start: DISTANT_ISLET_LIMITS.low, visibleOn: ['medium', 'high'], phase: 1.8 },
-      { name: 'high', count: DISTANT_ISLET_LIMITS.high - DISTANT_ISLET_LIMITS.medium, start: DISTANT_ISLET_LIMITS.medium, visibleOn: ['high'], phase: 3.1 }
-    ];
-
-    for (const layer of layers) {
-      const group = new THREE.Group();
-      group.name = `Atmosphere_Distant_Islets_${layer.name}`;
-      group.userData.visibleOn = layer.visibleOn;
-      group.userData.isletCount = 0;
-      group.userData.phase = layer.phase;
-      this.distantIsletGroups.push({ group, count: 0, visibleOn: layer.visibleOn, phase: layer.phase });
-      this.world.scene.add(group);
-    }
-
-    const capacity = DISTANT_ISLET_LIMITS.high;
-    for (let i = 0; i < capacity; i += 1) {
-      const angle = -Math.PI * 0.08 + (i / capacity) * Math.PI * 2 + (pseudoRandom(i * 4.7) - 0.5) * 0.12;
-      const radius = WORLD_HALF_SIZE * (1.16 + pseudoRandom(i * 6.3) * 0.54);
-      const scale = 0.78 + pseudoRandom(i * 9.1) * 0.64;
-      this.distantIslets.push({
-        x: Math.cos(angle) * radius,
-        z: Math.sin(angle) * radius,
-        rotation: angle + Math.PI * 0.5 + (pseudoRandom(i * 11.3) - 0.5) * 0.42,
-        baseScale: scale,
-        width: 8.5 + pseudoRandom(i * 13.7) * 13.5,
-        depth: 2.0 + pseudoRandom(i * 17.1) * 4.2,
-        hillOffset: (pseudoRandom(i * 19.9) - 0.5) * 3.2,
-        hillHeight: 2.2 + pseudoRandom(i * 23.5) * 4.4,
-        phase: i * 0.83
-      });
-      const layer = this.distantIsletGroups.find((entry, index) => {
-        const spec = layers[index];
-        return i >= spec.start && i < spec.start + spec.count;
-      });
-      if (!layer) continue;
-      const clone = this.world.cloneEnvironmentAsset(assetName);
-      if (!clone) continue;
-      clone.name = `Atmosphere_Distant_Islet_${i}`;
-      clone.position.set(Math.cos(angle) * radius, WATER_Y + 0.06, Math.sin(angle) * radius);
-      clone.rotation.y = angle + Math.PI * 0.5 + (pseudoRandom(i * 11.3) - 0.5) * 0.42;
-      clone.rotation.z = (pseudoRandom(i * 12.8) - 0.5) * 0.04;
-      clone.scale.set(scale * (2.6 + pseudoRandom(i * 13.7) * 1.4), scale * (0.78 + pseudoRandom(i * 23.5) * 0.45), scale * (1.4 + pseudoRandom(i * 17.1) * 0.8));
-      layer.group.add(clone);
-      layer.count += 1;
-      layer.group.userData.isletCount = layer.count;
-    }
-
-    for (const layer of this.distantIsletGroups) {
-      mergeStaticMeshesInGroup(layer.group, { namePrefix: `ATMOS_islet_${layer.group.name}` });
-    }
-    this.applyQuality();
-  }
-
   applyQuality() {
     const profile = this.world.getQualityProfile();
     for (let i = 0; i < this.clouds.length; i += 1) {
@@ -461,10 +388,6 @@ export class Atmosphere {
     if (this.cloudBankMesh) {
       this.cloudBankMesh.visible = this.cloudBankLimit > 0;
       this.writeCloudBanks(0);
-    }
-    this.distantIsletLimit = DISTANT_ISLET_LIMITS[this.world.landscapeQuality] || DISTANT_ISLET_LIMITS.medium;
-    for (const layer of this.distantIsletGroups) {
-      layer.group.visible = layer.visibleOn.includes(this.world.landscapeQuality);
     }
   }
 
@@ -494,8 +417,6 @@ export class Atmosphere {
     if (this.skyWispMesh) {
       this.skyWispMesh.material.opacity = 0.12 + Math.sin(elapsed * 0.12) * 0.02;
     }
-    this.updateDistantIslets(elapsed);
-    this.motionSamples += 1;
   }
 
   writeCloudShadows(elapsed) {
@@ -511,39 +432,5 @@ export class Atmosphere {
       this.cloudShadowMesh.setMatrixAt(i, this.shadowDummy.matrix);
     }
     this.cloudShadowMesh.instanceMatrix.needsUpdate = true;
-  }
-
-  updateDistantIslets(elapsed) {
-    for (const layer of this.distantIsletGroups) {
-      if (!layer.group.visible) continue;
-      layer.group.position.y = Math.sin(elapsed * 0.16 + layer.phase) * 0.028;
-    }
-  }
-
-  getStats() {
-    return {
-      skyDome: Boolean(this.skyDome),
-      sunDisk: Boolean(this.sunDisk),
-      sunDiskPosition: this.sunDisk
-        ? [this.sunDisk.position.x, this.sunDisk.position.y, this.sunDisk.position.z].map((value) => Number(value.toFixed(2)))
-        : null,
-      sunGlows: this.sunGlows.length,
-      visibleSunGlows: this.sunGlows.filter((glow) => glow.visible).length,
-      horizonRibbons: this.horizonRibbons.length,
-      visibleHorizonRibbons: this.horizonRibbons.filter((ribbon) => ribbon.visible).length,
-      cloudBanks: this.cloudBanks.length,
-      visibleCloudBanks: this.cloudBankMesh ? Math.floor(this.cloudBankMesh.count / CLOUD_BANK_LOBES) : 0,
-      skyWisps: this.skyWisps.length,
-      visibleSkyWisps: this.skyWispMesh?.count || 0,
-      distantIsletTemplate: this.distantIsletTemplateAvailable,
-      distantIslets: this.distantIslets.length,
-      visibleDistantIslets: this.distantIsletGroups
-        .filter((layer) => layer.group.visible)
-        .reduce((sum, layer) => sum + layer.count, 0),
-      clouds: this.clouds.length,
-      visibleClouds: this.clouds.filter((cloud) => cloud.visible).length,
-      cloudShadowInstances: this.cloudShadowMesh?.count || 0,
-      motionSamples: this.motionSamples
-    };
   }
 }

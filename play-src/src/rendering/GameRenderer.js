@@ -28,7 +28,6 @@ export class GameRenderer {
     this.bloom = null;
     this.postprocessingEnabled = false;
     this.qualityProfile = DEFAULT_QUALITY_PROFILE;
-    this.maxPixelRatio = DEFAULT_QUALITY_PROFILE.pixelRatio;
     this.maxRenderPixels = DEFAULT_QUALITY_PROFILE.maxRenderPixels;
   }
 
@@ -45,7 +44,6 @@ export class GameRenderer {
   setQuality(quality) {
     const profile = QUALITY_PROFILES[quality] || DEFAULT_QUALITY_PROFILE;
     this.qualityProfile = profile;
-    this.maxPixelRatio = profile.pixelRatio;
     this.maxRenderPixels = profile.maxRenderPixels;
     this.applyPixelRatio();
     this.renderer.shadowMap.enabled = profile.shadows;

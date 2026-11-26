@@ -56,7 +56,7 @@ function validateZones() {
     if (road.distance < minimumClearance && !zone.startsCircuit) {
       errors.push(`${zone.id} overlaps a driving lane: ${road.distance.toFixed(2)}m from road center.`);
     }
-    const maximumApproach = zone.id === 'potato' ? 48 : zone.id === 'data-pier' ? 46 : 38;
+    const maximumApproach = zone.id === 'potato' ? 48 : 38;
     if (road.distance > maximumApproach) {
       errors.push(`${zone.id} is too far from a drivable approach road: ${road.distance.toFixed(2)}m.`);
     }

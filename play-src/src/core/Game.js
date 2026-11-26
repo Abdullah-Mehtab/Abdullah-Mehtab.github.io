@@ -50,7 +50,6 @@ export class Game {
     this.world = new World({
       scene: this.scene,
       physics: this.physics,
-      resumeData: this.resumeData,
       environmentAssets: this.environmentAssets
     });
     this.world.onQualityChange = (quality) => this.rendererSystem.setQuality(quality);
@@ -65,11 +64,7 @@ export class Game {
     this.cameraRig = new CameraRig(this.camera, this.vehicle, this.input, this.physics);
     this.analytics = new Analytics();
     this.ui = new UI({ game: this, achievements: this.achievements, audio: this.audio });
-    this.analytics.init().then(() => {
-      if (Number.isFinite(this.analytics.potatoCount)) {
-        this.ui.setPotatoCount(this.analytics.potatoCount);
-      }
-    }).catch(() => {});
+    this.analytics.init().catch(() => {});
     this.setupEvents();
     this.setupDebug();
     this.ui.markLoaded();
@@ -190,18 +185,12 @@ export class Game {
     const nearest = this.world.nearestZone(vehiclePosition);
     this.activeZone = nearest?.zone || null;
     this.updateZoneStinger(this.activeZone);
-    this.ui.updateWhisper(this.started && !this.ui.isPanelOpen() ? this.world.nearestWhisper(vehiclePosition) : null);
     this.vehicle.setSurface(this.world.getSurfaceInfo(vehiclePosition));
 
     const canDrive = this.started && !this.ui.isPanelOpen();
     this.physics.step(dt, (fixedDt) => {
       if (canDrive) {
         this.vehicle.update(this.input, fixedDt);
-        const pad = this.world.checkBoostPad(this.vehicle.position);
-        if (pad && this.vehicle.boostFromPad(pad)) {
-          this.ui?.notify?.('Boost pad launched');
-        }
-        this.collectNearbyDataShards();
       }
     });
     this.vehicle.postPhysics();
@@ -211,9 +200,6 @@ export class Game {
     }
 
     this.world.update(dt, elapsed, this.vehicle.position, this.vehicle);
-    if (this.world.checkRampAir(this.vehicle.position, this.vehicle.body.linvel().y)) {
-      this.achievements.unlock('ramp_jump');
-    }
     this.updateLighting(elapsed);
     this.cameraRig.update(dt);
     this.audio.update(this.vehicle.speed, this.vehicle.controller?.driveState);
@@ -281,13 +267,11 @@ export class Game {
       this.ui?.notify?.('Drive to the Potato Farm to summon one');
       return;
     }
-    this.world.spawnPotato();
     this.achievements.unlock('potato_summon');
     this.audio.click(190);
     this.ui?.notify?.('Potato summoned');
     const count = await this.analytics?.recordPotatoSummon?.();
     if (Number.isFinite(count)) {
-      this.ui.setPotatoCount(count);
       this.ui.notify(`Potato counter: ${count}`);
     }
   }
@@ -320,55 +304,11 @@ export class Game {
     this.scene.background.lerpColors(this.skyDay, this.skyWarm, warmth * 0.38);
   }
 
-  getLightingStats() {
-    return {
-      background: `#${this.scene.background.getHexString()}`,
-      fog: {
-        color: `#${this.scene.fog.color.getHexString()}`,
-        near: this.scene.fog.near,
-        far: this.scene.fog.far
-      },
-      hemi: {
-        intensity: Number(this.lights.hemi?.intensity.toFixed(2) || 0),
-        sky: `#${this.lights.hemi?.color.getHexString?.() || '000000'}`,
-        ground: `#${this.lights.hemi?.groundColor.getHexString?.() || '000000'}`
-      },
-      sun: {
-        intensity: Number(this.lights.sun?.intensity.toFixed(2) || 0),
-        color: `#${this.lights.sun?.color.getHexString?.() || '000000'}`,
-        position: this.lights.sun
-          ? [this.lights.sun.position.x, this.lights.sun.position.y, this.lights.sun.position.z].map((value) => Number(value.toFixed(2)))
-          : [0, 0, 0]
-      },
-      rim: {
-        intensity: Number(this.lights.rim?.intensity.toFixed(2) || 0),
-        color: `#${this.lights.rim?.color.getHexString?.() || '000000'}`
-      },
-      toneMappingExposure: Number(this.renderer.toneMappingExposure.toFixed(2)),
-      postprocessing: Boolean(this.rendererSystem?.postprocessingEnabled)
-    };
-  }
-
   updateZoneStinger(zone) {
     if (!this.started || !zone || this.ui?.isPanelOpen?.()) return;
     if (zone.id === this.lastAudioZoneId) return;
     this.lastAudioZoneId = zone.id;
     this.audio?.zoneStinger?.(zone);
-  }
-
-  collectNearbyDataShards(position = this.vehicle.position) {
-    const collected = this.world.checkCollectibles(position);
-    if (!collected.length) return collected;
-    const count = this.world.getCollectedCount();
-    const total = this.world.collectibles.length;
-    for (const item of collected) {
-      this.audio?.dataShard?.(item.index, count, total);
-    }
-    this.ui?.notify?.(`Data shard ${count}/${total}`);
-    if (count === total) {
-      this.achievements.unlock('data_shards');
-    }
-    return collected;
   }
 
   updateDebugReadout(dt) {
@@ -457,10 +397,6 @@ export class Game {
     const pose = this.world.getRespawnPose(zoneId);
     this.vehicle.respawn(pose.position, pose.heading);
     this.audio.click(420);
-  }
-
-  resetWorld() {
-    this.physics.resetDynamicVisuals();
   }
 
   startCircuit() {

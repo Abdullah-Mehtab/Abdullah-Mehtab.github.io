@@ -2,18 +2,18 @@
 // ABOUTME: Fails when a model, a visible part, a collider's shape, a link or a car behaviour is missing.
 
 // Usage:
-//   node tools/check-play.mjs                    run the checks, exit 1 on any failure
+//   node tools/check-play.mjs                    check the committed play/ folder, exit 1 on any failure
+//   node tools/check-play.mjs --source           build play-src/ into a scratch folder first and check that
 //   node tools/check-play.mjs --snapshot <name>  also save what was measured under .claude-tools/<name>/
 //   node tools/check-play.mjs --pictures         with --snapshot: also save a picture from each camera pose
 //   node tools/check-play.mjs --prove            break the page one way at a time and require each check to fail
-//   node tools/check-play.mjs --defer colliders,roads   print those rules' findings without failing on them
 //
 // An empty result is a failure here, never a pass: a check that finds nothing to measure says so.
 // The page is served from this repository by this script. Every request to anywhere else is stopped and
 // counted, so a run can never write to the live Supabase data or raise the shared potato counter.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, extname, resolve, sep } from 'node:path';
@@ -26,10 +26,10 @@ const args = process.argv.slice(2);
 const snapshotName = readFlagValue('--snapshot');
 const wantPictures = args.includes('--pictures');
 const fault = readFlagValue('--fault');
-// Groups of rules that are measured and printed in this run without failing it. Each one names a defect that
-// is already recorded and has a planned fix; the flag is removed from package.json when that fix lands.
-const deferred = new Set((readFlagValue('--defer') || '').split(',').filter(Boolean));
-const deferredFindings = [];
+// With --source the page under test is a fresh build of play-src/, not the committed play/ folder. The committed
+// folder is what visitors get, and it may deliberately lag behind the source while the world is being rebuilt.
+const fromSource = args.includes('--source');
+const sourceBuildDir = resolve(toolsRoot, 'play-check-build');
 const failures = [];
 const notes = [];
 // A collider may reach this far past what is seen before it counts as a wall the player cannot see.
@@ -39,7 +39,7 @@ const ROAD_CLEAR_HEIGHT = 2.5;
 
 // One way to break the page per name, and words the failure it must cause has to contain. Used by --prove.
 const FAULTS = {
-  'missing-model': 'polish-props.glb',
+  'missing-model': 'runtime-props.glb',
   'missing-car': 'car model',
   'no-fcc': 'VIS_Landmark_education',
   'hidden-ground': 'ToyIslandGrassPlateau',
@@ -72,6 +72,8 @@ if (fault && !(fault in FAULTS)) {
 }
 
 const chromePath = findTestBrowser();
+if (fromSource && !process.env.PLAY_CHECK_BUILT) buildSource();
+const playDir = fromSource ? sourceBuildDir : resolve(repoRoot, 'play');
 const snapshotDir = snapshotName ? insideTools(snapshotName) : null;
 const modelFiles = await readModelNames();
 const server = await startServer();
@@ -99,7 +101,6 @@ try {
 if (snapshotDir && measured?.ready) await saveSnapshot(snapshotDir, measured);
 
 for (const note of notes) console.log(`note: ${note}`);
-for (const finding of deferredFindings) console.log(`not judged in this run (${[...deferred].join(', ')}): ${finding}`);
 if (failures.length) {
   console.error(`check-play failed with ${failures.length} issue(s):`);
   for (const failure of failures) console.error(`- ${failure}`);
@@ -156,7 +157,7 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
       result.ready = true;
     } catch {
       if (record) {
-        failures.push(`The page did not finish loading in 120 s, so nothing else could be measured. Page errors: ${result.pageErrors.join(' | ') || 'none'}. Console errors: ${result.consoleErrors.join(' | ') || 'none'}.`);
+        failures.push(`The page did not finish loading in 120 s, so nothing else could be measured. Page errors: ${result.pageErrors.join(' | ') || 'none'}. Console errors: ${result.consoleErrors.join(' | ') || 'none'}. Files not served: ${result.badResponses.join(' | ') || 'none'}.`);
       }
       return result;
     }
@@ -200,12 +201,11 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
 }
 
 function judge(result) {
-  const failIn = (group, message) => (deferred.has(group) ? deferredFindings : failures).push(message);
   // Loading.
   for (const error of result.pageErrors) failures.push(`The page threw an error: ${error}`);
   for (const error of result.consoleErrors) failures.push(`The page logged an error: ${error}`);
   for (const bad of result.badResponses) failures.push(`A file the page asked for was not served: ${bad}`);
-  if (!modelFiles.length) failures.push('No model file names were found in play/game-assets/index.js, so model loading could not be checked.');
+  if (!modelFiles.length) failures.push('No model file names were found in the built game-assets/index.js, so model loading could not be checked.');
   for (const file of modelFiles) {
     const status = result.modelResponses[file];
     if (status !== 200) failures.push(`The model ${file} ${status ? `was answered with ${status}` : 'was never requested'}; the page needs it.`);
@@ -234,9 +234,9 @@ function judge(result) {
   for (const collider of result.colliders) {
     if (collider.sensor) continue;
     if (!collider.visual) {
-      failIn('colliders', `The collider ${collider.name} has no visible shape: it ${collider.visualName ? `names ${collider.visualName}, which is ${collider.visualFound ? 'hidden' : 'not in the scene'}` : 'names none'}.`);
+      failures.push(`The collider ${collider.name} has no visible shape: it ${collider.visualName ? `names ${collider.visualName}, which is ${collider.visualFound ? 'hidden' : 'not in the scene'}` : 'names none'}.`);
     } else if (collider.overhang > COLLIDER_OVERHANG_LIMIT) {
-      failIn('colliders', `The collider ${collider.name} reaches ${collider.overhang.toFixed(2)} m past the visible shape ${collider.visualName}; anything over ${COLLIDER_OVERHANG_LIMIT} m is a wall the player cannot see.`);
+      failures.push(`The collider ${collider.name} reaches ${collider.overhang.toFixed(2)} m past the visible shape ${collider.visualName}; anything over ${COLLIDER_OVERHANG_LIMIT} m is a wall the player cannot see.`);
     }
   }
 
@@ -245,7 +245,7 @@ function judge(result) {
     failures.push('No road surface was found in the scene, so whether anything sits on a road could not be checked.');
   }
   for (const item of result.onRoads.items) {
-    failIn('roads', `${item.path} sits on a road or its shoulder: ${item.triangles} of its triangles overlap the road surface below ${ROAD_CLEAR_HEIGHT} m, lowest at ${item.lowest} m.`);
+    failures.push(`${item.path} sits on a road or its shoulder: ${item.triangles} of its triangles overlap the road surface below ${ROAD_CLEAR_HEIGHT} m, lowest at ${item.lowest} m.`);
   }
 
   // The car.
@@ -988,6 +988,14 @@ function installProbe() {
 
 // ---------------------------------------------------------------------------------------------------------
 
+function buildSource() {
+  rmSync(sourceBuildDir, { recursive: true, force: true });
+  const vite = resolve(repoRoot, 'node_modules', 'vite', 'bin', 'vite.js');
+  const config = resolve(repoRoot, 'play-src', 'vite.config.mjs');
+  const built = spawnSync(process.execPath, [vite, 'build', '--config', config, '--outDir', sourceBuildDir, '--logLevel', 'error'], { cwd: repoRoot, encoding: 'utf8' });
+  if (built.status !== 0) throw new Error(`play-src did not build:\n${built.stdout}\n${built.stderr}`);
+}
+
 function readFlagValue(flag) {
   const index = args.indexOf(flag);
   return index === -1 ? null : args[index + 1] || null;
@@ -1016,7 +1024,7 @@ function findTestBrowser() {
 }
 
 async function readModelNames() {
-  const bundle = await readFile(resolve(repoRoot, 'play', 'game-assets', 'index.js'), 'utf8');
+  const bundle = await readFile(resolve(playDir, 'game-assets', 'index.js'), 'utf8');
   return [...new Set(bundle.match(/[\w-]+\.glb/g) || [])];
 }
 
@@ -1034,12 +1042,17 @@ async function startServer() {
     ['.json', 'application/json; charset=utf-8'], ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.svg', 'image/svg+xml'],
     ['.glb', 'model/gltf-binary'], ['.wasm', 'application/wasm'], ['.pdf', 'application/pdf']
   ]);
-  const withheld = fault === 'missing-model' ? 'polish-props.glb' : fault === 'missing-car' ? 'sabre-turbo.glb' : null;
+  const withheld = fault === 'missing-model' ? 'runtime-props.glb' : fault === 'missing-car' ? 'sabre-turbo.glb' : null;
   const instance = createServer(async (request, response) => {
     let pathname = decodeURIComponent(new URL(request.url, 'http://local').pathname);
     if (pathname.endsWith('/')) pathname += 'index.html';
-    const file = resolve(repoRoot, `.${pathname}`);
-    if (!file.startsWith(repoRoot + sep) || (withheld && file.endsWith(withheld))) {
+    let file = resolve(repoRoot, `.${pathname}`);
+    // A build of the source holds everything but resume_data.json, which exists only in play/.
+    if (fromSource && pathname.startsWith('/play/')) {
+      const built = resolve(sourceBuildDir, pathname.slice('/play/'.length));
+      if (built.startsWith(sourceBuildDir + sep) && existsSync(built)) file = built;
+    }
+    if (!(file.startsWith(repoRoot + sep)) || (withheld && file.endsWith(withheld))) {
       response.writeHead(404);
       response.end('not found');
       return;
@@ -1080,7 +1093,14 @@ async function saveSnapshot(dir, result) {
 // Runs this script once clean and once per fault. The clean run must pass; each broken run must fail and
 // name what was broken. A check that still passes on a broken page is not a check.
 function proveChecksFail() {
-  const run = (extra) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...extra], { encoding: 'utf8', env: process.env });
+  const page = args.includes('--source') ? ['--source'] : [];
+  let env = process.env;
+  const run = (extra) => {
+    const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...page, ...extra], { encoding: 'utf8', env });
+    // The first run builds the source; the rest reuse that build.
+    env = { ...process.env, PLAY_CHECK_BUILT: '1' };
+    return result;
+  };
   let wrong = 0;
   const clean = run([]);
   console.log(`clean page: ${clean.status === 0 ? 'passes' : 'FAILS'}`);

@@ -1,70 +1,9 @@
 // ABOUTME: Defines the authored /play world layout, route graph, zones, and gameplay checkpoints.
-// ABOUTME: Gate 2R keeps this data foundation-only so later art passes start from clean geometry.
+// ABOUTME: Roads, stops, camera poses, achievements and circuit checkpoints all read from here.
 
 export const WORLD_HALF_SIZE = 190;
 export const MAP_PADDING = 24;
 export const ISLAND_RADIUS = 158;
-export const WATER_RADIUS = ISLAND_RADIUS + 42;
-export const SECURITY_SCAN_OFFSET = [0, 0];
-export const SECURITY_SCAN_ROTATION = -2.36;
-
-export const roadSurfaceProfiles = {
-  avenue: {
-    label: 'Main Avenue',
-    grip: 1.04,
-    drag: 0.985,
-    smoke: '#dce7df',
-    skid: '#16241f',
-    audio: 'asphalt',
-    particle: 'dust-soft',
-  },
-  street: {
-    label: 'District Street',
-    grip: 1.0,
-    drag: 0.975,
-    smoke: '#d4ddd3',
-    skid: '#1f2a24',
-    audio: 'asphalt',
-    particle: 'dust-soft',
-  },
-  plaza: {
-    label: 'Plaza Stone',
-    grip: 0.96,
-    drag: 0.96,
-    smoke: '#ded7c8',
-    skid: '#373126',
-    audio: 'stone',
-    particle: 'stone-chip',
-  },
-  security: {
-    label: 'Security Resin',
-    grip: 1.08,
-    drag: 0.98,
-    smoke: '#9ee8ff',
-    skid: '#07394a',
-    audio: 'synth-asphalt',
-    particle: 'scan-sparks',
-  },
-  dirt: {
-    label: 'Packed Dirt',
-    grip: 0.74,
-    drag: 0.9,
-    smoke: '#c4a077',
-    skid: '#6f4b2e',
-    audio: 'dirt',
-    particle: 'dust-heavy',
-  },
-  bridge: {
-    label: 'Pier Deck',
-    grip: 0.9,
-    drag: 0.94,
-    smoke: '#c6d4dd',
-    skid: '#2d3f47',
-    audio: 'wood',
-    particle: 'splinter',
-  },
-};
-
 export const districtFootprints = [
   { id: 'launch-run', label: 'Portfolio Start', center: [10, -98], size: [34, 24], color: '#7cffb2', kind: 'start' },
   { id: 'fcc-campus', label: 'FCC Campus', center: [-74, 58], size: [48, 34], color: '#9ccfff', kind: 'campus' },
@@ -73,62 +12,8 @@ export const districtFootprints = [
   { id: 'north-ridge', label: 'North Ridge', center: [-16, 125], size: [24, 16], rotation: -0.12, color: '#ff6d8d', kind: 'tower' },
   { id: 'west-service', label: 'West Service', center: [-72, -88], size: [42, 28], color: '#92ffea', kind: 'trail' },
   { id: 'east-harbor', label: 'East Harbor', center: [116, 34], size: [34, 26], color: '#78b7ff', kind: 'harbor' },
-  { id: 'data-pier', label: 'Data Pier', center: [-128, 38], size: [24, 22], color: '#79ffc5', kind: 'pier' },
-];
-
-export const terrainBrushes = [
-  { id: 'launch-run-driving-lawn', center: [12, -86], size: [54, 30], rotation: 0.12, material: 'terrainBrushDark' },
-  { id: 'gallery-side-build-field', center: [84, -32], size: [66, 34], rotation: -0.24, material: 'terrainBrushWarm' },
-  { id: 'west-service-archive-field', center: [-66, -90], size: [58, 36], rotation: 0.18, material: 'terrainBrushBlue' },
-  { id: 'security-yard-scan-field', center: [-112, -48], size: [34, 20], rotation: -0.18, material: 'terrainBrushSecurity' },
-  { id: 'fcc-campus-grove-field', center: [-76, 54], size: [60, 38], rotation: -0.3, material: 'terrainBrushLight' },
-  { id: 'east-harbor-signal-field', center: [120, 24], size: [44, 32], rotation: -0.18, material: 'terrainBrushSand' },
-  { id: 'south-farm-service-field', center: [-18, -128], size: [62, 30], rotation: 0.22, material: 'terrainBrushWarm' },
-];
-
-export const meadowDetailPatches = [
-  { center: [18, -78], size: [34, 12], rotation: 0.2, color: '#4c8d48' },
-  { center: [68, -74], size: [30, 10], rotation: -0.42, color: '#8fc674' },
-  { center: [72, -22], size: [32, 12], rotation: -0.28, color: '#d7c36a' },
-  { center: [100, 14], size: [30, 10], rotation: 0.18, color: '#78b7ff' },
-  { center: [44, 80], size: [36, 12], rotation: -0.24, color: '#ffdf8a' },
-  { center: [-10, 100], size: [38, 12], rotation: 0.2, color: '#ff9db0' },
-  { center: [-76, 76], size: [34, 12], rotation: -0.28, color: '#9ccfff' },
-  { center: [-106, 14], size: [30, 10], rotation: 0.38, color: '#79ffc5' },
-  { center: [-112, -42], size: [28, 10], rotation: -0.12, color: '#68d8ff' },
-  { center: [-80, -92], size: [34, 12], rotation: 0.2, color: '#92ffea' },
-  { center: [-24, -122], size: [38, 12], rotation: 0.28, color: '#c79b56' },
-  { center: [26, -126], size: [34, 10], rotation: -0.36, color: '#ff9b6d' },
-];
-
-export const districtSurfaceBreakups = [
-  { center: [14, -96], size: [14, 3.8], rotation: 0.14, color: '#7cffb2' },
-  { center: [82, -44], size: [16, 4.2], rotation: -0.24, color: '#b6a0ff' },
-  { center: [76, -20], size: [18, 4.4], rotation: -0.34, color: '#ffcc66' },
-  { center: [122, 22], size: [14, 3.6], rotation: -0.32, color: '#78b7ff' },
-  { center: [58, 78], size: [15, 3.8], rotation: -0.28, color: '#ff9b6d' },
-  { center: [10, 124], size: [14, 3.8], rotation: -0.12, color: '#ff6d8d' },
-  { center: [-58, 116], size: [17, 4.2], rotation: -0.18, color: '#ffdf8a' },
-  { center: [-74, 58], size: [16, 4.0], rotation: -0.3, color: '#9ccfff' },
-  { center: [-116, -50], size: [14, 3.8], rotation: -0.18, color: '#68d8ff' },
-  { center: [-94, -84], size: [14, 3.8], rotation: 0.24, color: '#92ffea' },
-  { center: [-36, -88], size: [15, 4.0], rotation: 0.12, color: '#ffffff' },
-  { center: [-14, -129], size: [16, 4.2], rotation: 0.18, color: '#c79b56' },
-];
-
-export const fieldMotifClusters = [
-  { center: [24, -78], size: [42, 18], rotation: 0.12, berms: 5, ribbons: 7, seed: 101, palette: ['#4b8750', '#82c66f', '#d7c36a'] },
-  { center: [78, -58], size: [48, 20], rotation: -0.22, berms: 5, ribbons: 8, seed: 113, palette: ['#7f8067', '#d0b072', '#ffcc66'] },
-  { center: [96, 14], size: [36, 16], rotation: -0.14, berms: 4, ribbons: 6, seed: 127, palette: ['#78b7ff', '#8db8b9', '#84d7bd'] },
-  { center: [20, 96], size: [54, 18], rotation: 0.18, berms: 6, ribbons: 8, seed: 139, palette: ['#ffdf8a', '#ff9db0', '#8fc674'] },
-  { center: [-84, 48], size: [42, 16], rotation: -0.34, berms: 4, ribbons: 6, seed: 151, palette: ['#9ccfff', '#f2dfb2', '#8fc674'] },
-  { center: [-98, -54], size: [36, 16], rotation: -0.16, berms: 4, ribbons: 6, seed: 163, palette: ['#68d8ff', '#35666d', '#92ffea'] },
-  { center: [-64, -96], size: [46, 18], rotation: 0.16, berms: 5, ribbons: 7, seed: 179, palette: ['#92ffea', '#c79b56', '#5f7f43'] },
-  { center: [-20, -126], size: [44, 16], rotation: 0.24, berms: 4, ribbons: 6, seed: 191, palette: ['#c79b56', '#9b6f3d', '#77b85a'] },
 ];
 export const canalSegments = [];
-export const scenicPropZones = [];
-
 export const roadPaths = [
   {
     id: 'coastal-loop',
@@ -193,24 +78,6 @@ export const roadPaths = [
       [-38, -124],
     ],
   },
-  {
-    id: 'pier-deck',
-    label: 'Pier Deck',
-    hierarchy: 'bridge',
-    width: 3.4,
-    shoulder: 0.7,
-    color: '#32464b',
-    points: [
-      [-100, 58],
-      [-128, 50],
-    ],
-  },
-];
-
-export const routeThresholds = [
-  { id: 'launch-entry', label: 'Launch', center: [0, -110], position: [0, 0.05, -110], rotation: 0.36, width: 10, depth: 7, color: '#7cffb2' },
-  { id: 'campus-entry', label: 'Campus', center: [-100, 58], position: [-100, 0.05, 58], rotation: -0.72, width: 10, depth: 7, color: '#9ccfff' },
-  { id: 'security-entry', label: 'Security', center: [-82, -34], position: [-82, 0.05, -34], rotation: -2.56, width: 10, depth: 7, color: '#68d8ff' },
 ];
 
 export const roadSegments = roadPaths.flatMap((path) => pathToSegments(path));
@@ -487,25 +354,6 @@ export const worldZones = [
     actions: [{ label: 'Repository', href: 'https://github.com/Abdullah-Mehtab/Abdullah-Mehtab.github.io' }],
   },
   {
-    id: 'data-pier',
-    name: 'Data Pier',
-    kind: 'Visitor Trail',
-    title: 'Data Pier',
-    districtId: 'data-pier',
-    position: [-136, 0, 50],
-    rotation: 0.68,
-    radius: 9,
-    color: '#79ffc5',
-    shape: 'pier',
-    achievement: 'data_pier',
-    accent: '#79ffc5',
-    summary: 'Compatibility data stop; the rejected physical pier object is removed.',
-    lines: [
-      'Signal pier for page views, zone visits, and interaction counts.',
-      'Visitor signals are stored as hashed analytics events.',
-    ],
-  },
-  {
     id: 'potato',
     name: 'Potato Farm',
     kind: 'Farm Counter',
@@ -606,12 +454,6 @@ export const zonePresentation = {
     target: [30, 4, -88],
     fov: 50,
   },
-  'data-pier': {
-    respawn: { position: [-128, 1.08, 50], heading: -2.35 },
-    camera: [-152, 9, 62],
-    target: [-136, 3, 50],
-    fov: 42,
-  },
   potato: {
     respawn: { position: [-38, 1.08, -124], heading: 2.36 },
     camera: [-56, 12, -150],
@@ -636,14 +478,10 @@ export const achievementDefinitions = [
   ['circuit_finish', 'Clean Circuit', 'Finish the island checkpoint circuit.'],
   ['contact_port', 'Signal Sent', 'Open the Contact Port.'],
   ['behind_build', 'Look Under The Hood', 'Open Behind The Build.'],
-  ['data_pier', 'Data Pier', 'Visit the data pier.'],
   ['potato_farm', 'Potato Patch', 'Visit the potato farm.'],
   ['potato_summon', 'Potato Summoner', 'Summon a blocky potato.'],
   ['boost', 'Boosted', 'Use boost while driving.'],
-  ['boost_pad', 'Pad Launched', 'Hit a boost pad.'],
   ['jump', 'Suspension Check', 'Jump the car.'],
-  ['ramp_jump', 'Clean Air', 'Launch from a ramp.'],
-  ['data_shards', 'Signal Collector', 'Collect every floating data shard.'],
   ['distance_1km', 'One Kilometer', 'Drive at least 1 km.'],
   ['all_zones', 'Full Tour', 'Interact with every portfolio zone.'],
 ];

@@ -34,47 +34,6 @@ export class PhysicsWorld {
     return body;
   }
 
-  createFixedCylinder(position, halfHeight, radius, options = {}) {
-    const bodyDesc = this.RAPIER.RigidBodyDesc.fixed().setTranslation(position[0], position[1], position[2]);
-    if (options.rotation) {
-      bodyDesc.setRotation(toRapierQuaternion(options.rotation));
-    }
-    const body = this.world.createRigidBody(bodyDesc);
-    const collider = this.RAPIER.ColliderDesc
-      .cylinder(halfHeight, radius)
-      .setFriction(options.friction ?? 0.85)
-      .setRestitution(options.restitution ?? 0.04);
-    if (options.sensor) collider.setSensor(true);
-    this.world.createCollider(collider, body);
-    this.recordStaticCollider('cylinder', position, {
-      name: options.debugName || 'FixedCylinder',
-      visualName: options.visualName || null,
-      halfHeight,
-      radius,
-      rotation: options.rotation || [0, 0, 0],
-      sensor: Boolean(options.sensor)
-    });
-    return body;
-  }
-
-  createFixedBall(position, radius, options = {}) {
-    const bodyDesc = this.RAPIER.RigidBodyDesc.fixed().setTranslation(position[0], position[1], position[2]);
-    const body = this.world.createRigidBody(bodyDesc);
-    const collider = this.RAPIER.ColliderDesc
-      .ball(radius)
-      .setFriction(options.friction ?? 0.85)
-      .setRestitution(options.restitution ?? 0.04);
-    if (options.sensor) collider.setSensor(true);
-    this.world.createCollider(collider, body);
-    this.recordStaticCollider('ball', position, {
-      name: options.debugName || 'FixedBall',
-      visualName: options.visualName || null,
-      radius,
-      sensor: Boolean(options.sensor)
-    });
-    return body;
-  }
-
   createFixedTrimesh(position, vertices, indices, options = {}) {
     const bodyDesc = this.RAPIER.RigidBodyDesc.fixed().setTranslation(position[0], position[1], position[2]);
     if (options.rotation) {
@@ -96,45 +55,6 @@ export class PhysicsWorld {
       sensor: Boolean(options.sensor)
     });
     return body;
-  }
-
-  createDynamicBox(position, size, options = {}) {
-    const bodyDesc = this.RAPIER.RigidBodyDesc.dynamic()
-      .setTranslation(position[0], position[1], position[2])
-      .setLinearDamping(options.linearDamping ?? 0.35)
-      .setAngularDamping(options.angularDamping ?? 0.45);
-    const body = this.world.createRigidBody(bodyDesc);
-    const collider = this.RAPIER.ColliderDesc
-      .cuboid(size[0] / 2, size[1] / 2, size[2] / 2)
-      .setDensity(options.density ?? 0.55)
-      .setFriction(options.friction ?? 0.75)
-      .setRestitution(options.restitution ?? 0.2);
-    if (options.sensor) collider.setSensor(true);
-    this.world.createCollider(collider, body);
-    return body;
-  }
-
-  bindVisual(body, object) {
-    const translation = body.translation();
-    const rotation = body.rotation();
-    this.dynamicVisuals.push({
-      body,
-      object,
-      initial: {
-        translation: { x: translation.x, y: translation.y, z: translation.z },
-        rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w }
-      }
-    });
-  }
-
-  resetDynamicVisuals() {
-    for (const item of this.dynamicVisuals) {
-      item.body.setTranslation(item.initial.translation, true);
-      item.body.setRotation(item.initial.rotation, true);
-      item.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      item.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    }
-    this.syncVisuals();
   }
 
   step(dt, beforeStep) {

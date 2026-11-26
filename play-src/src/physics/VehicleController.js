@@ -32,7 +32,6 @@ export class VehicleController {
     this.wheelieTimer = 0;
     this.wheelieCooldown = 0;
     this.stuckTimer = 0;
-    this.lastCollisionSpeed = 0;
     this.surface = DEFAULT_SURFACE;
     this.driveState = { boost: false, handbrake: false, throttle: 0, slip: 0, burnout: false, wheelie: false, surface: 'road' };
     this.setupWheels();
@@ -166,7 +165,6 @@ export class VehicleController {
     this.settleDriveNoise(rawSteer, forward || reverse, dt);
     this.applyStuckRecovery({ forward, reverse, rawSteer }, dt);
     this.limitChaos();
-    this.lastCollisionSpeed = horizontalSpeed;
     this.boostCooldown = Math.max(0, this.boostCooldown - dt);
     this.wheelieCooldown = Math.max(0, this.wheelieCooldown - dt);
     this.wheelieTimer = Math.max(0, this.wheelieTimer - dt);
