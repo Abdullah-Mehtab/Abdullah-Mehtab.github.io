@@ -64,6 +64,7 @@ const KEPT_PARTS = [
   { name: 'sea', what: 'the sea', pose: 'overview' },
   { name: 'MedievalIslandSkyDome', what: 'the sky', pose: 'spawn' },
   { name: 'Vehicle', what: 'the car', pose: 'car' },
+  { name: 'stop_contact', what: 'the Contact stop', pose: 'zone:contact' },
   { name: 'VIS_Landmark_education', what: 'the FCC building', pose: 'zone:education' }
 ];
 

@@ -116,9 +116,7 @@ body:not(.is-driving) .hud {
 }
 
 .hud-kicker,
-.title-card span,
-#prompt-kind,
-#panel-kind {
+.title-card span {
   display: block;
   color: var(--accent-2);
   font-size: 0.72rem;
@@ -319,6 +317,16 @@ body:not(.is-driving) .hud {
 .panel-actions button {
   border-color: var(--line-bright);
   background: rgba(124, 255, 178, 0.14);
+}
+
+.interaction-prompt .prompt-links {
+  margin-top: 10px;
+  pointer-events: auto;
+}
+
+.interaction-prompt .prompt-links a {
+  min-height: 36px;
+  padding: 7px 11px;
 }
 
 .interaction-prompt {
@@ -771,12 +779,13 @@ body:not(.is-driving) .interaction-prompt {
   padding: clamp(18px, 3vw, 28px);
 }
 
+/* A stop's panel sits at the side while the car keeps driving; it never covers the road. */
 .panel {
-  place-items: center end;
-  padding: 92px 24px 26px;
-  background:
-    radial-gradient(circle at 72% 45%, color-mix(in srgb, var(--zone-color), transparent 88%), transparent 34%),
-    linear-gradient(90deg, transparent 0 48%, rgba(3, 8, 13, 0.68));
+  inset: 84px 22px auto auto;
+  display: block;
+  width: min(92vw, 520px);
+  padding: 0;
+  background: none;
 }
 
 .panel-card {
@@ -821,39 +830,6 @@ body:not(.is-driving) .interaction-prompt {
   margin: 4px 0 0;
   font-size: clamp(1.8rem, 4vw, 3.1rem);
   line-height: 1;
-}
-
-.panel-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.panel-meta span {
-  display: grid;
-  gap: 3px;
-  min-width: 92px;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--zone-color), transparent 64%);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.045);
-}
-
-.panel-meta small {
-  color: var(--muted);
-  font-size: 0.68rem;
-  font-weight: 900;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-}
-
-.panel-meta strong {
-  overflow: hidden;
-  color: var(--text);
-  font-size: 0.9rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .panel-body {

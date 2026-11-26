@@ -18,17 +18,15 @@ export class UI {
       zoneReadout: document.getElementById('zone-readout'),
       speedReadout: document.getElementById('speed-readout'),
       prompt: document.getElementById('interaction-prompt'),
-      promptKind: document.getElementById('prompt-kind'),
       promptTitle: document.getElementById('prompt-title'),
       promptAction: document.getElementById('prompt-action'),
+      promptLinks: document.getElementById('prompt-links'),
       circuitStatus: document.getElementById('circuit-status'),
       circuitProgress: document.getElementById('circuit-progress'),
       circuitTime: document.getElementById('circuit-time'),
       circuitBest: document.getElementById('circuit-best'),
       panel: document.getElementById('panel'),
-      panelKind: document.getElementById('panel-kind'),
       panelTitle: document.getElementById('panel-title'),
-      panelMeta: document.getElementById('panel-meta'),
       panelBody: document.getElementById('panel-body'),
       panelActions: document.getElementById('panel-actions'),
       panelClose: document.getElementById('panel-close'),
@@ -96,16 +94,24 @@ export class UI {
     document.body.classList.add('is-driving');
   }
 
+  // The card that comes up by itself at a stop: its name and its links, ready to click, with no key to find
+  // first and without stopping the car. A stop with more to show says which key shows it.
   showPrompt(zone) {
     if (!zone || this.isPanelOpen()) {
       this.refs.prompt.hidden = true;
       return;
     }
-    this.refs.prompt.dataset.zoneId = zone.id;
-    this.refs.prompt.style.setProperty('--zone-color', zone.color || '#7cffb2');
-    this.refs.promptKind.textContent = zone.kind;
-    this.refs.promptTitle.textContent = zone.name;
-    this.refs.promptAction.textContent = promptStatusFor(zone, this.game);
+    if (this.refs.prompt.dataset.zoneId !== zone.id) {
+      this.refs.prompt.dataset.zoneId = zone.id;
+      this.refs.prompt.style.setProperty('--zone-color', zone.color || '#7cffb2');
+      this.refs.promptTitle.textContent = zone.name;
+      clear(this.refs.promptLinks);
+      for (const action of zone.actions || []) this.refs.promptLinks.append(linkFor(action));
+      this.refs.promptLinks.hidden = !zone.actions?.length;
+    }
+    const more = moreAtStop(zone, this.game);
+    this.refs.promptAction.textContent = more;
+    this.refs.promptAction.hidden = !more;
     this.refs.prompt.hidden = false;
   }
 
@@ -146,7 +152,6 @@ export class UI {
     }
     this.addActions(zone.actions || []);
     this.refs.panel.hidden = false;
-    this.game.focusZone(zone);
   }
 
   openProjectGallery(zone) {
@@ -178,58 +183,33 @@ export class UI {
     this.refs.panelActions.append(previous, next);
     this.addActions(zone.actions || []);
     this.refs.panel.hidden = false;
-    this.game.focusZone(zone);
   }
 
   preparePanel(zone, mode) {
     this.refs.panel.dataset.zoneId = zone.id;
     this.refs.panel.dataset.panelMode = mode;
     this.refs.panel.style.setProperty('--zone-color', zone.color || '#68d8ff');
-    this.refs.panelKind.textContent = zone.kind;
     this.refs.panelTitle.textContent = zone.name;
     clear(this.refs.panelBody);
     clear(this.refs.panelActions);
-    this.renderPanelMeta(zone, mode);
-  }
-
-  renderPanelMeta(zone, mode) {
-    clear(this.refs.panelMeta);
-    const district = nearestDistrict(zone);
-    const entries = [
-      ['Signal', terminalLabelFor(zone, mode)],
-      ['District', district?.label || 'Island route'],
-      ['Stop', zone.id]
-    ];
-    if (zone.actions?.length) entries.push(['Links', `${zone.actions.length}`]);
-    if (zone.scanRequired) entries.push(['Scanner', this.game.world.securityScan.complete ? 'Clear' : 'Armed']);
-    if (zone.potatoFarm) entries.push(['Counter', this.game.analytics?.potatoCountLabel || '--']);
-    if (zone.startsCircuit) entries.push(['Circuit', this.game.world.circuit?.active ? 'Running' : 'Ready']);
-
-    for (const [label, value] of entries) {
-      const item = document.createElement('span');
-      const key = document.createElement('small');
-      key.textContent = label;
-      const text = document.createElement('strong');
-      text.textContent = value;
-      item.append(key, text);
-      this.refs.panelMeta.append(item);
-    }
   }
 
   addActions(actions) {
-    for (const action of actions) {
-      const link = document.createElement('a');
-      link.href = action.href;
-      link.textContent = action.label;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      this.refs.panelActions.append(link);
-    }
+    for (const action of actions) this.refs.panelActions.append(linkFor(action));
   }
 
   closePanel() {
     this.refs.panel.hidden = true;
-    this.game.clearFocus();
+  }
+
+  // A stop's panel belongs to that stop: driving away from it closes it.
+  closePanelAwayFrom(activeZone) {
+    if (!this.refs.panel.hidden && this.refs.panel.dataset.zoneId !== activeZone?.id) this.closePanel();
+  }
+
+  // The menu and the map take over the screen, so the car waits for them. A stop's panel does not.
+  isBlocking() {
+    return !this.refs.menu.hidden || !this.refs.mapModal.hidden;
   }
 
   isPanelOpen() {
@@ -762,32 +742,20 @@ function formatTime(seconds) {
   return `${minutes}:${rest.toFixed(2).padStart(5, '0')}`;
 }
 
-function promptStatusFor(zone, game) {
-  if (zone.potatoFarm) return 'Farm counter online';
-  if (zone.scanRequired && !game.world.securityScan.complete) return 'Scanner gate waiting';
-  if (zone.startsCircuit) return 'Circuit gate armed';
-  if (zone.projectGallery) return 'Project records ready';
-  return 'Portfolio terminal ready';
+// What pressing E adds at a stop, in words for its card. Nothing, when the card already shows all there is.
+function moreAtStop(zone, game) {
+  if (zone.potatoFarm) return 'Press E for the farm';
+  if (zone.scanRequired && !game.world.securityScan.complete) return 'Press E to scan';
+  if (zone.startsCircuit) return 'Press E to start a lap';
+  if (zone.projectGallery) return 'Press E for the projects';
+  return game.getZoneLines(zone).length ? 'Press E to read more' : '';
 }
 
-function terminalLabelFor(zone, mode) {
-  if (mode === 'gallery') return 'Gallery';
-  if (zone.scanRequired) return 'Scanner';
-  if (zone.startsCircuit) return 'Circuit';
-  if (zone.potatoFarm) return 'Counter';
-  if (zone.actions?.length) return 'Link node';
-  return 'Terminal';
-}
-
-function nearestDistrict(zone) {
-  const position = zone.position;
-  const x = Array.isArray(position) ? position[0] : position?.x;
-  const z = Array.isArray(position) ? position[2] : position?.z;
-  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
-  let best = null;
-  for (const district of districtFootprints) {
-    const distance = Math.hypot(x - district.center[0], z - district.center[1]);
-    if (!best || distance < best.distance) best = { ...district, distance };
-  }
-  return best;
+function linkFor(action) {
+  const link = document.createElement('a');
+  link.href = action.href;
+  link.textContent = action.label;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
 }

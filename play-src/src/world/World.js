@@ -9,6 +9,7 @@ import { Island } from './Island.js';
 import { Lamps } from './Lamps.js';
 import { QUALITY_ORDER, QUALITY_PROFILES } from './quality.js';
 import { Sea } from './Sea.js';
+import { Stops } from './Stops.js';
 import { Wake } from './Wake.js';
 import { Zones } from './Zones.js';
 
@@ -68,6 +69,7 @@ export class World {
     this.wake = new Wake(this);
     this.grass = new Grass(this);
     this.lamps = new Lamps(this);
+    this.stops = new Stops(this);
     this.zonesSystem = new Zones(this);
     this.circuitMarkers = new CircuitMarkers(this);
     this.atmosphere = new Atmosphere(this);
@@ -77,6 +79,7 @@ export class World {
     this.wake.build();
     this.grass.build();
     this.lamps.build();
+    this.stops.build();
     this.zonesSystem.build();
     this.circuitMarkers.build();
     this.atmosphere.build();

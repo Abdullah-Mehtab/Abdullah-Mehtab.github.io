@@ -44,6 +44,9 @@ vec3 groundGrassColour( vec2 p, float richness ) {
 // How strongly each road layer is pulled towards the camera in the depth buffer. The layers lie exactly on the
 // terrain, at the same height, so nothing floats and nothing sinks; this alone decides which one is drawn.
 const ROAD_LAYER_PULL = { shoulder: -2, surface: -4, marks: -6 };
+// Sea bed deeper than this under the surface, in metres, is drawn in blocks of this many cells a side.
+const SEA_BED_COARSE_BELOW = 1.6;
+const SEA_BED_BLOCK = 4;
 
 export async function loadIslandModel() {
   const gltf = await new GLTFLoader().loadAsync(islandUrl);
@@ -61,6 +64,7 @@ export class Island {
     const ground = this.model.getObjectByName('ground');
     if (!ground?.geometry) throw new Error('The island model has no terrain named "ground".');
     this.readTerrain(ground);
+    this.coarsenDeepSeaBed(ground);
     this.dressGround(ground);
 
     this.roadGroup = new THREE.Group();
@@ -114,6 +118,81 @@ export class Island {
     // The shader reads the data under its own name; "color" would make three tint the ground with it.
     ground.geometry.setAttribute('terrain', data);
     ground.geometry.deleteAttribute('color');
+  }
+
+  // Far out under deep water the sea bed is nearly flat and seen only as a tint through the water, so it does not
+  // need a triangle pair every 2 m. Wherever a whole block of cells lies below that depth, its triangles are
+  // replaced by one pair spanning the block. The points stay, because the height and data grids are read from them.
+  coarsenDeepSeaBed(ground) {
+    const position = ground.geometry.attributes.position;
+    const index = ground.geometry.index.array;
+    const grid = this.grid;
+    const cell = this.span / (grid - 1);
+    const blocksPerSide = Math.floor((grid - 1) / SEA_BED_BLOCK);
+    const deepest = this.waterY - SEA_BED_COARSE_BELOW;
+    const rowOf = (vertex) => Math.round((position.getZ(vertex) + this.span / 2) / cell);
+    const columnOf = (vertex) => Math.round((position.getX(vertex) + this.span / 2) / cell);
+
+    // Which blocks lie wholly under deep water, and the point that sits at each grid crossing.
+    const isDeep = new Uint8Array(blocksPerSide * blocksPerSide).fill(1);
+    const pointAt = new Int32Array(grid * grid).fill(-1);
+    for (let vertex = 0; vertex < position.count; vertex += 1) pointAt[rowOf(vertex) * grid + columnOf(vertex)] = vertex;
+    for (let row = 0; row < grid; row += 1) {
+      for (let column = 0; column < grid; column += 1) {
+        if (this.heights[row * grid + column] < deepest) continue;
+        // A point on a block's edge belongs to every block it touches.
+        for (const blockRow of new Set([Math.floor(row / SEA_BED_BLOCK), Math.floor((row - 1) / SEA_BED_BLOCK)])) {
+          for (const blockColumn of new Set([Math.floor(column / SEA_BED_BLOCK), Math.floor((column - 1) / SEA_BED_BLOCK)])) {
+            if (blockRow >= 0 && blockColumn >= 0 && blockRow < blocksPerSide && blockColumn < blocksPerSide) isDeep[blockRow * blocksPerSide + blockColumn] = 0;
+          }
+        }
+      }
+    }
+
+    const kept = [];
+    for (let at = 0; at < index.length; at += 3) {
+      const corners = [index[at], index[at + 1], index[at + 2]];
+      // The cell a triangle lies in is the one its middle falls in.
+      const row = Math.floor(corners.reduce((sum, vertex) => sum + rowOf(vertex), 0) / 3);
+      const column = Math.floor(corners.reduce((sum, vertex) => sum + columnOf(vertex), 0) / 3);
+      const blockRow = Math.floor(row / SEA_BED_BLOCK);
+      const blockColumn = Math.floor(column / SEA_BED_BLOCK);
+      if (blockRow < blocksPerSide && blockColumn < blocksPerSide && isDeep[blockRow * blocksPerSide + blockColumn]) continue;
+      kept.push(...corners);
+    }
+    for (let blockRow = 0; blockRow < blocksPerSide; blockRow += 1) {
+      for (let blockColumn = 0; blockColumn < blocksPerSide; blockColumn += 1) {
+        if (!isDeep[blockRow * blocksPerSide + blockColumn]) continue;
+        const row = blockRow * SEA_BED_BLOCK;
+        const column = blockColumn * SEA_BED_BLOCK;
+        const a = pointAt[row * grid + column];
+        const b = pointAt[(row + SEA_BED_BLOCK) * grid + column];
+        const c = pointAt[(row + SEA_BED_BLOCK) * grid + column + SEA_BED_BLOCK];
+        const d = pointAt[row * grid + column + SEA_BED_BLOCK];
+        // Wound so the faces look up: with z growing down the rows and x along the columns, that is a, b, c.
+        kept.push(a, b, c, a, c, d);
+        // Where the neighbour keeps its fine cells, its points along the shared side do not lie exactly on the
+        // straight edge of this block. Thin triangles close that hairline, wound both ways so they hide it
+        // from above and below.
+        const sides = [[-1, 0, (step) => [row, column + step]], [1, 0, (step) => [row + SEA_BED_BLOCK, column + step]],
+          [0, -1, (step) => [row + step, column]], [0, 1, (step) => [row + step, column + SEA_BED_BLOCK]]];
+        for (const [rowStep, columnStep, along] of sides) {
+          const besideRow = blockRow + rowStep;
+          const besideColumn = blockColumn + columnStep;
+          if (besideRow < 0 || besideColumn < 0 || besideRow >= blocksPerSide || besideColumn >= blocksPerSide) continue;
+          if (isDeep[besideRow * blocksPerSide + besideColumn]) continue;
+          const edge = [];
+          for (let step = 0; step <= SEA_BED_BLOCK; step += 1) {
+            const [r, c] = along(step);
+            edge.push(pointAt[r * grid + c]);
+          }
+          for (let step = 1; step < SEA_BED_BLOCK; step += 1) {
+            kept.push(edge[0], edge[step], edge[step + 1], edge[0], edge[step + 1], edge[step]);
+          }
+        }
+      }
+    }
+    ground.geometry.setIndex(kept);
   }
 
   dressGround(ground) {

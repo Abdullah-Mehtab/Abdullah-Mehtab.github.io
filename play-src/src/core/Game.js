@@ -170,7 +170,8 @@ export class Game {
     this.updateZoneStinger(this.activeZone);
     this.vehicle.setSurface(this.world.getSurfaceInfo(vehiclePosition));
 
-    const canDrive = this.started && !this.ui.isPanelOpen();
+    this.ui.closePanelAwayFrom(this.activeZone);
+    const canDrive = this.started && !this.ui.isBlocking();
     this.physics.step(dt, (fixedDt) => {
       // The car's suspension is part of this update, so it runs on every step. Before the drive starts and while
       // a panel is open the car simply gets no input and holds its brakes; without the update it would drop
@@ -358,15 +359,6 @@ export class Game {
       return this.resumeData.dialogues[zone.dialogueId].lines || [];
     }
     return ['Information for this area is being prepared.'];
-  }
-
-  focusZone(zone) {
-    const pose = this.world.getPresentationPose(zone.id);
-    this.cameraRig.setCinematic(pose.position, pose.target, pose.fov);
-  }
-
-  clearFocus() {
-    this.cameraRig.clearCinematic();
   }
 
   respawn(zoneId = 'landing') {
