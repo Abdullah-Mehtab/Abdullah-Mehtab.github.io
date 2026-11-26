@@ -6,7 +6,7 @@ const SESSION_ID = crypto.randomUUID?.() || `${Date.now()}-${Math.random().toStr
 
 export class Analytics {
   constructor() {
-    this.isEnabled = !analyticsDisabled() && Boolean(getVisitorProofEndpoint() && getSupabaseAnonKey());
+    this.isEnabled = isCountedVisit() && !analyticsDisabled() && Boolean(getVisitorProofEndpoint() && getSupabaseAnonKey());
     this.visitorId = this.isEnabled ? getOrCreateVisitorId() : '';
     this.fingerprintHash = '';
     this.potatoCount = null;
@@ -120,6 +120,15 @@ function getVisitorProofEndpoint() {
 
 function getSupabaseAnonKey() {
   return getPortfolioConfig().supabaseAnonKey || '';
+}
+
+// Only a visit to the published site counts, and never one from a browser driven by automation. The host rule
+// keeps out local previews and copies of the site; the automation rule keeps out a test run against the live
+// site, which the host rule would let through. The same two rules as assets/js/visitor-proof.js.
+function isCountedVisit() {
+  if (globalThis.navigator?.webdriver) return false;
+  const host = getPortfolioConfig().visitorProofHost;
+  return Boolean(host) && globalThis.location?.hostname === host;
 }
 
 function analyticsDisabled() {

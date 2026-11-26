@@ -10,6 +10,7 @@ import { PhysicsWorld } from '../physics/PhysicsWorld.js';
 import { Vehicle } from '../player/Vehicle.js';
 import { CameraRig } from '../player/CameraRig.js';
 import { loadEnvironmentAssets } from '../world/EnvironmentAssets.js';
+import { EveningLight } from '../world/EveningLight.js';
 import { World } from '../world/World.js';
 import { UI } from '../ui/UI.js';
 import { GameRenderer } from '../rendering/GameRenderer.js';
@@ -26,11 +27,6 @@ export class Game {
     this.started = false;
     this.activeZone = null;
     this.resumeData = null;
-    this.lights = {};
-    this.skyDay = new THREE.Color(0x74c7ee);
-    this.skyWarm = new THREE.Color(0xf0bc88);
-    this.fogDay = new THREE.Color(0xa9dee8);
-    this.fogWarm = new THREE.Color(0xffc894);
     this.debugReadout = null;
     this.debugEnabled = false;
     this.debugFrame = 0;
@@ -84,32 +80,8 @@ export class Game {
   }
 
   setupScene() {
-    this.scene.background = this.skyDay.clone();
-    this.scene.fog = new THREE.Fog(this.fogDay.clone(), 118, 500);
     this.camera.position.set(0, 9, -18);
-
-    const hemi = new THREE.HemisphereLight(0xffdfbd, 0x264842, 1.12);
-    this.scene.add(hemi);
-
-    const sun = new THREE.DirectionalLight(0xffaa68, 3.52);
-    sun.position.set(-158, 34, -126);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -96;
-    sun.shadow.camera.right = 96;
-    sun.shadow.camera.top = 96;
-    sun.shadow.camera.bottom = -96;
-    sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 360;
-    sun.shadow.bias = -0.00015;
-    sun.shadow.normalBias = 0.08;
-    this.scene.add(sun);
-
-    const rim = new THREE.DirectionalLight(0x91f0ff, 1.54);
-    rim.position.set(82, 38, 106);
-    this.scene.add(rim);
-
-    this.lights = { hemi, sun, rim };
+    this.eveningLight = new EveningLight(this.scene);
   }
 
   setupEvents() {
@@ -200,7 +172,7 @@ export class Game {
     }
 
     this.world.update(dt, elapsed, this.vehicle.position, this.vehicle);
-    this.updateLighting(elapsed);
+    this.eveningLight.follow(this.vehicle.position);
     this.cameraRig.update(dt);
     this.audio.update(this.vehicle.speed, this.vehicle.controller?.driveState);
 
@@ -294,15 +266,7 @@ export class Game {
     }, 1250);
   }
 
-  updateLighting(elapsed) {
-    const cycle = Math.sin(elapsed * 0.035) * 0.5 + 0.5;
-    const warmth = cycle * 0.28;
-    this.lights.hemi.intensity = 1.06 + cycle * 0.1;
-    this.lights.sun.intensity = 3.12 + cycle * 0.52;
-    this.lights.rim.intensity = 1.18 + (1 - cycle) * 0.44;
-    this.scene.fog.color.lerpColors(this.fogDay, this.fogWarm, warmth);
-    this.scene.background.lerpColors(this.skyDay, this.skyWarm, warmth * 0.38);
-  }
+
 
   updateZoneStinger(zone) {
     if (!this.started || !zone || this.ui?.isPanelOpen?.()) return;

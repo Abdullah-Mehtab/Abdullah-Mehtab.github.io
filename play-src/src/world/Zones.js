@@ -2,6 +2,7 @@
 // ABOUTME: Gives that building its collider; every other stop is a place on the map with a panel.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { applyEveningShading } from './EveningLight.js';
 import { worldZones } from './worldData.js';
 
 const FCC_ZONE_ID = 'education';
@@ -42,8 +43,9 @@ export class Zones {
     const building = this.mergeStaticMeshes(source, zone.id);
     building.traverse((object) => {
       if (object.isMesh) {
-        object.castShadow = false;
+        object.castShadow = true;
         object.receiveShadow = true;
+        applyEveningShading(object.material);
       }
     });
     group.add(building);

@@ -1,6 +1,7 @@
 // ABOUTME: Builds the visible driving routes and junction markings for /play.
 // ABOUTME: Keeps roads visual-only so decorative route geometry cannot block the car.
 import * as THREE from 'three';
+import { applyEveningShading } from './EveningLight.js';
 import { roadPaths, roadSegments } from './worldData.js';
 import { mergeStaticMeshesInGroup } from './StaticBatching.js';
 
@@ -178,7 +179,7 @@ export class Roads {
   foundationRoadMaterialFromColor(color, opacity, renderOrder, vertexColors = false) {
     const cacheKey = `foundation-road:${color}:${opacity}:${renderOrder}:${vertexColors ? 1 : 0}`;
     if (this.materialCache.has(cacheKey)) return this.materialCache.get(cacheKey);
-    const material = new THREE.MeshBasicMaterial({
+    const material = applyEveningShading(new THREE.MeshLambertMaterial({
       color: new THREE.Color(color),
       transparent: opacity < 1,
       opacity,
@@ -186,7 +187,7 @@ export class Roads {
       depthTest: true,
       side: THREE.DoubleSide,
       vertexColors
-    });
+    }));
     material.polygonOffset = false;
     this.materialCache.set(cacheKey, material);
     return material;

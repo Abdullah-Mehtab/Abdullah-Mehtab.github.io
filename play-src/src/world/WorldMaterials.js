@@ -1,6 +1,7 @@
 // ABOUTME: Defines reusable materials, procedural textures, and island geometry helpers.
 // ABOUTME: Keeps the /play world stylized and cheap enough for static GitHub Pages.
 import * as THREE from 'three';
+import { applyEveningShading, EVENING } from './EveningLight.js';
 
 export const WATER_Y = -0.55;
 export const QUALITY_PROFILES = {
@@ -26,15 +27,8 @@ export function createWorldMaterials() {
   sandTexture.anisotropy = 12;
 
   return {
-    ground: new THREE.MeshStandardMaterial({
-      color: 0x5f9f58,
-      map: grassTexture,
-      roughness: 0.96,
-      metalness: 0.01,
-      vertexColors: false,
-      side: THREE.DoubleSide
-    }),
-    sand: new THREE.MeshStandardMaterial({ color: 0xe9bd8a, map: sandTexture, roughness: 0.98, metalness: 0.0 }),
+    ground: applyEveningShading(new THREE.MeshLambertMaterial({ color: 0x5f9f58, map: grassTexture, side: THREE.DoubleSide })),
+    sand: applyEveningShading(new THREE.MeshLambertMaterial({ color: 0xe9bd8a, map: sandTexture })),
     grassSandBlend: makeRadialBlendMaterial({
       inner: 136,
       outer: 151,
@@ -60,7 +54,7 @@ export function createWorldMaterials() {
       noise: 0.38,
       animated: true
     }),
-    shoreCliff: new THREE.MeshStandardMaterial({ color: 0x8f795c, roughness: 0.96, metalness: 0.0 }),
+    shoreCliff: applyEveningShading(new THREE.MeshLambertMaterial({ color: 0x8f795c })),
     foam: new THREE.MeshBasicMaterial({ color: 0xf1fff6, transparent: true, opacity: 0.26, depthWrite: false }),
     water: makeWaterMaterial()
   };
@@ -166,10 +160,10 @@ export function makeWaterMaterial() {
     depthWrite: false,
     uniforms: {
       time: { value: 0 },
-      deep: { value: new THREE.Color(0x188eb0) },
-      shallow: { value: new THREE.Color(0x38d3d5) },
-      horizon: { value: new THREE.Color(0xc4f4ff) },
-      sun: { value: new THREE.Color(0xfff1b8) }
+      deep: { value: EVENING.seaDeep.clone() },
+      shallow: { value: EVENING.seaShallow.clone() },
+      horizon: { value: EVENING.seaHorizon.clone() },
+      sun: { value: EVENING.seaGlint.clone() }
     },
     vertexShader: `
       varying vec2 vUv;
@@ -216,7 +210,7 @@ export function makeWaterMaterial() {
         color = mix(color, vec3(0.82, 1.0, 0.94), shoreLace * 0.34);
         color += shoreBand * vec3(0.02, 0.06, 0.055);
         color = mix(color, horizon, horizonMix * 0.82);
-        color = mix(color, vec3(0.72, 0.94, 0.98), 0.08 + horizonMix * 0.16);
+        color = mix(color, horizon, 0.04 + horizonMix * 0.1);
         float alpha = mix(0.9, 0.88, horizonMix) + shoreLace * 0.035;
         gl_FragColor = vec4(color, alpha);
       }

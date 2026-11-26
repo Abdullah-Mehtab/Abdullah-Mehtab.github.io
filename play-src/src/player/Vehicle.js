@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VehicleController } from '../physics/VehicleController.js';
 import { ISLAND_RADIUS, WORLD_HALF_SIZE, zonePresentation } from '../world/worldData.js';
 import { mergeStaticMeshesInGroup } from '../world/StaticBatching.js';
+import { applyEveningShading } from '../world/EveningLight.js';
 import sabreTurboModelUrl from '../../assets/models/vehicles/sabre-turbo.glb?url';
 
 const START = new THREE.Vector3(...zonePresentation.landing.respawn.position);
@@ -328,6 +329,7 @@ export class Vehicle {
         object.castShadow = true;
         object.receiveShadow = false;
         object.material = prepareVehicleMaterial(object.material, materialCache, object.name);
+        for (const material of [object.material].flat()) applyEveningShading(material);
         if (object.material?.transparent) object.renderOrder = 7;
       }
     });

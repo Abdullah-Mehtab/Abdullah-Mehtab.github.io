@@ -8,7 +8,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 const QUALITY_PROFILES = {
   low: { pixelRatio: 1, minPixelRatio: 0.45, maxRenderPixels: 1100000, shadows: false, post: false, bloom: 0.04 },
-  medium: { pixelRatio: 1.15, minPixelRatio: 0.5, maxRenderPixels: 1720000, shadows: false, post: false, bloom: 0.08 },
+  medium: { pixelRatio: 1.15, minPixelRatio: 0.5, maxRenderPixels: 1720000, shadows: true, post: true, bloom: 0.12 },
   high: { pixelRatio: 1.2, minPixelRatio: 0.5, maxRenderPixels: 1900000, shadows: true, post: true, bloom: 0.16 }
 };
 const DEFAULT_QUALITY_PROFILE = QUALITY_PROFILES.medium;

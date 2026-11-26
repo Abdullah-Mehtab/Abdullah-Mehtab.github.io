@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 const sharedSiteConfigPath = fileURLToPath(new URL('../assets/js/site-config.js', import.meta.url));
+// The page fetches this file from beside itself. It exists only in the published play/ folder, so the dev
+// server hands it over from there.
+const resumeDataPath = fileURLToPath(new URL('../play/resume_data.json', import.meta.url));
 const playAssetCacheKey = process.env.PLAY_ASSET_CACHE_KEY || 'launch-marker-cleanup-20260607';
 
 function serveSharedSiteConfig() {
@@ -21,6 +24,14 @@ function serveSharedSiteConfig() {
       ];
     },
     configureServer(server) {
+      server.middlewares.use('/resume_data.json', async (request, response, next) => {
+        try {
+          response.setHeader('content-type', 'application/json; charset=utf-8');
+          response.end(await readFile(resumeDataPath, 'utf8'));
+        } catch (error) {
+          next(error);
+        }
+      });
       server.middlewares.use('/assets/js/site-config.js', async (request, response, next) => {
         if (request.method !== 'GET' && request.method !== 'HEAD') {
           next();

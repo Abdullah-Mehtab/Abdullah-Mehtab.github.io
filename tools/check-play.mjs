@@ -46,7 +46,7 @@ const FAULTS = {
   'ghost-wall': 'FAULT_wall has no visible shape',
   'oversized-collider': 'FAULT_wide reaches',
   'road-block': 'FAULT_block',
-  'outside-request': 'outside this repository',
+  'outside-request': 'POST https://example.com/collect',
   'no-wheelie': 'wheelie',
   'no-jump': 'jump',
   'dead-link': 'does not exist'
@@ -88,10 +88,13 @@ const browser = await puppeteer.launch({
 let measured = null;
 try {
   measured = await measurePage({ analyticsOff: true });
-  if (snapshotDir && measured.ready) {
-    // What a local preview does when nothing switches the analytics off. Recorded, not a failure of this run.
+  if (measured.ready) {
+    // A local copy of the page must not report a visit even when nothing switches its analytics off.
     const open = await measurePage({ analyticsOff: false, loadOnly: true });
     measured.withoutAnalyticsSwitch = { outsideRequests: open.outsideRequests };
+    for (const request of open.outsideRequests) {
+      failures.push(`A local copy of the page, with its analytics left on, tried to reach a server outside this repository: ${request}`);
+    }
   }
 } finally {
   await browser.close();

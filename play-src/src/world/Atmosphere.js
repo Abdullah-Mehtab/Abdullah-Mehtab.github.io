@@ -1,6 +1,7 @@
 // ABOUTME: Adds the stylized sky, sun disk, and distant cloud motion for /play.
 // ABOUTME: Uses cheap geometry and quality gates instead of expensive volumetric effects.
 import * as THREE from 'three';
+import { EVENING } from './EveningLight.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WORLD_HALF_SIZE } from './worldData.js';
 import { QUALITY_PROFILES, pseudoRandom } from './WorldMaterials.js';
@@ -8,9 +9,9 @@ const SKY_WISP_LIMITS = { low: 4, medium: 10, high: 16 };
 const CLOUD_BANK_LIMITS = { low: 0, medium: 8, high: 12 };
 const CLOUD_BANK_LOBES = 5;
 const CLOUD_COLORS = {
-  lit: new THREE.Color(0xfff7e8),
-  warm: new THREE.Color(0xffdfc0),
-  shade: new THREE.Color(0xc9e7f4)
+  lit: new THREE.Color(0xffc9a8),
+  warm: new THREE.Color(0xff9f8a),
+  shade: new THREE.Color(0x7f6fc0)
 };
 
 export class Atmosphere {
@@ -44,10 +45,12 @@ export class Atmosphere {
     const material = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       uniforms: {
-        zenith: { value: new THREE.Color(0x2f78ce) },
-        upper: { value: new THREE.Color(0x78c8f0) },
-        horizon: { value: new THREE.Color(0xffbd83) },
-        low: { value: new THREE.Color(0xb6f2ea) }
+        zenith: { value: EVENING.skyZenith.clone() },
+        upper: { value: EVENING.skyUpper.clone() },
+        horizon: { value: EVENING.skyHorizon.clone() },
+        low: { value: EVENING.skyLow.clone() },
+        sunDirection: { value: EVENING.sunDirection.clone() },
+        sunGlow: { value: EVENING.sunDisk.clone() }
       },
       vertexShader: `
         varying vec3 vWorldPosition;
@@ -63,13 +66,18 @@ export class Atmosphere {
         uniform vec3 upper;
         uniform vec3 horizon;
         uniform vec3 low;
+        uniform vec3 sunDirection;
+        uniform vec3 sunGlow;
         void main() {
-          float h = normalize(vWorldPosition).y * 0.5 + 0.5;
-          vec3 color = mix(low, horizon, smoothstep(0.02, 0.2, h));
-          color = mix(color, upper, smoothstep(0.18, 0.62, h));
-          color = mix(color, zenith, smoothstep(0.58, 1.0, h));
-          float glow = pow(max(0.0, h), 5.0);
-          color += glow * vec3(0.02, 0.04, 0.08);
+          vec3 direction = normalize(vWorldPosition);
+          // Height above the horizon, 0 at the horizon and 1 straight up. Below the horizon stays the low colour.
+          float h = max(direction.y, 0.0);
+          vec3 color = mix(low, horizon, smoothstep(0.0, 0.07, h));
+          color = mix(color, upper, smoothstep(0.05, 0.32, h));
+          color = mix(color, zenith, smoothstep(0.26, 0.85, h));
+          // The sky is warmer and brighter on the side the sun is setting.
+          float towardSun = max(dot(direction, sunDirection), 0.0);
+          color += sunGlow * (pow(towardSun, 5.0) * 0.32 + pow(towardSun, 48.0) * 0.5);
           gl_FragColor = vec4(color, 1.0);
         }
       `
@@ -79,7 +87,7 @@ export class Atmosphere {
     this.world.scene.add(dome);
 
     const sunMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffb56f,
+      color: EVENING.sunDisk,
       transparent: true,
       opacity: 0.78,
       depthWrite: false
