@@ -3,11 +3,6 @@
   "builder": "blender",
   "assets": {
     "sabreTurbo": "models/vehicles/sabre-turbo.glb",
-    "environment": "models/environment/play-environment.glb",
-    "islandVisual": "models/world/island-visual.glb",
-    "islandPhysics": "models/world/island-physics.glb",
-    "medievalProps": "models/world/medieval-props.glb",
-    "runtimeProps": "models/world/runtime-props.glb",
-    "polishProps": "models/world/polish-props.glb"
+    "runtimeProps": "models/world/runtime-props.glb"
   }
 }

@@ -10,30 +10,12 @@ import { spawnSync } from 'node:child_process';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, '..', '..');
 const vehicleOutput = resolve(root, 'play-src', 'assets', 'models', 'vehicles', 'sabre-turbo.glb');
-const environmentOutput = resolve(root, 'play-src', 'assets', 'models', 'environment', 'play-environment.glb');
-const islandVisualOutput = resolve(root, 'play-src', 'assets', 'models', 'world', 'island-visual.glb');
-const islandPhysicsOutput = resolve(root, 'play-src', 'assets', 'models', 'world', 'island-physics.glb');
-const medievalPropsOutput = resolve(root, 'play-src', 'assets', 'models', 'world', 'medieval-props.glb');
 const runtimePropsOutput = resolve(root, 'play-src', 'assets', 'models', 'world', 'runtime-props.glb');
-const polishPropsOutput = resolve(root, 'play-src', 'assets', 'models', 'world', 'polish-props.glb');
 const manifest = resolve(root, 'play-src', 'assets', 'models', 'asset-manifest.json');
-const assetOutputs = [
-  vehicleOutput,
-  environmentOutput,
-  islandVisualOutput,
-  islandPhysicsOutput,
-  medievalPropsOutput,
-  runtimePropsOutput,
-  polishPropsOutput
-];
+const assetOutputs = [vehicleOutput, runtimePropsOutput];
 
 await mkdir(dirname(vehicleOutput), { recursive: true });
-await mkdir(dirname(environmentOutput), { recursive: true });
-await mkdir(dirname(islandVisualOutput), { recursive: true });
-await mkdir(dirname(islandPhysicsOutput), { recursive: true });
-await mkdir(dirname(medievalPropsOutput), { recursive: true });
 await mkdir(dirname(runtimePropsOutput), { recursive: true });
-await mkdir(dirname(polishPropsOutput), { recursive: true });
 await mkdir(dirname(manifest), { recursive: true });
 
 const blenderRequested = process.env.PLAY_ASSETS_BLENDER === '1';
@@ -51,68 +33,30 @@ if (!blenderRequested) {
   process.exit(0);
 }
 
-const blenderBinary = await resolveBlenderBinary(true);
+const blenderBinary = await resolveBlenderBinary();
 const vehicleBlenderScript = resolve(root, 'play-assets', 'source', 'blender', 'export_sabre_turbo.py');
-const environmentBlenderScript = resolve(root, 'play-assets', 'source', 'blender', 'export_environment.py');
-const medievalWorldScript = resolve(root, 'play-assets', 'source', 'blender', 'export_medieval_world.py');
-const polishPropsScript = resolve(root, 'play-assets', 'source', 'blender', 'export_polish_props.py');
+// This script builds the FCC/S-block building. Its runtime-props kind exports that building with three small props.
+const fccBuildingScript = resolve(root, 'play-assets', 'source', 'blender', 'export_medieval_world.py');
 
-runBlenderExport(blenderBinary, vehicleBlenderScript, vehicleOutput);
-runBlenderExport(blenderBinary, environmentBlenderScript, environmentOutput);
-runMedievalExport(blenderBinary, 'visual', islandVisualOutput);
-runMedievalExport(blenderBinary, 'physics', islandPhysicsOutput);
-runMedievalExport(blenderBinary, 'props', medievalPropsOutput);
-runMedievalExport(blenderBinary, 'runtime-props', runtimePropsOutput);
-runBlenderExport(blenderBinary, polishPropsScript, polishPropsOutput);
-const builder = 'blender';
+runBlender([vehicleBlenderScript, '--', '--output', vehicleOutput]);
+runBlender([fccBuildingScript, '--', '--kind', 'runtime-props', '--output', runtimePropsOutput]);
 
 await writeFile(manifest, JSON.stringify({
   schemaVersion: 1,
-  builder,
+  builder: 'blender',
   assets: {
     sabreTurbo: 'models/vehicles/sabre-turbo.glb',
-    environment: 'models/environment/play-environment.glb',
-    islandVisual: 'models/world/island-visual.glb',
-    islandPhysics: 'models/world/island-physics.glb',
-    medievalProps: 'models/world/medieval-props.glb',
-    runtimeProps: 'models/world/runtime-props.glb',
-    polishProps: 'models/world/polish-props.glb'
+    runtimeProps: 'models/world/runtime-props.glb'
   }
 }, null, 2));
 
-console.log(`Built play assets with ${builder}: ${vehicleOutput}`);
-console.log(`Built play environment assets with ${builder}: ${environmentOutput}`);
-console.log(`Built medieval island assets with ${builder}: ${islandVisualOutput}`);
+console.log(`Built the car with Blender: ${vehicleOutput}`);
+console.log(`Built the FCC building with Blender: ${runtimePropsOutput}`);
 
-function runBlenderExport(blenderBinary, script, output) {
-  const result = spawnSync(blenderBinary, [
-    '--background',
-    '--python',
-    script,
-    '--',
-    '--output',
-    output
-  ], { cwd: root, stdio: 'inherit' });
-
+function runBlender(scriptArguments) {
+  const result = spawnSync(blenderBinary, ['--background', '--python', ...scriptArguments], { cwd: root, stdio: 'inherit' });
   if (result.status !== 0) {
-    throw new Error(`Blender asset export failed with exit code ${result.status}`);
-  }
-}
-
-function runMedievalExport(blenderBinary, kind, output) {
-  const result = spawnSync(blenderBinary, [
-    '--background',
-    '--python',
-    medievalWorldScript,
-    '--',
-    '--kind',
-    kind,
-    '--output',
-    output
-  ], { cwd: root, stdio: 'inherit' });
-
-  if (result.status !== 0) {
-    throw new Error(`Blender medieval ${kind} export failed with exit code ${result.status}`);
+    throw new Error(`Blender asset export failed with exit code ${result.status}: ${scriptArguments[0]}`);
   }
 }
 
@@ -137,7 +81,7 @@ async function canExecute(command) {
   return result.status === 0;
 }
 
-async function resolveBlenderBinary(required) {
+async function resolveBlenderBinary() {
   const candidates = [
     process.env.BLENDER,
     'C:\\Tools\\blender-4.5.0-windows-x64\\blender.exe',
@@ -151,9 +95,5 @@ async function resolveBlenderBinary(required) {
     }
   }
 
-  if (required) {
-    throw new Error('PLAY_ASSETS_BLENDER=1 was set, but Blender could not be executed. Set BLENDER to blender.exe.');
-  }
-
-  return null;
+  throw new Error('PLAY_ASSETS_BLENDER=1 was set, but Blender could not be executed. Set BLENDER to blender.exe.');
 }
