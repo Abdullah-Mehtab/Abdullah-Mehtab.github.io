@@ -34,6 +34,10 @@ const failures = [];
 const notes = [];
 // A collider may reach this far past what is seen before it counts as a wall the player cannot see.
 const COLLIDER_OVERHANG_LIMIT = 0.5;
+// The most any one view may ask of a machine. Both are the worst the world measured on 2026-11-15, before the
+// revamp: it must not cost a visitor more than the world it replaces.
+const MOST_TRIANGLES_IN_A_VIEW = 312766;
+const MOST_DRAW_CALLS_IN_A_VIEW = 382;
 // Anything lower than this over a road is in the way of the car, which is about 1.5 m tall.
 const ROAD_CLEAR_HEIGHT = 2.5;
 
@@ -249,6 +253,12 @@ function judge(result) {
   }
   for (const item of result.onRoads.items) {
     failures.push(`${item.path} sits on a road or its shoulder: ${item.triangles} of its triangles overlap the road surface below ${ROAD_CLEAR_HEIGHT} m, lowest at ${item.lowest} m.`);
+  }
+
+  // No view over budget.
+  for (const [name, frame] of Object.entries(result.frames)) {
+    if (frame.triangles > MOST_TRIANGLES_IN_A_VIEW) failures.push(`The view "${name}" draws ${frame.triangles} triangles; the ceiling is ${MOST_TRIANGLES_IN_A_VIEW}.`);
+    if (frame.calls > MOST_DRAW_CALLS_IN_A_VIEW) failures.push(`The view "${name}" takes ${frame.calls} draw calls; the ceiling is ${MOST_DRAW_CALLS_IN_A_VIEW}.`);
   }
 
   // The car.

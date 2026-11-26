@@ -74,6 +74,10 @@ export class Vehicle {
     this.wheelVisuals = [];
     this.speed = 0;
     this.lastPosition = START.clone();
+    // Where the car was before the last physics step. The physics moves 60 times a second whatever the screen
+    // does, so the car is drawn between that pose and the newest one, or it would move in jerks on a faster screen.
+    this.poseBeforeStep = { position: new THREE.Vector3(), rotation: new THREE.Quaternion(), known: false };
+    this.newestRotation = new THREE.Quaternion();
     this.visualRumbleTime = 0;
     this.surface = DEFAULT_SURFACE;
     this.airborneTime = 0;
@@ -161,6 +165,15 @@ export class Vehicle {
       .setRestitution(0.02);
     roof.setTranslation(0, 0.3, -0.1);
     this.physics.world.createCollider(roof, this.body);
+    // The drawn tail hangs 0.7 m past the main box. Without this piece it sinks into rising ground in a wheelie.
+    // It weighs next to nothing and slides, so it changes how the car rests on a slope and nothing else.
+    const tail = this.RAPIER.ColliderDesc
+      .cuboid(0.9, 0.12, 0.36)
+      .setDensity(0.01)
+      .setFriction(0.1)
+      .setRestitution(0);
+    tail.setTranslation(0, -0.42, -2.8);
+    this.physics.world.createCollider(tail, this.body);
     this.body.setAdditionalMassProperties(
       6.4,
       { x: 0, y: -0.66, z: -0.14 },
@@ -331,6 +344,7 @@ export class Vehicle {
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.count = 0;
     this.scene.add(mesh);
     return { mesh, items, cursor: 0, activeCount: 0 };
   }
@@ -398,6 +412,11 @@ export class Vehicle {
       return;
     }
 
+    const turn = this.body.rotation();
+    this.poseBeforeStep.position.set(translation.x, translation.y, translation.z);
+    this.poseBeforeStep.rotation.set(turn.x, turn.y, turn.z, turn.w);
+    this.poseBeforeStep.known = true;
+
     const state = this.controller.update(input, dt);
     const surface = this.surface || DEFAULT_SURFACE;
     this.speed = this.controller.speed;
@@ -431,10 +450,17 @@ export class Vehicle {
     this.updateSurfaceDust(dt, surface);
   }
 
-  postPhysics() {
+  // sinceStep is how far the clock has run past the last physics step, as a share of one step.
+  postPhysics(sinceStep = 1) {
     this.syncModel();
     this.updateVisualRumble(0);
+    // The wheels are placed against the newest pose, which is the one their contact points belong to.
     this.updateWheelSuspensionVisuals();
+    if (this.poseBeforeStep.known && sinceStep < 1) {
+      this.newestRotation.copy(this.group.quaternion);
+      this.group.position.lerpVectors(this.poseBeforeStep.position, this.group.position, sinceStep);
+      this.group.quaternion.copy(this.poseBeforeStep.rotation).slerp(this.newestRotation, sinceStep);
+    }
     this.updateContactShadow();
   }
 
@@ -900,6 +926,7 @@ export class Vehicle {
   updateEffectPools(dt) {
     for (const pool of Object.values(this.effectPools)) {
       let activeCount = 0;
+      let lastActive = -1;
       for (let index = 0; index < pool.items.length; index += 1) {
         const item = pool.items[index];
         if (!item.active) continue;
@@ -924,8 +951,11 @@ export class Vehicle {
         this.effectDummy.updateMatrix();
         pool.mesh.setMatrixAt(index, this.effectDummy.matrix);
         activeCount += 1;
+        lastActive = index;
       }
       pool.activeCount = activeCount;
+      // Only the particles up to the last live one are drawn, so an idle pool costs nothing.
+      pool.mesh.count = lastActive + 1;
       pool.mesh.instanceMatrix.needsUpdate = true;
     }
   }
@@ -949,6 +979,8 @@ export class Vehicle {
       position = pose.position;
       heading = pose.heading;
     }
+    // A respawn is a jump, not a movement to draw the car along.
+    this.poseBeforeStep.known = false;
     this.body.setTranslation({ x: position.x, y: position.y, z: position.z }, true);
     this.body.setRotation(yawQuaternion(heading), true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);

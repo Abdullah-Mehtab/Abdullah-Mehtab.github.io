@@ -177,7 +177,7 @@ export class Game {
       // onto its belly.
       this.vehicle.update(canDrive ? this.input : PARKED_INPUT, fixedDt);
     });
-    this.vehicle.postPhysics();
+    this.vehicle.postPhysics(this.physics.sinceStep);
 
     if (!canDrive) {
       this.vehicle.idleDampen();

@@ -8,6 +8,9 @@ export class PhysicsWorld {
     this.world = new this.RAPIER.World({ x: 0, y: -18.5, z: 0 });
     this.accumulator = 0;
     this.fixedStep = 1 / 60;
+    // How far the clock has run past the last physics step, as a share of one step. Anything drawn from the
+    // physics is placed this far between the step before and the last one.
+    this.sinceStep = 0;
     this.dynamicVisuals = [];
     this.staticColliders = [];
   }
@@ -113,6 +116,7 @@ export class PhysicsWorld {
       this.accumulator -= this.fixedStep;
       stepped = true;
     }
+    this.sinceStep = this.accumulator / this.fixedStep;
     if (stepped) this.syncVisuals();
   }
 

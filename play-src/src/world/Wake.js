@@ -168,6 +168,7 @@ export class Wake {
       this.drops.push({ life: 0, span: 1, size: 0, position: new THREE.Vector3(), velocity: new THREE.Vector3() });
       this.dropMesh.setMatrixAt(index, this.dummy.matrix);
     }
+    this.dropMesh.count = 0;
     this.world.scene.add(this.dropMesh);
   }
 
@@ -277,6 +278,7 @@ export class Wake {
 
   moveDrops(dt) {
     let changed = false;
+    let lastFlying = -1;
     this.drops.forEach((drop, index) => {
       if (drop.life <= 0) return;
       drop.life -= dt;
@@ -290,7 +292,10 @@ export class Wake {
       this.dummy.updateMatrix();
       this.dropMesh.setMatrixAt(index, this.dummy.matrix);
       changed = true;
+      if (drop.life > 0) lastFlying = index;
     });
     if (changed) this.dropMesh.instanceMatrix.needsUpdate = true;
+    // Only the drops up to the last one in the air are drawn, so a dry car costs nothing.
+    this.dropMesh.count = lastFlying + 1;
   }
 }

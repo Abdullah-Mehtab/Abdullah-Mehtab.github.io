@@ -49,6 +49,7 @@ def main():
     sampler = HeightSampler(xs, height)
     for road in roads:
         road["mouth"] = mouth_line(road, roads)
+    round_the_junctions(roads, sampler)
     for road in roads:
         build_road(road, [other for other in roads if other is not road], sampler)
     build_lamp()
@@ -261,6 +262,8 @@ def dashes(center, closed, sampler, others, length=2.2, gap=5.6, half_width=0.07
 # nothing shows. The dirt track is drawn under the paved roads.
 ASPHALT = ((0.118, 0.120, 0.150), (0.205, 0.200, 0.215))
 DIRT = ((0.300, 0.215, 0.140), (0.330, 0.250, 0.170))
+EDGE_MARK_INSET = 0.22        # how far inside the asphalt edge the painted edge line runs
+EDGE_MARK_HALF_WIDTH = 0.06
 
 
 def mouth_line(road, roads):
@@ -287,8 +290,9 @@ def clear_of_other_roads(point, others):
     return True
 
 
-def edge_line(center, closed, sampler, others, offset, half_width=0.06):
-    """A painted line along one edge of the road, left out wherever another road joins or crosses."""
+def edge_line(center, closed, sampler, others, offset, edge_sign, cuts, half_width=EDGE_MARK_HALF_WIDTH):
+    """A painted line along one edge of the road, left out wherever another road joins or crosses, and along a
+    rounded corner, where the corner's own curved line takes over."""
     count = len(center)
     vertices, faces = [], []
     previous = None
@@ -300,7 +304,7 @@ def edge_line(center, closed, sampler, others, offset, half_width=0.06):
         tangent = tangent / max(1e-9, np.linalg.norm(tangent))
         side = np.array([tangent[1], -tangent[0]])
         middle = center[i] + side * offset
-        if not clear_of_other_roads(middle, others):
+        if not clear_of_other_roads(middle, others) or any(cut(middle, edge_sign) for cut in cuts):
             previous = None
             continue
         pair = []
@@ -314,6 +318,131 @@ def edge_line(center, closed, sampler, others, offset, half_width=0.06):
     return vertices, faces
 
 
+# ---- rounded junction corners ----------------------------------------------------------------------------------
+
+CORNER_RADIUS = 4.0           # the curve a road's edge takes into the road it joins
+CORNER_LONGEST_RUN = 9.0      # a corner never starts further than this from where the two edges would meet
+CORNER_STEPS = 10
+
+
+def unit(vector):
+    return vector / max(1e-9, np.linalg.norm(vector))
+
+
+def add_shape(vertices, faces, shape):
+    base = len(vertices)
+    vertices += shape[0]
+    faces += [tuple(index + base for index in face) for face in shape[1]]
+
+
+def lay_flat_shape(points, faces, sampler):
+    """Game-space points (x, z) laid on the terrain, with every face wound the way the road ribbons are."""
+    wound = []
+    for face in faces:
+        a, b, c = (points[index] for index in face[:3])
+        turns = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1])
+        wound.append(tuple(face) if turns < 0 else tuple(reversed(face)))
+    return [to_blender(p[0], sampler.at(p[0], p[1]), p[1]) for p in points], wound
+
+
+def round_the_junctions(roads, sampler):
+    """Where a road ends on another road, each of its two edges curves into the other road's edge instead of
+    meeting it at a point. Every such corner gets an asphalt patch, a verge patch and a curved edge line, and
+    the straight edge lines of both roads stop where the curve begins."""
+    for road in roads:
+        road["corner_surfaces"], road["corner_verges"], road["corner_marks"], road["edge_cuts"] = [], [], [], []
+    for road in roads:
+        if road["closed"]:
+            continue
+        center = road["center"]
+        for end_index, inward in ((0, 1), (len(center) - 1, -1)):
+            end = center[end_index]
+            for other in roads:
+                if other is road:
+                    continue
+                line = other["center"]
+                gaps = np.linalg.norm(line - end, axis=1)
+                nearest = int(gaps.argmin())
+                if gaps[nearest] >= 1.0:
+                    continue
+                count = len(line)
+                before = line[(nearest - 1) % count] if other["closed"] or nearest > 0 else line[nearest]
+                after = line[(nearest + 1) % count] if other["closed"] or nearest < count - 1 else line[nearest]
+                along_other = unit(after - before)
+                # Which way this road leaves the junction: towards the first point of it well clear of the other road.
+                index = end_index
+                while 0 <= index + inward < len(center) and np.linalg.norm(center[index] - end) < other["width"] / 2 + 3.0:
+                    index += inward
+                away = unit(center[index] - end)
+                across_other = np.array([along_other[1], -along_other[0]])
+                if away @ across_other < 0:
+                    across_other = -across_other
+                if away @ across_other < 0.2:
+                    continue  # the two roads run almost side by side here; there is no corner to round
+                for side in (-1, 1):
+                    round_one_corner(road, other, end, away, side, side * inward, along_other, across_other, line[nearest], sampler)
+
+
+def round_one_corner(road, other, end, away, side, edge_sign, along_other, across_other, anchor, sampler):
+    out = np.array([away[1], -away[0]]) * side                    # from this road's middle towards the edge
+    onward = along_other if along_other @ out > 0 else -along_other  # along the other road, away from this one
+
+    def edges_meet(inset_here, inset_there):
+        start = end + out * (road["width"] / 2 + inset_here)
+        reach = (other["width"] / 2 + inset_there - (start - anchor) @ across_other) / (away @ across_other)
+        return start + away * reach
+
+    corner = edges_meet(0.0, 0.0)
+    half_angle = math.acos(float(np.clip(away @ onward, -1.0, 1.0))) / 2
+    if half_angle < 0.05 or half_angle > math.pi / 2 - 0.05:
+        return
+    run = min(CORNER_RADIUS / math.tan(half_angle), CORNER_LONGEST_RUN)
+    radius = run * math.tan(half_angle)
+    between = unit(away + onward)
+    middle = corner + between * (radius / math.sin(half_angle))
+    first = math.atan2(*(corner + away * run - middle)[::-1])
+    last = math.atan2(*(corner + onward * run - middle)[::-1])
+    sweep = math.atan2(math.sin(last - first), math.cos(last - first))
+
+    def curve(at_radius):
+        return [middle + at_radius * np.array([math.cos(first + sweep * step / CORNER_STEPS), math.sin(first + sweep * step / CORNER_STEPS)])
+                for step in range(CORNER_STEPS + 1)]
+
+    def fan(at_radius):
+        # From a point just inside the junction out to the curve, so the patch overlaps the roads it joins.
+        points = [corner - between * 0.5] + curve(at_radius)
+        return lay_flat_shape(points, [(0, index, index + 1) for index in range(1, CORNER_STEPS + 1)], sampler)
+
+    road["corner_surfaces"].append(fan(radius))
+    verge = min(road["shoulder"], other["shoulder"])
+    # A dirt track has no kerb to curve; its worn mouth is the surface patch alone.
+    if radius - verge > 0.2 and road["hierarchy"] != "dirt":
+        road["corner_verges"].append(fan(radius - verge))
+
+    # The straight edge lines of both roads give way to the curve between its two ends.
+    def on_this_road(point, sign):
+        return sign == edge_sign and (point - corner) @ away < run and np.linalg.norm(point - corner) < run + road["width"] + 4
+
+    def on_the_other_road(point, sign):
+        beside = (point - anchor) @ across_other
+        return (0 < beside < other["width"] / 2 + 0.5 and -(road["width"] + 1.0) < (point - corner) @ onward < run
+                and np.linalg.norm(point - corner) < run + road["width"] + 4)
+
+    road["edge_cuts"].append(on_this_road)
+    other["edge_cuts"].append(on_the_other_road)
+
+    if road["hierarchy"] != "dirt" and other["hierarchy"] != "dirt":
+        # The curved edge line, with a short straight tail at each end that laps over the straight lines.
+        tail = ROAD_SAMPLE_STEP + 0.2
+        inner = curve(radius + EDGE_MARK_INSET - EDGE_MARK_HALF_WIDTH)
+        outer = curve(radius + EDGE_MARK_INSET + EDGE_MARK_HALF_WIDTH)
+        inner = [inner[0] + away * tail] + inner + [inner[-1] + onward * tail]
+        outer = [outer[0] + away * tail] + outer + [outer[-1] + onward * tail]
+        points = [point for pair in zip(inner, outer) for point in pair]
+        faces = [(2 * index, 2 * index + 1, 2 * index + 3, 2 * index + 2) for index in range(len(inner) - 1)]
+        road["corner_marks"].append(lay_flat_shape(points, faces, sampler))
+
+
 def build_road(road, others, sampler):
     paved = road["hierarchy"] != "dirt"
     surface_colour, shoulder_colour = ASPHALT if paved else DIRT
@@ -321,10 +450,14 @@ def build_road(road, others, sampler):
     center, closed = road["center"], road["closed"]
 
     vertices, faces = ribbon(center, closed, half + road["shoulder"], sampler)
+    for shape in road["corner_verges"]:
+        add_shape(vertices, faces, shape)
     shoulder = make_object(f"road_{road['id']}_shoulder", vertices, faces, material("road_verge" if paved else "road_dirt_verge", shoulder_colour))
     shoulder["paved"] = 1 if paved else 0
 
     vertices, faces = ribbon(center, closed, half, sampler)
+    for shape in road["corner_surfaces"]:
+        add_shape(vertices, faces, shape)
     surface = make_object(f"road_{road['id']}_surface", vertices, faces, material("road_asphalt" if paved else "road_dirt", surface_colour))
     surface["paved"] = 1 if paved else 0
     surface["road_id"] = road["id"]
@@ -336,10 +469,10 @@ def build_road(road, others, sampler):
     if paved:
         vertices, faces = dashes(center, closed, sampler, others)
         for sign in (-1.0, 1.0):
-            edge_vertices, edge_faces = edge_line(center, closed, sampler, others, sign * (half - 0.22))
-            base = len(vertices)
-            vertices += edge_vertices
-            faces += [tuple(index + base for index in face) for face in edge_faces]
+            edge_vertices, edge_faces = edge_line(center, closed, sampler, others, sign * (half - EDGE_MARK_INSET), sign, road["edge_cuts"])
+            add_shape(vertices, faces, (edge_vertices, edge_faces))
+        for shape in road["corner_marks"]:
+            add_shape(vertices, faces, shape)
         marks = make_object(f"road_{road['id']}_marks", vertices, faces, material("road_mark", (0.82, 0.74, 0.58)))
         marks["paved"] = 1
 

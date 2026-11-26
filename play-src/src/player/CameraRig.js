@@ -44,9 +44,9 @@ export class CameraRig {
       return;
     }
 
-    const vehiclePosition = this.vehicle.position;
-    const rotation = this.vehicle.body.rotation();
-    const quaternion = new THREE.Quaternion(rotation.x, rotation.y, rotation.z, rotation.w);
+    // The camera follows the car where it is drawn, which is smoothed between physics steps.
+    const vehiclePosition = this.vehicle.group.position.clone();
+    const quaternion = this.vehicle.group.quaternion.clone();
     const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion).setY(0).normalize();
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(quaternion).setY(0).normalize();
     const velocity = this.vehicle.body.linvel();
