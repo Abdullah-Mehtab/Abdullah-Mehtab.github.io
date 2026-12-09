@@ -157,5 +157,68 @@ emu.emit(frame(TYPE.SYNCED, refreshFrame.id, ""));
 ok("refresh sends REFRESH and resolves true on the box's answer", refreshFrame.type === TYPE.REFRESH && (await refreshed) === true);
 ok("refresh with no answer resolves false", (await mux.refresh(50)) === false);
 
+// The network card's link: the box's answer is passed on, empty for done or its reason, and silence is a failure.
+const text = (bytes) => new TextDecoder().decode(new Uint8Array(bytes));
+emu.sent.length = 0;
+const down = mux.setLink(false, 1000);
+const downFrame = parseSent(emu.sent)[0];
+emu.emit(frame(TYPE.LINKED, downFrame.id, ""));
+ok("setLink(false) sends LINK down and resolves empty when the box has done it", downFrame.type === TYPE.LINK && text(downFrame.payload) === "down" && (await down) === "");
+emu.sent.length = 0;
+const up = mux.setLink(true, 1000);
+const upFrame = parseSent(emu.sent)[0];
+emu.emit(frame(TYPE.LINKED, upFrame.id, "RTNETLINK answers: Operation not permitted"));
+ok("setLink(true) sends LINK up and resolves to the box's reason when it could not", text(upFrame.payload) === "up" && (await up) === "RTNETLINK answers: Operation not permitted");
+ok("setLink with no answer resolves to a failure, never to success", (await mux.setLink(true, 50)) === "The machine did not answer.");
+
+// A file read through the box: "ok <length>", a newline, then the bytes over several frames, as the box's send()
+// cuts them; marker bytes inside are data. An error, a short answer and silence are errors, never an empty file.
+const encode = (string) => [...new TextEncoder().encode(string)];
+const fileBytes = Array.from({ length: 5000 }, (_, i) => (i % 5 === 0 ? 0xa5 : (i * 7) % 256));
+emu.sent.length = 0;
+const reading = mux.readFile("/tmp/notes.txt");
+const readFrame = parseSent(emu.sent)[0];
+const whole = [...encode(`ok ${fileBytes.length}\n`), ...fileBytes];
+for (let start = 0; start < whole.length; start += 2048) emu.emit(frame(TYPE.FILE, readFrame.id, whole.slice(start, start + 2048)));
+const read = await reading;
+ok("readFile asks for the path as kali and puts a file sent over three frames back together",
+  readFrame.type === TYPE.READ && text(readFrame.payload) === "/tmp/notes.txt\n" && JSON.stringify([...read.bytes]) === JSON.stringify(fileBytes));
+emu.sent.length = 0;
+const readingAsRoot = mux.readFile("/root/secret", true);
+const rootFrame = parseSent(emu.sent)[0];
+emu.emit(frame(TYPE.FILE, rootFrame.id, "ok 0\n"));
+const empty = await readingAsRoot;
+ok("readFile for root says so, and an empty file is an answer of no bytes, not an error", text(rootFrame.payload) === "/root/secret\nroot" && empty.bytes.length === 0 && !empty.error);
+emu.sent.length = 0;
+const refused = mux.readFile("/etc/shadow");
+emu.emit(frame(TYPE.FILE, parseSent(emu.sent)[0].id, "error Permission denied"));
+ok("the box's refusal comes back as its reason", JSON.stringify(await refused) === JSON.stringify({ error: "Permission denied" }));
+ok("a box that never answers a read is an error", (await mux.requestData(TYPE.READ, TYPE.FILE, "/tmp/x\n", 50)).error === "The machine did not answer.");
+emu.sent.length = 0;
+const cutShort = mux.requestData(TYPE.READ, TYPE.FILE, "/tmp/y\n", 50);
+emu.emit(frame(TYPE.FILE, parseSent(emu.sent)[0].id, "ok 100\nonly this much"));
+ok("a file that stops arriving part way is an error, not a short file", (await cutShort).error === "The machine did not answer.");
+
+// A folder's listing through the box: JSON, parsed; anything else is an error.
+emu.sent.length = 0;
+const listing = mux.list("/tmp");
+const listFrame = parseSent(emu.sent)[0];
+const listed = JSON.stringify({ self: ["tmp", 0o41777, 60, 5, 0, 0, null], entries: [["a.txt", 0o100644, 3, 6, 1000, 1000, null], ["link", 0o120777, 5, 7, 1000, 1000, "a.txt"]] });
+emu.emit(frame(TYPE.LISTED, listFrame.id, `ok ${listed.length}\n${listed}`));
+const folder = await listing;
+ok("list asks for the folder and returns what it holds", listFrame.type === TYPE.LIST && text(listFrame.payload) === "/tmp\n"
+  && folder.self[1] === 0o41777 && folder.entries.length === 2 && folder.entries[1][6] === "a.txt");
+emu.sent.length = 0;
+const garbled = mux.list("/tmp");
+emu.emit(frame(TYPE.LISTED, parseSent(emu.sent)[0].id, "ok 7\nnot json"));
+ok("a listing that is not what the box sends is an error", Boolean((await garbled).error));
+
+// polkit's request carries the message and, on a second line, the action's name, for the dialog's Details.
+const withAction = [];
+mux.handlers.polkit = (id, message, action) => withAction.push([id, message, action]);
+emu.emit(frame(TYPE.POLKIT_ASK, 9, "Authentication is required to start 'ssh.service'.\norg.freedesktop.systemd1.manage-units"));
+ok("a polkit request gives the page the message and the action", JSON.stringify(withAction)
+  === JSON.stringify([[9, "Authentication is required to start 'ssh.service'.", "org.freedesktop.systemd1.manage-units"]]));
+
 console.log(failures ? `RESULT FAIL (${failures})` : "RESULT PASS");
 process.exitCode = failures ? 1 : 0;

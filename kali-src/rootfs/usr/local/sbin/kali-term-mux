@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # ABOUTME: Carries every terminal window of /kali/ over one serial line (ttyS0), plus the page's requests that need the
-# ABOUTME: machine: saving files as kali, file operations, checking passwords (login and polkit), time zone, sync and power.
+# ABOUTME: machine: saving, reading and listing files, file operations, checking passwords (login and polkit), time zone, the network link, sync and power.
 #
 # Frames, both ways: 0xA5, type, id, length (2 bytes, big-endian), check, payload. check = (type + id + length bytes +
 # 0x5A) & 0xFF, so a stray 0xA5 inside output never starts a false frame. kali/mux.js is the other end.
@@ -16,6 +16,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import termios
@@ -30,6 +31,10 @@ SERIAL = os.environ.get("KALI_MUX_SERIAL", "/dev/ttyS0")
 LOG = os.environ.get("KALI_MUX_LOG", "/var/log/kali-term-mux.log")
 POWER_FIFO = os.environ.get("KALI_MUX_POWER", "/run/kali-box/power")
 OPEN_FIFO = os.path.join(os.path.dirname(POWER_FIFO), "open")
+# The same requests from root's programs (sudo thunar, qterminal in a root shell). Only root may write here, so a
+# window opened as root's was asked for by root: on the open FIFO, which anyone may write, a line that said "root"
+# would be a root terminal for whoever wrote it.
+OPEN_ROOT_FIFO = os.path.join(os.path.dirname(POWER_FIFO), "open-root")
 POLKIT_SOCKET = os.path.join(os.path.dirname(POWER_FIFO), "polkit")
 RESOLV = os.environ.get("KALI_MUX_RESOLV", "/etc/resolv.conf")
 ENVIRONMENT = os.environ.get("KALI_MUX_ENVIRONMENT", "/etc/environment")
@@ -38,6 +43,8 @@ ENVIRONMENT = os.environ.get("KALI_MUX_ENVIRONMENT", "/etc/environment")
 BRIDGE = "http://127.0.0.1:3128"
 BRIDGE_PROGRAM = os.environ.get("KALI_MUX_BRIDGE", "/usr/local/sbin/kali-web-bridge")
 BRIDGE_CA_KEY = "/etc/kali-web-bridge/ca.key"
+# KALI_MUX_IP lets a test stand in for ip, which cannot change a container's own network card.
+IP_PROGRAM = os.environ.get("KALI_MUX_IP", "/usr/sbin/ip")
 NETWORK_ENV = {
     "http_proxy": BRIDGE, "https_proxy": BRIDGE, "HTTP_PROXY": BRIDGE, "HTTPS_PROXY": BRIDGE,
     "no_proxy": "localhost,127.0.0.1,::1", "NO_PROXY": "localhost,127.0.0.1,::1",
@@ -45,9 +52,9 @@ NETWORK_ENV = {
 }
 MAGIC = 0xA5
 # Page to box
-OPEN, DATA, RESIZE, CLOSE, CLOSE_ALL, SYNC, ZONE, WRITE, WRITE_END, AUTH, FILEOP, REBOOT, POLKIT_ANSWER, REFRESH, NETWORK = 1, 2, 3, 4, 5, 7, 8, 11, 13, 14, 15, 19, 23, 26, 27
+OPEN, DATA, RESIZE, CLOSE, CLOSE_ALL, SYNC, ZONE, WRITE, WRITE_END, AUTH, FILEOP, REBOOT, POLKIT_ANSWER, REFRESH, NETWORK, LINK, READ, LIST = 1, 2, 3, 4, 5, 7, 8, 11, 13, 14, 15, 19, 23, 26, 27, 28, 30, 32
 # Box to page (DATA is shared)
-READY, EXITED, SYNCED, WROTE, AUTHED, FILEDONE, POWER, WRITE_ACK, OPEN_APP, POLKIT_ASK, POLKIT_RETRY, POLKIT_DONE = 6, 9, 10, 12, 16, 17, 18, 20, 21, 22, 24, 25
+READY, EXITED, SYNCED, WROTE, AUTHED, FILEDONE, POWER, WRITE_ACK, OPEN_APP, POLKIT_ASK, POLKIT_RETRY, POLKIT_DONE, LINKED, FILE, LISTED = 6, 9, 10, 12, 16, 17, 18, 20, 21, 22, 24, 25, 29, 31, 33
 # A helper's result that stays in the box: the password check behind the Authenticate dialog.
 POLKIT_CHECKED = 256
 # polkit keeps an authorization for five minutes (auth_admin_keep), so a second action soon after asks nothing.
@@ -63,8 +70,15 @@ SESSION_ENV = {
 }
 SESSION_KEEP = ",".join(SESSION_ENV)
 KALI = pwd.getpwnam("kali")
+ROOT = pwd.getpwnam("root")
 NOBODY = pwd.getpwnam("nobody")
-TRASH = os.path.join(KALI.pw_dir, ".local/share/Trash")
+# The largest file the page may ask to read through here (the editor, for a file in a folder kept in memory).
+READ_LIMIT = 16 * 1024 * 1024
+SCHEDULED_FILE = os.path.join(os.path.dirname(POWER_FIFO), "scheduled")
+
+
+def trash_of(user):
+    return os.path.join(user.pw_dir, ".local/share/Trash")
 
 
 def log(text):
@@ -84,6 +98,10 @@ queued = {}  # id -> bytearray of keystrokes waiting for the terminal's program 
 writes = {}  # id -> bytearray of a file being received
 helpers = {}  # read end of a child's message pipe -> [pid, reply type, id, message so far]
 finished = {}  # pid -> exit status of a helper reaped before its pipe was read
+# Long answers (a large file read for the page) on their way out: [reply type, id, answer, bytes sent]. They go a slice at a
+# time between the loop's other work, so a terminal keeps answering while one is sent.
+outgoing = []
+SLICE = 16 * CHUNK
 
 
 def checksum(kind, ident, length):
@@ -108,28 +126,48 @@ def set_size(fd, cols, rows):
 
 
 def open_terminal(ident, payload):
-    # Payload: "cols rows kind" newline working folder newline command. Kinds: shell, root, run.
+    # Payload: "cols rows kind" newline working folder newline command. Kinds: shell, root, run, and spare: a shell
+    # the page starts ahead of need, so that the next terminal has its prompt at once. A spare starts at the lowest
+    # priority, because zsh takes seconds of the machine's one processor to start and the visitor is typing in the
+    # terminal they have just opened; it gets a normal priority the moment a terminal takes it (waiting set, below).
     lines = payload.decode("utf-8", "replace").split("\n", 2) + ["", ""]
     cols, rows, kind = (lines[0].split(" ") + ["80", "24", "shell"])[:3]
     folder, command = lines[1], lines[2]
+    spare = kind == "spare"
     pid, master = pty.fork()
     if pid == 0:
         try:
+            if spare:
+                os.nice(19)
             set_size(0, int(cols), int(rows))
             os.environ["TERM"] = "xterm-256color"
             os.environ.update(SESSION_ENV)
             # "login -f kali" was tried first: it works in Docker but in v86 it never printed anything (cause not
             # found); su -l gives the same login shell and works in both.
             if kind == "root":
-                # As Kali's Root Terminal: asks for kali's password, then a root shell.
-                os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP, "kali", "-c", "sudo -i"])
+                # Kali's Root Terminal is "pkexec x-terminal-emulator": polkit's agent asks for the password in its
+                # own dialog, then the terminal runs as root. The page shows that dialog and checks the password (as
+                # the login does) before it asks for this, so here it is root's own shell, with pkexec's PKEXEC_UID.
+                # With a folder it is a terminal one of root's own programs opened there (qterminal typed in a root
+                # shell, Open Terminal Here in root's file manager).
+                os.environ["PKEXEC_UID"] = str(KALI.pw_uid)
+                if folder:
+                    os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP + ",PKEXEC_UID", "--session-command",
+                                         f"cd {shlex.quote(folder)} 2>/dev/null; exec zsh -l", "root"])
+                os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP + ",PKEXEC_UID", "root"])
             start = f"cd {shlex.quote(folder)} 2>/dev/null; " if folder else ""
+            # --session-command, not -c: su -c starts the command in a session of its own, with no controlling
+            # terminal. There sudo cannot ask for a password ("a terminal is required") and Ctrl+C reaches su
+            # instead of the program, which ends the whole terminal ("Session terminated, killing shell...").
+            # su --pty would also give the command a terminal, a second one behind this one; this terminal is
+            # already kali's own, so nothing is gained by it.
             if kind == "run" and command:
                 # As kali-menu's exec-in-shell: show the command, run it, then leave a shell open.
                 shown = shlex.quote("$ " + command)
-                os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP, "kali", "-c", f"{start}printf '%s\\n' {shown}; {command}; exec zsh -i"])
+                os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP, "--session-command",
+                                     f"{start}printf '%s\\n' {shown}; {command}; exec zsh -i", "kali"])
             if folder:
-                os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP, "kali", "-c", f"{start}exec zsh -l"])
+                os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP, "--session-command", f"{start}exec zsh -l", "kali"])
             os.execv("/bin/su", ["su", "-l", "-w", SESSION_KEEP, "kali"])
         finally:
             os._exit(127)
@@ -137,11 +175,42 @@ def open_terminal(ident, payload):
     # queue here and never stops the other terminals or the page's requests.
     os.set_blocking(master, False)
     terminals[ident] = (pid, master)
+    if spare:
+        waiting_spares.add(ident)
+
+
+# Terminals opened as spares that no window has taken yet.
+waiting_spares = set()
+
+
+def taken(ident):
+    # The first key or resize from the page means a window has this shell now: every process in its session (su, zsh
+    # and whatever zsh started) goes to a normal priority.
+    if ident not in waiting_spares:
+        return
+    waiting_spares.discard(ident)
+    leader = terminals[ident][0]
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            session = int(open(f"/proc/{entry}/stat").read().rsplit(")", 1)[1].split()[3])
+            if session == leader:
+                os.setpriority(os.PRIO_PROCESS, int(entry), 0)
+        except (ValueError, IndexError):
+            continue
+        except OSError as error:
+            # A process that ended while this looked is nothing to report. One that could not be given its priority
+            # back is: the shell would stay slow for as long as it lives.
+            if error.errno not in (errno.ESRCH, errno.ENOENT):
+                log(f"spare {ident}: could not restore the priority of process {entry}: {error}")
+            continue
 
 
 def end_terminal(ident):
     pid, master = terminals.pop(ident, (None, None))
     queued.pop(ident, None)
+    waiting_spares.discard(ident)
     if pid is None:
         return
     try:
@@ -208,10 +277,31 @@ def set_network(kind):
     # The bridge's CA belongs to this machine alone: made here the first time the network is on (a few seconds, in
     # the background, so the terminals are not held up), removed when it is turned off.
     if on and not os.path.exists(BRIDGE_CA_KEY):
+        # The folder first: the bridge takes it to mean a CA is on its way, and has HTTPS wait for the key.
+        os.makedirs(os.path.dirname(BRIDGE_CA_KEY), mode=0o700, exist_ok=True)
         with open(LOG, "a") as log_file:
-            subprocess.Popen(["/usr/bin/python3", BRIDGE_PROGRAM, "make-ca"], stdout=log_file, stderr=log_file, start_new_session=True)
+            # At the lowest priority: making the key is a minute of arithmetic on the machine's one processor, at the
+            # very moment the login's password check wants it.
+            subprocess.Popen(["/usr/bin/nice", "-n", "19", "/usr/bin/python3", BRIDGE_PROGRAM, "make-ca"],
+                             stdout=log_file, stderr=log_file, start_new_session=True)
     elif not on:
         subprocess.run(["/usr/bin/python3", BRIDGE_PROGRAM, "forget-ca"], check=False)
+
+
+def set_link(ident, kind):
+    # The network applet's Disconnect and its way back, as NetworkManager does them: down takes eth0's address and
+    # the card with it; up gives back what kali-init set at boot. The answer is empty, or ip's own error.
+    if kind.strip() == b"up":
+        steps = (["link", "set", "eth0", "up"], ["addr", "replace", "10.0.2.15/24", "dev", "eth0"],
+                 ["route", "replace", "default", "via", "10.0.2.2"])
+    else:
+        steps = (["addr", "flush", "dev", "eth0"], ["link", "set", "eth0", "down"])
+    problem = b""
+    for step in steps:
+        done = subprocess.run([IP_PROGRAM, *step], capture_output=True)
+        if done.returncode != 0 and not problem:
+            problem = done.stderr.strip() or b"error"
+    send(LINKED, ident, problem)
 
 
 def run_helper(reply, ident, work, as_user=KALI):
@@ -240,14 +330,14 @@ def run_helper(reply, ident, work, as_user=KALI):
             os._exit(127)
     os.close(write_end)
     os.set_blocking(read_end, False)
-    helpers[read_end] = [pid, reply, ident, b""]
+    helpers[read_end] = [pid, reply, ident, bytearray()]
 
 
 def helper_output(read_end):
     # The pipe reads empty once the child has exited; until then, any text is its error message, kept for the answer.
     entry = helpers[read_end]
     try:
-        chunk = os.read(read_end, 4096)
+        chunk = os.read(read_end, 65536)
     except BlockingIOError:
         return
     except OSError:
@@ -256,6 +346,7 @@ def helper_output(read_end):
         entry[3] += chunk
         return
     pid, reply, ident, message = helpers.pop(read_end)
+    message = bytes(message)
     os.close(read_end)
     # The pipe closes when the child exits, so this wait is at most a moment.
     status = finished.pop(pid, None)
@@ -264,6 +355,10 @@ def helper_output(read_end):
             status = os.waitpid(pid, 0)[1]
         except ChildProcessError:
             status = 0
+    if reply in (FILE, LISTED):
+        # A reader's answer is its data; one that ended with no answer at all failed.
+        outgoing.append([reply, ident, memoryview(message or b"error error"), 0])
+        return
     if os.waitstatus_to_exitcode(status) != 0 and not message:
         message = b"error"
     if reply == POLKIT_CHECKED:
@@ -497,7 +592,8 @@ def polkit_request(fd):
     global polkit_next
     polkit_next = polkit_next % 250 + 1
     polkit_waiting[polkit_next] = (client, request)
-    send(POLKIT_ASK, polkit_next, request["message"].encode())
+    # The message, then the action's name on a second line, which the agent's dialog shows under Details.
+    send(POLKIT_ASK, polkit_next, (request["message"].replace("\n", " ") + "\n" + request["action"]).encode())
 
 
 def polkit_answer(ident, payload):
@@ -543,14 +639,18 @@ def polkit_run(client, request):
         os._exit(0)
 
 
-def trash_info_path(name):
-    return os.path.join(TRASH, "info", name + ".trashinfo")
-
-
 def file_operation(ident, payload):
-    # Payload: operation newline first path newline second path newline flags. Done as kali, as Thunar would.
+    # Payload: operation newline first path newline second path newline flags (words: "replace" to overwrite, "root"
+    # for a file manager that root started). Done as kali, as Thunar would, or as root for root's Thunar, each with
+    # its own Trash.
     op, first, second, flags = (payload.decode("utf-8", "replace").split("\n") + ["", "", ""])[:4]
-    replace = flags == "replace"
+    flags = flags.split()
+    replace = "replace" in flags
+    as_user = ROOT if "root" in flags else KALI
+    TRASH = trash_of(as_user)
+
+    def trash_info_path(name):
+        return os.path.join(TRASH, "info", name + ".trashinfo")
 
     def clear_target():
         if not os.path.lexists(second):
@@ -600,7 +700,43 @@ def file_operation(ident, payload):
                 name = f"{base}.{n}"
             with open(trash_info_path(name), "w") as info:
                 info.write(f"[Trash Info]\nPath={first}\nDeletionDate={datetime.now().strftime('%Y-%m-%dT%H:%M:%S')}\n")
-            os.rename(first, os.path.join(TRASH, "files", name))
+            # A rename where it can be one. A file in /tmp or /run is on another filesystem than the Trash, where a
+            # rename fails with "Invalid cross-device link": there it is a copy and then a removal, done in two steps
+            # here so that a failure in either leaves nothing half done that could be mistaken for the whole.
+            kept = os.path.join(TRASH, "files", name)
+            try:
+                os.rename(first, kept)
+            except OSError as error:
+                if error.errno != errno.EXDEV:
+                    os.remove(trash_info_path(name))
+                    raise
+                folder = os.path.isdir(first) and not os.path.islink(first)
+                try:
+                    # The copy first. If it fails, nothing of the original has been touched: the part copied and the
+                    # record go, and the Trash is as it was.
+                    if folder:
+                        shutil.copytree(first, kept, symlinks=True)
+                    else:
+                        shutil.copy2(first, kept, follow_symlinks=False)
+                except BaseException:
+                    if os.path.isdir(kept) and not os.path.islink(kept):
+                        shutil.rmtree(kept, ignore_errors=True)
+                    elif os.path.lexists(kept):
+                        os.remove(kept)
+                    os.remove(trash_info_path(name))
+                    raise
+                try:
+                    if folder:
+                        shutil.rmtree(first)
+                    else:
+                        os.remove(first)
+                except OSError:
+                    # The removal was refused. A file is still whole where it was, so its copy and record go. A
+                    # folder may be part gone, and the copy in the Trash is then the only whole one: it stays.
+                    if not folder:
+                        os.remove(kept)
+                        os.remove(trash_info_path(name))
+                    raise
         elif op == "restore":
             name = os.path.basename(first.rstrip("/"))
             with open(trash_info_path(name)) as info:
@@ -633,7 +769,131 @@ def file_operation(ident, payload):
         else:
             raise OSError(errno.EINVAL, "Unknown operation")
 
-    run_helper(FILEDONE, ident, work)
+    run_helper(FILEDONE, ident, work, as_user=as_user)
+
+
+def run_reader(reply, ident, work, as_user):
+    # As run_helper, for a request whose answer is data: work() returns bytes, and the page gets "ok <length>" and a
+    # newline, then the bytes, or "error <reason>". The answer may span many frames; the length tells the page when
+    # it has all of it.
+    read_end, write_end = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(read_end)
+            close_polkit_sockets()
+            os.setgroups(os.getgrouplist(as_user.pw_name, as_user.pw_gid))
+            os.setgid(as_user.pw_gid)
+            os.setuid(as_user.pw_uid)
+            try:
+                data = work()
+                answer = b"ok %d\n" % len(data) + data
+            except OSError as error:
+                answer = b"error " + (error.strerror or "error").encode()
+            except BaseException as error:
+                answer = b"error " + (str(error).encode()[:200] or b"error")
+            view = memoryview(answer)
+            while view:
+                view = view[os.write(write_end, view):]
+        finally:
+            os._exit(0)
+    os.close(write_end)
+    os.set_blocking(read_end, False)
+    helpers[read_end] = [pid, reply, ident, bytearray()]
+
+
+def read_file(ident, payload):
+    # Payload: path newline user ("root" for root's Mousepad, otherwise kali). For files the page cannot read from
+    # v86's filesystem itself: those in the folders kept in memory (/tmp, /run, /dev/shm) and in /proc, /sys and /dev.
+    path, _, user = payload.decode("utf-8", "replace").partition("\n")
+
+    def work():
+        # Only a regular file is read: opening a named pipe waits for its writer for ever, and reading a device takes
+        # what was meant for another program.
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            raise OSError(errno.EINVAL, "Not a regular file")
+        # Without waiting: a file the kernel fills only when it has something to say (/proc/kmsg) answers that it
+        # has nothing, where a plain read would wait for ever.
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as source:
+            data = source.read(READ_LIMIT + 1) or b""
+        if len(data) > READ_LIMIT:
+            raise OSError(errno.EFBIG, "File too large")
+        return data
+
+    run_reader(FILE, ident, work, ROOT if user == "root" else KALI)
+
+
+def list_folder(ident, payload):
+    # Payload: path newline user. The answer is JSON: "self" and each of "entries" as [name, mode, size, modified,
+    # uid, gid, link target or null, mode of what a link leads to or null], from lstat, so the page can show a folder that is not in v86's filesystem;
+    # "denied" holds the reason when the folder exists but the user may not list it.
+    path, _, user = payload.decode("utf-8", "replace").partition("\n")
+
+    def describe(name, full):
+        info = os.lstat(full)
+        target = led = None
+        if (info.st_mode & 0o170000) == 0o120000:
+            target = os.readlink(full)
+            try:
+                # What the link leads to in the end, so the page can draw a link to a folder as one without asking
+                # about every target (a folder in /sys holds hundreds of links).
+                led = os.stat(full).st_mode
+            except OSError:
+                led = None
+        return [name, info.st_mode, info.st_size, int(info.st_mtime), info.st_uid, info.st_gid, target, led]
+
+    def work():
+        me = describe(os.path.basename(path.rstrip("/")) or "/", path)
+        answer = {"self": me, "entries": []}
+        if (me[1] & 0o170000) == 0o040000:
+            try:
+                names = sorted(os.listdir(path))
+            except OSError as error:
+                # The folder is there but closed to this user: the page shows it as one it may not open.
+                names = []
+                answer["denied"] = error.strerror or "error"
+            for name in names:
+                try:
+                    answer["entries"].append(describe(name, os.path.join(path, name)))
+                except OSError:
+                    # Gone between the listing and the look (a process's folder in /proc): left out.
+                    continue
+        return json.dumps(answer).encode()
+
+    run_reader(LISTED, ident, work, ROOT if user == "root" else KALI)
+
+
+# A shutdown or restart set for a later time (shutdown +5, shutdown 23:00), kept here as logind keeps it on Kali:
+# (when, in seconds since 1970, action), or None. kali-power names it through the power FIFO and reads it back from
+# SCHEDULED_FILE for "shutdown --show".
+scheduled = None
+
+
+def schedule(when, action):
+    global scheduled
+    scheduled = None if when is None else (when, action)
+    if scheduled is None:
+        if os.path.exists(SCHEDULED_FILE):
+            os.remove(SCHEDULED_FILE)
+        return
+    what = "Reboot" if action == "reboot" else "Shutdown"
+    # date says the time, not this program: the page sets the machine's time zone after this program has started,
+    # and a running program keeps the zone it started with.
+    at = subprocess.run(["/usr/bin/date", "-d", f"@{when}", "+%a %Y-%m-%d %H:%M:%S %Z"], capture_output=True, text=True).stdout.strip()
+    with open(SCHEDULED_FILE, "w") as out:
+        out.write(f"{what} scheduled for {at}\n")
+    os.chmod(SCHEDULED_FILE, 0o644)
+
+
+def scheduled_due():
+    # A time that passed more than a minute ago passed while the machine was not running (a saved machine started
+    # again later): that shutdown is dropped, so power on is never answered with power off.
+    if scheduled is None or time.time() < scheduled[0]:
+        return
+    when, action = scheduled
+    schedule(None, None)
+    if time.time() - when < 60:
+        send(POWER, 0, action.encode())
 
 
 def reboot():
@@ -663,8 +923,10 @@ def handle(kind, ident, payload):
             end_terminal(ident)
         open_terminal(ident, payload)
     elif kind == DATA and ident in terminals:
+        taken(ident)
         type_into(ident, payload)
     elif kind == RESIZE and ident in terminals:
+        taken(ident)
         cols, rows = payload.decode().split(" ")
         set_size(terminals[ident][1], int(cols), int(rows))
     elif kind == CLOSE:
@@ -691,6 +953,12 @@ def handle(kind, ident, payload):
         set_zone(payload)
     elif kind == NETWORK:
         set_network(payload)
+    elif kind == LINK:
+        set_link(ident, payload)
+    elif kind == READ:
+        read_file(ident, payload)
+    elif kind == LIST:
+        list_folder(ident, payload)
     elif kind == WRITE:
         # A file arrives as any number of WRITE frames, then WRITE_END: one frame is at most CHUNK bytes. Each frame
         # is acknowledged, and the page keeps only a few unacknowledged, so the serial line never overruns.
@@ -721,14 +989,15 @@ def reap():
             finished[pid] = status
 
 
-def open_fifo(path):
+def open_fifo(path, mode=0o622):
     # poweroff, reboot, shutdown and systemctl write a word to the power FIFO; the page then saves and powers off or
     # restarts the machine. kali-open (thunar, mousepad, xdg-open...) writes "kind<TAB>path" lines to the open FIFO;
     # the page opens that window. Anyone may write, as any local user can on a desktop Kali.
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if not os.path.exists(path):
         os.mkfifo(path)
-    os.chmod(path, 0o622)
+    os.chown(path, 0, 0)
+    os.chmod(path, mode)
     reader = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     # Held open so the reader never sees end-of-file between writers.
     os.open(path, os.O_WRONLY | os.O_NONBLOCK)
@@ -764,6 +1033,7 @@ def terminal_output(fd):
 
 power = open_fifo(POWER_FIFO)
 opener = open_fifo(OPEN_FIFO)
+opener_root = open_fifo(OPEN_ROOT_FIFO, 0o600)
 polkit_listener = polkit_listen()
 send(READY, 0)
 pending = bytearray()
@@ -772,9 +1042,18 @@ while True:
     masters = {master: ident for ident, (_, master) in terminals.items()}
     waiting = [terminals[i][1] for i in queued if i in terminals]
     asking = {client: ident for ident, (client, _) in polkit_waiting.items()}
-    readable, writable, _ = select.select([serial, power, opener, polkit_listener, *polkit_clients, *asking, *masters, *helpers],
-                                          waiting, [], 1)
+    readable, writable, _ = select.select([serial, power, opener, opener_root, polkit_listener, *polkit_clients, *asking, *masters, *helpers],
+                                          waiting, [], 0 if outgoing else 1)
+    if outgoing:
+        # Answers to the same request type and id never overlap (the page asks one at a time), so the first goes whole
+        # before the next starts.
+        reply, ident, answer, sent = outgoing[0]
+        send(reply, ident, bytes(answer[sent:sent + SLICE]))
+        outgoing[0][3] = sent + SLICE
+        if outgoing[0][3] >= len(answer):
+            outgoing.pop(0)
     reap()
+    scheduled_due()
     # A frame left half-sent (a machine saved mid-frame) is dropped after a second of silence.
     if pending and time.monotonic() - last_byte > 1:
         pending.clear()
@@ -800,11 +1079,21 @@ while True:
             for word in read_fifo(power).split():
                 if word in ("poweroff", "reboot"):
                     send(POWER, 0, word.encode())
+                elif word == "cancel":
+                    schedule(None, None)
+                elif word.startswith("at:"):
+                    # "at:<seconds since 1970>:<poweroff or reboot>", from shutdown with a time.
+                    _, when, action = (word.split(":") + ["", ""])[:3]
+                    if when.isdigit() and action in ("poweroff", "reboot"):
+                        schedule(int(when), action)
             continue
-        if fd == opener:
-            # kali-open's lines: kind, path, and the user (kali or root), or for "run" the command.
-            for line in read_fifo(opener).splitlines():
+        if fd in (opener, opener_root):
+            # kali-open's lines: kind, path, and for "run" the command. Whose window it is comes from which FIFO the
+            # line arrived on, never from the line.
+            for line in read_fifo(fd).splitlines():
                 kind, path, extra = (line.split("\t", 2) + ["", ""])[:3]
+                if kind in ("files", "editor", "terminal"):
+                    extra = "root" if fd == opener_root else "kali"
                 if kind in ("files", "editor", "terminal", "run"):
                     send(OPEN_APP, 0, f"{kind}\n{path}\n{extra}".encode())
             continue

@@ -16,8 +16,8 @@
 #
 # Run as root by kali-init. The CA is made inside each visitor's own machine, never in the build, so no private key is
 # published with the site: kali-term-mux runs "kali-web-bridge make-ca" when the page turns the network on and finds no
-# CA, and "kali-web-bridge forget-ca" when it turns it off (the build turns it off before saving the machine). Until a
-# CA exists the bridge resets every HTTPS connection.
+# CA, and "kali-web-bridge forget-ca" when it turns it off (the build turns it off before saving the machine). With no
+# CA and none being made the bridge resets every HTTPS connection; while one is being made, a connection waits for it.
 import datetime
 import ipaddress
 import os
@@ -29,6 +29,7 @@ import ssl
 import struct
 import sys
 import threading
+import time
 from http import HTTPStatus
 
 LISTEN = ("127.0.0.1", 3128)
@@ -44,6 +45,8 @@ HOST_KEY = os.path.join(STATE, "host.key")
 CERTS = os.environ.get("KALI_BRIDGE_CERTS", "/run/kali-web-bridge")
 # With the network off at the page nothing answers at 10.0.2.2, so a program fails after this instead of hanging.
 CONNECT_SECONDS = 5
+# How long a request waits for a CA that is being made, before it is reset as with no CA at all.
+CA_WAIT_SECONDS = float(os.environ.get("KALI_BRIDGE_CA_WAIT", "90"))
 # A fetch of a large file can take a while to start answering through the browser.
 ANSWER_SECONDS = 300
 MAX_HEAD = 64 * 1024
@@ -150,11 +153,11 @@ class Certificates:
         self.contexts = {}
 
     def context(self, host):
+        # The wait for a CA that is still being made happens here, before the lock: connections then wait side by
+        # side, and if the CA never comes each is refused after one wait, not after every connection ahead of it.
+        self.key_stamp()
         with self.lock:
-            try:
-                stamp = os.stat(CA_KEY).st_mtime_ns
-            except FileNotFoundError:
-                raise Refused("no CA yet") from None
+            stamp = self.key_stamp()
             if self.loaded != stamp:
                 with open(CA_KEY, "rb") as f:
                     self.ca_key = serialization.load_pem_private_key(f.read(), None)
@@ -176,6 +179,20 @@ class Certificates:
                 context.load_cert_chain(path, HOST_KEY)
                 self.contexts[host] = context
             return self.contexts[host]
+
+    @staticmethod
+    def key_stamp():
+        # Making the CA takes a few seconds, longer in v86, from the moment the page turns the network on. Its folder
+        # is there from that moment (kali-term-mux makes it before it starts make-ca) and the key is written last, so
+        # a request that arrives in between waits for the key instead of being reset.
+        end = time.monotonic() + CA_WAIT_SECONDS
+        while True:
+            try:
+                return os.stat(CA_KEY).st_mtime_ns
+            except FileNotFoundError:
+                if not os.path.isdir(STATE) or time.monotonic() > end:
+                    raise Refused("no CA yet") from None
+                time.sleep(0.25)
 
     def issue(self, host):
         try:

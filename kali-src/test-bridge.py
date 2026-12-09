@@ -166,7 +166,17 @@ try:
            not os.path.exists(STATE) and not os.path.lexists(BUNDLE_LINK) and open(BUNDLE).read() == OTHER_CA)
     code, out, err = curl_without_ca("https://example.org/after-forget")
     expect("after forget-ca, HTTPS is a reset", code in (35, 56), (code, err))
+    # The network turned on again: the CA's folder is there at once and the key some seconds later. A request made in
+    # between waits for the key and is answered.
+    os.makedirs(STATE, mode=0o700)
+    early = {}
+    waiting = threading.Thread(target=lambda: early.update(result=curl_without_ca("https://example.org/while-making")))
+    waiting.start()
+    time.sleep(2)
+    expect("a request made while the CA is being made is still waiting, not reset", waiting.is_alive(), early)
     subprocess.run(["python3", BRIDGE, "make-ca"], env=ENV, check=True)
+    waiting.join(30)
+    expect("and is answered once the CA is there", early.get("result", (None, "", ""))[:2] == (0, "GET https://example.org/while-making body=0\n"), early)
     expect("make-ca again: a different CA", open(f"{STATE}/ca.crt").read() != pem)
     code, out, err = curl("https://example.org/again")
     expect("the running bridge signs with the new CA", code == 0 and out == "GET https://example.org/again body=0\n", (code, out, err))

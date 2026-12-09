@@ -20,12 +20,17 @@ case "$name" in
 esac
 
 # A program started with sudo works as root: the editor then saves as root, as "sudo mousepad /etc/hosts" does.
+# Root's requests go in by a FIFO only root may write: kali-term-mux takes the user from that, not from the line.
 user=kali
-[ "$(id -u)" = 0 ] && user=root
+fifo=/run/kali-box/open
+if [ "$(id -u)" = 0 ]; then
+  user=root
+  fifo=/run/kali-box/open-root
+fi
 
 # One request per line: kind, path and user, separated by tabs; "run" carries a command in place of the user.
 send() {
-  printf '%s\t%s\t%s\n' "$1" "$2" "$3" > /run/kali-box/open
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3" > "$fifo"
 }
 
 # A terminal with -e or -x runs the rest of the line as its command, in the current folder.
@@ -57,7 +62,9 @@ for arg in "$@"; do
         exit 3
       fi ;;
   esac
-  path=$(realpath -m -- "$arg")
+  # -s: links are left as typed. Followed here, /etc/mtab (a link to /proc/mounts, itself a link through
+  # /proc/self) would become this script's own folder in /proc, gone by the time the page asks for it.
+  path=$(realpath -ms -- "$arg")
   if [ "$kind" = open ]; then
     if [ -d "$path" ]; then send files "$path" "$user"
     elif [ -e "$path" ]; then send editor "$path" "$user"

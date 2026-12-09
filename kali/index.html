@@ -14,6 +14,7 @@
   <link rel="canonical" href="https://abdullah-mehtab.github.io/kali/">
   <link rel="icon" href="../assets/images/icon.png" type="image/png">
   <title>Kali Box | Abdullah Mehtab</title>
+  <link rel="preload" href="fonts/unifont-ascii.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="vendor/xterm.css">
   <link rel="stylesheet" href="kali.css">
 </head>
@@ -49,6 +50,7 @@
         <li>Saved in this browser</li>
         <li>Use at your own risk</li>
       </ul>
+      <p id="power-network" class="power-note" hidden>The machine goes online through your browser. What it scans or fetches is contacted from your own address, and the names it looks up go to Cloudflare's DNS, or to Google's.</p>
       <p id="power-status" class="power-status" role="status" aria-live="polite"></p>
       <p id="power-reset" class="power-reset" hidden>
         <button id="reset-button" type="button" class="link-button">Reset the machine</button>
@@ -141,10 +143,10 @@
       <nav id="tasks" class="tasks" aria-label="Open windows"></nav>
       <canvas id="cpugraph" class="cpugraph" width="128" height="24" title="CPU usage"></canvas>
       <span class="panel-tray">
-        <img src="icons/network-wired-symbolic.svg" alt="" title="Wired connection 1: 10.0.2.15">
-        <img src="icons/audio-volume-high-symbolic.svg" alt="" title="Volume">
+        <button id="network-button" class="panel-tray-button" type="button" aria-haspopup="true" aria-label="Network"><img src="icons/network-wired-symbolic.svg" alt=""></button>
+        <button id="volume-button" class="panel-tray-button" type="button" aria-haspopup="true" aria-label="Volume"><img src="icons/audio-volume-high-symbolic.svg" alt=""></button>
         <button id="notification-button" class="panel-tray-button" type="button" title="Notifications" aria-haspopup="true"><img src="icons/notification-symbolic.svg" alt=""></button>
-        <img src="icons/ac-adapter-symbolic.svg" alt="" title="Display battery levels for attached devices">
+        <button id="power-manager-button" class="panel-tray-button" type="button" title="Display battery levels for attached devices" aria-haspopup="true"><img src="icons/ac-adapter-symbolic.svg" alt=""></button>
       </span>
       <button id="clock" class="clock" type="button" aria-haspopup="true" aria-expanded="false"></button>
       <span class="panel-sep" aria-hidden="true"></span>

@@ -1,9 +1,11 @@
 # ABOUTME: Tests kali-term-mux inside the built image, with a pseudo-terminal standing in for the serial line: shells,
 # ABOUTME: resize, exit, multi-frame saves, junk, password checks, file operations, polkit, who, the network switch, power and folders.
-# Run: docker run --rm --platform linux/386 --hostname kali --cap-add SYS_ADMIN -v <repo>/kali-src:/src:ro kali-box python3 /src/test-mux.py
+# Run: docker run --rm --platform linux/386 --hostname kali --cap-add SYS_ADMIN --cap-add SYS_NICE -v <repo>/kali-src:/src:ro kali-box python3 /src/test-mux.py
 import hashlib
+import json
 import os
 import pty
+import re
 import struct
 import subprocess
 import sys
@@ -13,16 +15,20 @@ import zlib
 MAGIC = 0xA5
 OPEN, DATA, RESIZE, CLOSE, CLOSE_ALL, READY, SYNC, ZONE, EXITED, SYNCED = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
 WRITE, WROTE, WRITE_END, AUTH, FILEOP, AUTHED, FILEDONE, POWER, REBOOT, WRITE_ACK, OPEN_APP = 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
-POLKIT_ASK, POLKIT_ANSWER, POLKIT_RETRY, POLKIT_DONE, REFRESH, NETWORK = 22, 23, 24, 25, 26, 27
+POLKIT_ASK, POLKIT_ANSWER, POLKIT_RETRY, POLKIT_DONE, REFRESH, NETWORK, LINK, LINKED = 22, 23, 24, 25, 26, 27, 28, 29
+READ, FILE, LIST, LISTED = 30, 31, 32, 33
 CHUNK = 2048
 
 master, slave = pty.openpty()
 os.set_blocking(master, False)
 os.makedirs("/run/kali-box", exist_ok=True)
+with open("/tmp/fake-ip", "w") as fake_ip:
+    fake_ip.write('#!/bin/sh\necho "$@" >> /tmp/ip.log\n')
+os.chmod("/tmp/fake-ip", 0o755)
 mux = subprocess.Popen(
     ["python3", "/src/rootfs/usr/local/sbin/kali-term-mux"],
     env={**os.environ, "KALI_MUX_SERIAL": os.ttyname(slave), "KALI_MUX_LOG": "/tmp/mux.log",
-         "KALI_MUX_BRIDGE": "/src/rootfs/usr/local/sbin/kali-web-bridge"},
+         "KALI_MUX_BRIDGE": "/src/rootfs/usr/local/sbin/kali-web-bridge", "KALI_MUX_IP": "/tmp/fake-ip"},
 )
 buffer = bytearray()
 output = {}
@@ -83,6 +89,11 @@ def wait_for(label, test, seconds=20):
     print(f"FAIL {label}")
     failures.append(label)
     return False
+
+
+def strip_colours(text):
+    # The prompt's own text, without the escape sequences that colour it.
+    return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", text)
 
 
 def reply(kind, ident):
@@ -170,10 +181,45 @@ try:
     send(OPEN, 2, "80 24 run\n\nwhoami")
     wait_for("menu launch shows the command and runs it", lambda: "$ whoami" in output.get(2, "") and "\nkali" in output.get(2, "").replace("\r", ""))
     wait_for("then leaves a shell", lambda: "34m$" in output.get(2, ""))
+    # The shell a menu launch leaves must own its terminal, as any terminal's shell does: sudo asks for its password
+    # there, and Ctrl+C stops the program that is running, not the terminal.
+    def owns_terminal(ident, what):
+        output[ident] = ""
+        send(DATA, ident, "ps -o tty= -p $$\r")
+        wait_for(f"{what}: the shell has a controlling terminal", lambda: "pts/" in output.get(ident, ""))
+        send(DATA, ident, "sudo -k; sudo id -u\r")
+        wait_for(f"{what}: sudo asks for the password in the terminal", lambda: "[sudo] password for kali:" in output.get(ident, ""))
+        send(DATA, ident, "kali\r")
+        wait_for(f"{what}: and runs as root once it is given", lambda: "\n0\r" in output.get(ident, ""))
+        output[ident] = ""
+        send(DATA, ident, "sleep 30; echo slept-''through\r")
+        pump(1.5)
+        send(DATA, ident, "\x03")
+        send(DATA, ident, "echo still-''here\r")
+        wait_for(f"{what}: Ctrl+C stops the program and leaves the shell", lambda: "\nstill-here" in output.get(ident, "").replace("\r", "")
+                 and "slept-through" not in output.get(ident, "") and (EXITED, ident, b"") not in events)
+
+    owns_terminal(2, "a menu launch")
     send(CLOSE, 2)
     send(OPEN, 4, "80 24 shell\n/home/kali/Desktop\n")
-    wait_for("a terminal opened in Desktop starts there", lambda: "Desktop" in output.get(4, ""))
+    wait_for("a terminal opened in Desktop starts there", lambda: "Desktop" in output.get(4, "") and "34m$" in output.get(4, ""))
+    owns_terminal(4, "a terminal opened in a folder")
     send(CLOSE, 4)
+
+    # Root Terminal (pkexec x-terminal-emulator): the page asks for the password in polkit's dialog first, so the
+    # terminal is root's shell from its first line, with pkexec's variable naming who asked.
+    send(OPEN, 7, "80 24 root\n\n")
+    wait_for("a root terminal opens at root's prompt, asking nothing", lambda: "root㉿kali" in output.get(7, "") and "assword" not in output.get(7, ""))
+    expect("and with no minimal-install message before the prompt, as on a desktop Kali", "Message from Kali developers" not in output.get(7, ""),
+           output.get(7, "")[:300])
+    send(DATA, 7, "echo uid=$(id -u) home=$HOME asked-by=$PKEXEC_UID display=$DISPLAY\r")
+    wait_for("it is root, at home in /root, started for kali, in the desktop session",
+             lambda: "\nuid=0 home=/root asked-by=1000 display=:0" in output.get(7, "").replace("\r", ""))
+    send(DATA, 7, "exit\r")
+    wait_for("exit ends the root terminal", lambda: (EXITED, 7, b"") in events)
+    send(OPEN, 8, "80 24 root\n/etc\n")
+    wait_for("a root terminal one of root's programs opens in a folder starts there", lambda: "(root㉿kali)-[/etc]" in strip_colours(output.get(8, "")))
+    send(CLOSE, 8)
 
     for size in (5_000, 300_000):
         content = bytes((i * 7 + (MAGIC if i % 997 == 0 else 0)) % 256 for i in range(size))
@@ -284,6 +330,75 @@ try:
     send(FILEOP, 66, f"link\n{docs}/quick0\n{docs}/link to quick0")
     wait_for("a link onto a name already taken is refused", lambda: reply(FILEDONE, 66) == b"File exists")
 
+    # Root's file manager: the same operations done as root, with root's own Trash.
+    send(FILEOP, 67, "mkdir\n/root/made-by-root\n\nroot")
+    wait_for("an operation marked root is done as root, where kali may not write",
+             lambda: reply(FILEDONE, 67) == b"" and os.stat("/root/made-by-root").st_uid == 0)
+    send(FILEOP, 68, "trash\n/root/made-by-root\n\nroot")
+    wait_for("and its Trash is root's own, not kali's", lambda: reply(FILEDONE, 68) == b""
+             and os.path.isdir("/root/.local/share/Trash/files/made-by-root") and not os.path.exists(f"{trash}/files/made-by-root"))
+    send(FILEOP, 69, "emptytrash\n\n\nroot")
+    wait_for("emptying it empties root's", lambda: reply(FILEDONE, 69) == b"" and not os.listdir("/root/.local/share/Trash/files"))
+
+    # Files the page cannot read out of v86's filesystem (the folders kept in memory, /proc): read and listed here,
+    # as the user who asks. An answer may span frames: "ok <length>" and a newline, then the bytes, or "error <reason>".
+    def answer_of(kind, ident):
+        parts = b"".join(e[2] for e in events if e[0] == kind and e[1] == ident)
+        if not parts.startswith(b"ok "):
+            return parts or None
+        head, _, data = parts.partition(b"\n")
+        return data if len(data) == int(head[3:]) else None
+
+    def listing(ident):
+        data = answer_of(LISTED, ident)
+        return json.loads(data) if data and not data.startswith(b"error") else None
+
+    big = bytes((i * 11 + (MAGIC if i % 613 == 0 else 0)) % 256 for i in range(70_000))
+    with open("/tmp/in-memory.bin", "wb") as out:
+        out.write(big)
+    os.chown("/tmp/in-memory.bin", 1000, 1000)
+    send(READ, 70, "/tmp/in-memory.bin\n")
+    wait_for("a 70 KB file in /tmp is read back whole, over many frames", lambda: answer_of(FILE, 70) == big, 30)
+    send(READ, 71, "/proc/version\n")
+    wait_for("a file in /proc, whose size reads as nothing, is read to its end", lambda: (answer_of(FILE, 71) or b"").startswith(b"Linux version"))
+    send(READ, 72, "/etc/shadow\n")
+    wait_for("kali is refused a file only root may read, with the system's reason", lambda: answer_of(FILE, 72) == b"error Permission denied")
+    send(READ, 73, "/etc/shadow\nroot")
+    wait_for("root reads it", lambda: (answer_of(FILE, 73) or b"").startswith(b"root:"))
+    send(READ, 74, "/tmp/no-such-file\n")
+    wait_for("a file that is not there is an error, not an empty file", lambda: answer_of(FILE, 74) == b"error No such file or directory")
+    os.mkfifo("/tmp/a-pipe")
+    os.chmod("/tmp/a-pipe", 0o666)
+    send(READ, 69, "/tmp/a-pipe\n")
+    wait_for("a named pipe is refused at once, where opening it would wait for a writer for ever",
+             lambda: answer_of(FILE, 69) == b"error Not a regular file")
+    os.makedirs("/tmp/listed/inside", exist_ok=True)
+    os.symlink("in-memory.bin", "/tmp/listed/a-link")
+    os.makedirs("/tmp/closed", mode=0o700, exist_ok=True)
+    send(LIST, 75, "/tmp/listed\n")
+    wait_for("a folder in /tmp is listed with each item's kind, and a link's target",
+             lambda: listing(75) and [e[0] for e in listing(75)["entries"]] == ["a-link", "inside"]
+             and listing(75)["entries"][0][1] & 0o170000 == 0o120000 and listing(75)["entries"][0][6] == "in-memory.bin"
+             and listing(75)["entries"][1][1] & 0o170000 == 0o040000 and listing(75)["self"][1] & 0o170000 == 0o040000)
+    send(LIST, 76, "/tmp/closed\n")
+    wait_for("a folder kali may not list comes back as there but closed, with the reason",
+             lambda: listing(76) and listing(76)["entries"] == [] and listing(76).get("denied") == "Permission denied")
+    send(LIST, 77, "/tmp/closed\nroot")
+    wait_for("root lists it", lambda: listing(77) is not None and "denied" not in listing(77))
+    send(LIST, 78, "/tmp/gone\n")
+    wait_for("a folder that is not there is an error", lambda: answer_of(LISTED, 78) == b"error No such file or directory")
+    # The Trash is in the home folder, on another filesystem than a file in memory: a plain rename cannot cross.
+    os.makedirs("/dev/shm/other-filesystem", exist_ok=True)
+    with open("/dev/shm/other-filesystem/note.txt", "w") as out:
+        out.write("kept in memory\n")
+    os.chown("/dev/shm/other-filesystem", 1000, 1000)
+    os.chown("/dev/shm/other-filesystem/note.txt", 1000, 1000)
+    send(FILEOP, 79, "trash\n/dev/shm/other-filesystem/note.txt")
+    wait_for("a file on another filesystem than the Trash is moved to the Trash all the same", lambda: reply(FILEDONE, 79) == b""
+             and not os.path.exists("/dev/shm/other-filesystem/note.txt") and open(f"{trash}/files/note.txt").read() == "kept in memory\n")
+    send(FILEOP, 80, f"restore\n{trash}/files/note.txt")
+    wait_for("and restored to where it came from", lambda: reply(FILEDONE, 80) == b"" and open("/dev/shm/other-filesystem/note.txt").read() == "kept in memory\n")
+
     send(SYNC, 9)
     wait_for("sync is answered", lambda: (SYNCED, 9, b"") in events)
     send(REFRESH, 10)
@@ -320,13 +435,31 @@ try:
            and "NODE_EXTRA_CA_CERTS" not in environment and "KEPT_BY_TEST=yes" in environment, environment)
     login_proxy = subprocess.run(["su", "-", "kali", "-c", "echo x$https_proxy"], capture_output=True, text=True).stdout.strip()
     expect("network off: a login has no proxy", login_proxy == "x", login_proxy)
-    expect("network off: the CA, its key and its place in the trusted list are gone",
-           not os.path.exists("/etc/kali-web-bridge") and not os.path.exists(ca_cert) and not os.path.lexists("/etc/ssl/certs/kali-web-bridge.pem")
-           and pem not in open(bundle).read(), os.listdir("/etc/ssl/certs")[:5])
+    # forget-ca is a program the multiplexer runs after it has written the two files above, so this is waited for.
+    wait_for("network off: the CA, its key and its place in the trusted list are gone",
+             lambda: not os.path.exists("/etc/kali-web-bridge") and not os.path.exists(ca_cert)
+             and not os.path.lexists("/etc/ssl/certs/kali-web-bridge.pem") and pem not in open(bundle).read())
     send(NETWORK, 0, "fetch")
+    wait_for("network on again: the CA's folder is there at once, so the bridge has HTTPS wait for the key",
+             lambda: os.path.isdir("/etc/kali-web-bridge"), 3)
     wait_for("network on again: a new CA, not the one before", lambda: os.path.exists(ca_key) and open(ca_cert).read() != pem, 60)
     send(NETWORK, 0, "off")
     wait_for("and off again", lambda: not os.path.exists(ca_key))
+
+    # The network applet's Disconnect and reconnect. A container may not change its own card, so a stand-in records
+    # what ip was asked to do; the real ip runs in the machine (the page test disconnects and reconnects there).
+    send(LINK, 31, "down")
+    wait_for("disconnect: eth0 loses its address and goes down", lambda: reply(LINKED, 31) == b""
+             and open("/tmp/ip.log").read() == "addr flush dev eth0\nlink set eth0 down\n")
+    os.remove("/tmp/ip.log")
+    send(LINK, 32, "up")
+    wait_for("connect: eth0 comes up with the address and route it boots with", lambda: reply(LINKED, 32) == b""
+             and open("/tmp/ip.log").read() == "link set eth0 up\naddr replace 10.0.2.15/24 dev eth0\nroute replace default via 10.0.2.2\n")
+    with open("/tmp/fake-ip", "w") as out:
+        out.write("#!/bin/sh\necho 'RTNETLINK answers: Operation not permitted' >&2\nexit 2\n")
+    send(LINK, 33, "down")
+    wait_for("an ip that fails is answered with its own error, not with success",
+             lambda: reply(LINKED, 33) == b"RTNETLINK answers: Operation not permitted")
 
     subprocess.run(["su", "kali", "-c", "poweroff"], check=False)
     wait_for("poweroff as kali reaches the page", lambda: (POWER, 0, b"poweroff") in events)
@@ -335,6 +468,58 @@ try:
     # A container may not load a kernel, so here the restart must fail and say so; v86 runs the real one (the page test).
     send(REBOOT, 0)
     wait_for("a restart that cannot load the kernel is reported", lambda: (POWER, 0, b"reboot-failed") in events)
+
+    # The power commands take systemd's options: --help prints its help, a bad option or time is an error, and none
+    # of them powers anything off: a command that acts on any call at all would, for each of these.
+    def power_requests():
+        return [e[2] for e in events if e[0] == POWER and e[2] in (b"poweroff", b"reboot")]
+
+    before = len(power_requests())
+    asked = subprocess.run(["su", "kali", "-c", "poweroff --help; reboot --nope; shutdown bogus; halt -w"], capture_output=True, text=True)
+    pump(1.5)
+    expect("poweroff --help, a bad option, a bad time and halt -w power nothing off, and say what systemd's would",
+           "poweroff [OPTION" in asked.stdout and "reboot: unrecognized option '--nope'" in asked.stderr
+           and "Failed to parse time specification: bogus" in asked.stderr and len(power_requests()) == before, (asked.stdout[:60], asked.stderr))
+    # systemctl's own power verbs go by the same rule, and so does a stray word after poweroff.
+    asked = subprocess.run(["su", "kali", "-c", "systemctl poweroff --help; systemctl reboot --nope; systemctl halt -Z; "
+                            "systemctl poweroff extra; poweroff now; systemctl --version"], capture_output=True, text=True)
+    pump(1.5)
+    expect("systemctl poweroff --help, bad options and stray words power nothing off, and say what systemd's would",
+           "systemctl [OPTION" in asked.stdout and "systemctl: unrecognized option '--nope'" in asked.stderr
+           and "systemctl: unrecognized option '-Z'" in asked.stderr and asked.stderr.count("Too many arguments.") == 2
+           and any(line.startswith("systemd ") for line in asked.stdout.splitlines()) and len(power_requests()) == before,
+           (asked.stdout[:80], asked.stdout[-200:], asked.stderr))
+    asked = subprocess.run(["su", "kali", "-c", "systemctl --failed; systemctl list-unit-files -t service; systemctl -t socket; "
+                            "systemctl get-default; systemctl nosuchverb"], capture_output=True, text=True)
+    expect("systemctl's listings answer their filters, and a verb it lacks is named by the real program",
+           asked.stdout.count("0 loaded units listed.") == 2 and "UNIT FILE" in asked.stdout
+           and "ssh.service" in asked.stdout and "unit files listed." in asked.stdout
+           and "graphical.target" in asked.stdout and "Unknown command verb 'nosuchverb'" in asked.stderr,
+           (asked.stdout, asked.stderr))
+    asked = subprocess.run(["su", "kali", "-c", "systemctl is-active; systemctl list-units --all | grep -c 'ssh.service *loaded inactive *dead'; "
+                            "systemctl -q is-active ssh; echo quiet=$?; systemctl list-unit-files --state=enabled | grep -c ssh.service; poweroff -fZ; shutdown -hk now; shutdown -t 5 -a -k now; echo opts=$?; shutdown -t10 -k now; echo joined=$?"],
+                           capture_output=True, text=True)
+    pump(1.5)
+    expect("systemctl wants a unit for is-active, lists stopped services with --all, is quiet with -q, filters unit files by state; "
+           "joined short options are read letter by letter and power nothing off",
+           "Too few arguments." in asked.stderr and asked.stdout.split() == ["1", "quiet=3", "0", "opts=0", "joined=0"]
+           and "poweroff: invalid option -- 'Z'" in asked.stderr and len(power_requests()) == before, (asked.stdout, asked.stderr))
+    # shutdown with a time is kept, shown and cancelled; when its time comes, it happens.
+    asked = subprocess.run(["su", "kali", "-c", "shutdown -r +1; sleep 1.5; shutdown --show; shutdown -c; sleep 1.5; shutdown --show"],
+                           capture_output=True, text=True)
+    said = asked.stderr.strip().splitlines()
+    pump(1.5)
+    expect("shutdown -r +1 is scheduled, shown by --show, and cancelled by -c with nothing restarted",
+           len(said) == 3 and said[0].startswith("Reboot scheduled for ") and said[0].endswith(", use 'shutdown -c' to cancel.")
+           and said[1] == said[0] and said[2] == "No scheduled shutdown." and len(power_requests()) == before, said)
+    with open("/run/kali-box/power", "w") as fifo:
+        fifo.write(f"at:{int(time.time()) + 2}:poweroff\n")
+    wait_for("a scheduled shutdown powers off when its time comes", lambda: len(power_requests()) == before + 1, 10)
+    with open("/run/kali-box/power", "w") as fifo:
+        fifo.write(f"at:{int(time.time()) - 600}:poweroff\n")
+    pump(3)
+    expect("one whose time passed long ago (a saved machine started again later) is dropped, not acted on",
+           len(power_requests()) == before + 1 and not os.path.exists("/run/kali-box/scheduled"), power_requests())
     # Each command as kali in a login shell, and the exact lines its output must contain.
     for command, expected in (("systemctl status ssh", "     Active: inactive (dead)"),
                               ("sudo -S -p '' systemctl start ssh <<< kali; systemctl is-active ssh", "active"),
@@ -366,7 +551,7 @@ try:
     # Without sudo, systemctl, hostnamectl and timedatectl ask polkit, and the page's Authenticate dialog asks for kali's
     # password, with systemd's own messages. Cancelled, they fail with "Access denied" as systemd's do.
     out, code, seen = as_kali_answering("systemctl start ssh", [None])
-    expect("systemctl start as kali asks with systemd's message", seen[:1] == [("ask", "Authentication is required to start 'ssh.service'.")], seen)
+    expect("systemctl start as kali asks with systemd's message", seen[:1] == [("ask", "Authentication is required to start 'ssh.service'.\norg.freedesktop.systemd1.manage-units")], seen)
     expect("cancelled, it fails as systemd does", code == 1 and out.splitlines()[:2] == [
         "Failed to start ssh.service: Access denied", "See system logs and 'systemctl status ssh.service' for details."], (code, out))
     out, code, seen = as_kali_answering("systemctl start ssh; systemctl is-active ssh", ["wrong", "kali"])
@@ -376,11 +561,11 @@ try:
     expect("a second action within five minutes asks nothing (auth_admin_keep)", code == 3 and out.strip() == "inactive", (code, out))
     out, code, seen = as_kali_answering("hostnamectl set-hostname other", [None])
     expect("hostnamectl asks with hostnamed's message and, cancelled, is refused",
-           seen[:1] == [("ask", "Authentication is required to set the statically configured local hostname, as well as the pretty hostname.")]
+           seen[:1] == [("ask", "Authentication is required to set the statically configured local hostname, as well as the pretty hostname.\norg.freedesktop.hostname1.set-static-hostname")]
            and "Could not set static hostname: Access denied" in out, (seen, out))
     out, code, seen = as_kali_answering("timedatectl set-timezone Asia/Tokyo", [None])
     expect("timedatectl asks with timedated's message and, cancelled, fails as it does",
-           seen[:1] == [("ask", "Authentication is required to set the system timezone.")] and "Failed to set time zone: Access denied" in out,
+           seen[:1] == [("ask", "Authentication is required to set the system timezone.\norg.freedesktop.timedate1.set-timezone")] and "Failed to set time zone: Access denied" in out,
            (seen, out))
     # Only the three programs that ask polkit may run as root this way, whatever a caller sends.
     with open("/tmp/polkit-probe.py", "w") as probe:
@@ -424,6 +609,50 @@ try:
               b"terminal\n/home/kali/Documents\nkali", b"run\n/home/kali/Documents\nnmap -h", b"editor\n/etc/hosts\nroot"]
     wait_for("thunar, mousepad, xdg-open, qterminal (and -e) open the page's windows; sudo mousepad edits as root",
              lambda: [e[2] for e in events if e[0] == OPEN_APP] == wanted)
+    # A shell started ahead of need (kind "spare") runs at the lowest priority until a window takes it, which the
+    # page says with a resize: then su, zsh and everything under them are at a normal priority.
+    def niceness_under(marker):
+        found = []
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                fields = open(f"/proc/{entry}/stat").read().rsplit(")", 1)[1].split()
+                if fields[3] == marker:
+                    found.append(int(fields[16]))
+            except (OSError, IndexError):
+                continue
+        return found
+
+    before_spare = set(e for e in os.listdir("/proc") if e.isdigit())
+    send(OPEN, 9, "80 24 spare\n\n")
+    wait_for("a spare shell reaches its prompt", lambda: "34m$" in output.get(9, ""), 90)
+    leader = None
+    for entry in set(e for e in os.listdir("/proc") if e.isdigit()) - before_spare:
+        try:
+            fields = open(f"/proc/{entry}/stat").read().rsplit(")", 1)[1].split()
+            if fields[3] == entry:
+                leader = entry
+        except (OSError, IndexError):
+            continue
+    waiting = niceness_under(leader) if leader else []
+    send(RESIZE, 9, "100 30")
+    pump(1.5)
+    expect("a spare shell runs at the lowest priority until a window takes it, then at a normal one",
+           bool(waiting) and all(n == 19 for n in waiting) and niceness_under(leader) and all(n == 0 for n in niceness_under(leader)),
+           (leader, waiting, niceness_under(leader) if leader else None))
+    send(CLOSE, 9)
+    pump(1)
+    # Whose window it is comes from who wrote the request, not from what the request says: a line that claims root,
+    # written by kali where anyone may write, opens kali's window, and kali cannot write where root's requests go.
+    events.clear()
+    claimed = subprocess.run(["su", "-", "kali", "-c", "printf 'terminal\\t/\\troot\\n' > /run/kali-box/open; "
+                              "printf 'terminal\\t/\\troot\\n' > /run/kali-box/open-root"], capture_output=True, text=True)
+    wait_for("a request that says it is root's, written by kali, opens kali's terminal",
+             lambda: [e[2] for e in events if e[0] == OPEN_APP] == [b"terminal\n/\nkali"])
+    pump(1)
+    expect("kali may not write to the FIFO for root's requests, and nothing opened as root",
+           "ermission denied" in claimed.stderr and [e[2] for e in events if e[0] == OPEN_APP] == [b"terminal\n/\nkali"], (claimed.stderr, events[:4]))
     for command, code, text in (("xdg-open /no/such/file", 2, "does not exist"),
                                 ("xdg-open https://www.kali.org/", 3, "xdg-open: no method available for opening 'https://www.kali.org/'")):
         result = subprocess.run(["su", "-", "kali", "-c", command], capture_output=True, text=True)

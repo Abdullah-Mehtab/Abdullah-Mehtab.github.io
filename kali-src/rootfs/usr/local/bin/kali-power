@@ -1,19 +1,132 @@
-#!/bin/sh
+#!/bin/bash
 # ABOUTME: poweroff, reboot, halt and shutdown in the /kali box: the page saves the machine, then powers it off or
 # ABOUTME: restarts it (kexec, through kali-term-mux). There is no systemd here, so these hand the request to kali-term-mux.
+#
+# The options are systemd's own for these four names (systemctl's compatibility interface). --help is printed by the
+# real program, which is still in the image under its diverted name and answers by the name it is called with. An
+# option it does not have is an error, as there, and never a power off: a command that powers off on any call turns
+# the machine off for "poweroff --help".
+# bash, for "exec -a": the real program is started under this command's own name.
+#
+# A shutdown at a later time is kept by kali-term-mux, as logind keeps one on Kali: this writes the time to the power
+# FIFO, and the multiplexer waits for it, names it in /run/kali-box/scheduled for --show, and forgets it on "cancel".
 name=$(basename "$0")
-case "$name" in
-  reboot) action=reboot ;;
-  shutdown)
-    action=poweroff
-    for arg in "$@"; do
-      case "$arg" in
-        -r|--reboot) action=reboot ;;
-        -c)
-          echo "No scheduled shutdown." >&2
-          exit 0 ;;
-      esac
-    done ;;
-  *) action=poweroff ;;
+real=/usr/bin/systemctl.systemd
+pending=/run/kali-box/scheduled
+
+request() {
+  printf '%s\n' "$1" > /run/kali-box/power
+}
+
+unknown() {
+  case "$1" in
+    --*) echo "$name: unrecognized option '$1'" >&2 ;;
+    *) echo "$name: invalid option -- '$(printf %s "$1" | cut -c2)'" >&2 ;;
+  esac
+  exit 1
+}
+
+# Short options written together (shutdown -hP now, poweroff -fp) are taken one letter at a time, as getopt does.
+words=()
+for arg in "$@"; do
+  case "$arg" in
+    --*|-|-?) words+=("$arg") ;;
+    -*)
+      for ((i = 1; i < ${#arg}; i++)); do
+        words+=("-${arg:i:1}")
+        # shutdown's -t takes a value: the rest of the word is that value (-t10), not more options.
+        if [ "$name" = shutdown ] && [ "${arg:i:1}" = t ]; then
+          [ -n "${arg:i+1}" ] && words+=("${arg:i+1}")
+          break
+        fi
+      done ;;
+    *) words+=("$arg") ;;
+  esac
+done
+set -- "${words[@]}"
+
+if [ "$name" != shutdown ]; then
+  # halt stops the system without switching it off; in this machine both end with the machine off.
+  case "$name" in reboot) action=reboot ;; *) action=poweroff ;; esac
+  for arg in "$@"; do
+    case "$arg" in
+      --help) exec -a "$name" "$real" --help ;;
+      --halt|-p|--poweroff) action=poweroff ;;
+      --reboot) action=reboot ;;
+      -w|--wtmp-only) exit 0 ;;
+      -f|--force|-d|--no-wtmp|--no-wall) ;;
+      -*) unknown "$arg" ;;
+      *) operands=$((operands + 1)) ;;
+    esac
+  done
+  # Only reboot takes a word after its options (the argument for the reboot system call), and only one.
+  case "$name" in reboot) allowed=1 ;; *) allowed=0 ;; esac
+  if [ "${operands:-0}" -gt "$allowed" ]; then
+    echo "Too many arguments." >&2
+    exit 1
+  fi
+  request "$action"
+  exit 0
+fi
+
+# shutdown [OPTION…] [TIME] [WALL…]: with no time it is in one minute, as systemd's is.
+action=poweroff
+only_warn=0
+when=
+skip=0
+for arg in "$@"; do
+  # The word after -t is its number of seconds.
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  case "$arg" in
+    --help) exec -a "$name" "$real" --help ;;
+    -r|--reboot) action=reboot ;;
+    # Taken and ignored, as systemd's shutdown takes them for programs written for the old one.
+    -t) skip=1 ;;
+    -a|-f|-F) ;;
+    -H|--halt|-P|--poweroff|-h) action=poweroff ;;
+    -k) only_warn=1 ;;
+    --no-wall) ;;
+    -c)
+      request cancel
+      exit 0 ;;
+    --show)
+      if [ -s "$pending" ]; then
+        echo "$(cat "$pending"), use 'shutdown -c' to cancel." >&2
+      else
+        echo "No scheduled shutdown." >&2
+      fi
+      exit 0 ;;
+    -*) unknown "$arg" ;;
+    *)
+      # The first word that is not an option is the time; anything after it is the message for wall.
+      [ -z "$when" ] && when=$arg ;;
+  esac
+done
+[ -z "$when" ] && when=+1
+
+case "$when" in
+  now|+0) delay=0 ;;
+  +[0-9]*)
+    minutes=${when#+}
+    case "$minutes" in *[!0-9]*) echo "Failed to parse time specification: $when" >&2; exit 1 ;; esac
+    delay=$((minutes * 60)) ;;
+  [0-9]:[0-9][0-9]|[0-9][0-9]:[0-9][0-9])
+    target=$(date -d "$when" +%s 2>/dev/null) || { echo "Failed to parse time specification: $when" >&2; exit 1; }
+    now=$(date +%s)
+    # A time of day already past today means that time tomorrow.
+    [ "$target" -le "$now" ] && target=$((target + 86400))
+    delay=$((target - now)) ;;
+  *) echo "Failed to parse time specification: $when" >&2; exit 1 ;;
 esac
-printf '%s\n' "$action" > /run/kali-box/power
+
+[ "$only_warn" = 1 ] && exit 0
+if [ "$delay" = 0 ]; then
+  request "$action"
+  exit 0
+fi
+
+# A scheduled shutdown: one at a time (a second one replaces the first), kept by the multiplexer.
+target=$(($(date +%s) + delay))
+case "$action" in reboot) what=Reboot ;; *) what=Shutdown ;; esac
+request "at:$target:$action"
+echo "$what scheduled for $(date -d "@$target" '+%a %Y-%m-%d %H:%M:%S %Z'), use 'shutdown -c' to cancel." >&2

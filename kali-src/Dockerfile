@@ -1,6 +1,12 @@
 # ABOUTME: Builds the 32-bit Kali machine that /kali/ runs in the visitor's browser through v86.
 # ABOUTME: Kali has no 32-bit kernel since October 2024, so the kernel and its boot image come from Debian 12.
 
+# What stage 3 builds on: stage 2 as built here, or the image of an earlier stage 2 (kali-box-packages), which
+# build.mjs passes with KALI_KEEP_PACKAGES=1. Stage 2 installs from the live mirrors, so building it again brings that
+# day's packages and kernel and replaces most of the machine's published files; a change to the machine's own programs
+# (rootfs/ and stage 3) does not need that. Always building everything was the alternative, and was rejected for it.
+ARG PACKAGES=packages
+
 # Stage 1: Debian 12's 32-bit kernel and an initrd that mounts the root over v86's 9p filesystem.
 # The 9p boot follows v86's own tools/docker/debian/Dockerfile.
 # Base images are pinned by digest so a rebuild starts from the same system; the packages apt installs on top still
@@ -27,9 +33,8 @@ RUN printf '%s\n' \
     && cp /lib/modules/*/kernel/drivers/net/ethernet/8390/8390.ko* \
           /lib/modules/*/kernel/drivers/net/ethernet/8390/ne2k-pci.ko* /out/modules/
 
-# Stage 2: the machine itself, Kali's 32-bit userland. No systemd: /sbin/kali-init is PID 1, which keeps the
-# saved machine small and its start predictable.
-FROM kalilinux/kali-rolling@sha256:7997e0581c4f5c185cfe6773d5cae8fcc7c6b79798726ccaabf843af4bcd2013
+# Stage 2: the machine's packages, Kali's 32-bit userland, with the kernel's modules and boot files from stage 1.
+FROM kalilinux/kali-rolling@sha256:7997e0581c4f5c185cfe6773d5cae8fcc7c6b79798726ccaabf843af4bcd2013 AS packages
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -56,6 +61,10 @@ RUN apt-get update \
 COPY --from=kernel /out/modules/ /usr/local/lib/kali-box/
 # The running kernel and its initrd, for "reboot": kali-term-mux loads them again with kexec.
 COPY --from=kernel /out/boot/ /boot/
+
+# Stage 3: the machine itself. No systemd: /sbin/kali-init is PID 1, which keeps the saved machine small and its
+# start predictable.
+FROM ${PACKAGES}
 COPY rootfs/ /
 # As on a Kali install: user kali, password kali, zsh for kali and root, sudo asks for the password, and the
 # usual folders in the home directory.
@@ -70,6 +79,7 @@ RUN chmod 0755 /usr/sbin/kali-init /usr/local/bin/nmap /usr/local/sbin/kali-term
     && for name in systemctl hostnamectl timedatectl journalctl; do \
          dpkg-divert --quiet --local --rename --divert /usr/bin/$name.systemd --add /usr/bin/$name \
          && ln -sf /usr/local/bin/systemctl /usr/bin/$name; done \
+    && update-alternatives --install /usr/bin/vim vim /usr/bin/vim.tiny 15 \
     && rm -f /etc/systemd/system/multi-user.target.wants/* \
     && rm -f /usr/share/xrdp/kali.bmp \
     && mkdir -p /usr/share/wordlists \
@@ -84,7 +94,7 @@ RUN chmod 0755 /usr/sbin/kali-init /usr/local/bin/nmap /usr/local/sbin/kali-term
     && cd /home/kali && mkdir -p Desktop Documents Downloads Music Pictures Public Templates Videos \
        .local/share/Trash/files .local/share/Trash/info .config/gtk-3.0 \
     && printf 'file:///home/kali/%s\n' Documents Downloads Music Pictures Videos > .config/gtk-3.0/bookmarks \
-    && touch .hushlogin \
+    && touch .hushlogin /root/.hushlogin \
     && mkdir -p .cache /root/.cache \
     && chown -R kali:kali /home/kali \
     && ln -sf /proc/mounts /etc/mtab \
@@ -96,7 +106,18 @@ RUN chmod 0755 /usr/sbin/kali-init /usr/local/bin/nmap /usr/local/sbin/kali-term
     && test -x /usr/sbin/kexec && test -x /etc/init.d/ssh && test -s /var/lib/command-not-found/commands.db \
     && test -z "$(find / -xdev \( -iname '*kali*' -o -iname '*dragon*' \) \( -iname '*.png' -o -iname '*.svg' -o -iname '*.bmp' \
          -o -iname '*.jpg' -o -iname '*.xpm' -o -iname '*.ico' \) 2>/dev/null)" \
-    && test "$(readlink /usr/bin/systemctl)" = /usr/local/bin/systemctl && test -L /usr/sbin/reboot
+    && test "$(readlink /usr/bin/systemctl)" = /usr/local/bin/systemctl && test -L /usr/sbin/reboot \
+    && vim --version | grep -q 'VIM - Vi IMproved'
+# Kali hashes passwords with yescrypt at cost 5, which a real processor checks in a blink. This machine's processor
+# is emulated: one check took 3.8 s of it (measured 2026-12-09), at every login and every first sudo. Cost 1 is a
+# sixteenth of the work. The hash in /etc/shadow still begins $y$, with another parameter field than a stock
+# install's; passwords a visitor sets with passwd get the same cost. Rejected: SHA-512, which is quicker still but
+# would show $6$ where Kali shows $y$.
+RUN printf '%s\n' 'YESCRYPT_COST_FACTOR 1' >> /etc/login.defs \
+    && sed -i '/pam_unix\.so/s/\byescrypt\b/yescrypt rounds=1/' /etc/pam.d/common-password \
+    && echo 'kali:kali' | chpasswd -c YESCRYPT -s 1 \
+    && grep -q '^YESCRYPT_COST_FACTOR 1$' /etc/login.defs && grep -q 'yescrypt rounds=1' /etc/pam.d/common-password \
+    && grep -q '^kali:\$y\$' /etc/shadow
 # systemd's own systemctl and friends are installed as dependencies but cannot work without systemd as PID 1, and
 # Kali's sudo path has no /usr/local, so they are diverted (dpkg-divert, which package upgrades respect) and the
 # box's versions take their names. poweroff, reboot, halt and shutdown live in /usr/sbin, as on Kali.
@@ -108,6 +129,11 @@ RUN chmod 0755 /usr/sbin/kali-init /usr/local/bin/nmap /usr/local/sbin/kali-term
 # command-not-found's index is built while the package lists are present, so a missing tool names the package that
 # has it, as on Kali. thunar, mousepad, qterminal, xdg-open and the like open the page's own windows (kali-open); they
 # live in /usr/bin as on Kali, where "sudo mousepad" finds them, and the build fails if a package already owns a name.
+# kali-defaults greets a login shell on a minimal install with "Message from Kali developers: This is a minimal
+# installation of Kali Linux..." until ~/.hushlogin exists. A desktop Kali is not a minimal install and shows no such
+# message, so both kali and root have the file: without root's, a Root Terminal and "sudo -i" opened with the message.
+# The editor is vim-tiny, for size, and that package gives only "vi": typing "vim", as on Kali, found no command. The
+# alternative names it vim as well, as Debian's full vim packages do for theirs.
 # The GTK bookmarks for the XDG folders, which Thunar lists under Places, are the ones xdg-user-dirs-gtk writes at a
 # desktop login on Kali.
 # /usr/share/wordlists holds rockyou.txt.gz (the wordlists package) and links to the lists the installed tools ship

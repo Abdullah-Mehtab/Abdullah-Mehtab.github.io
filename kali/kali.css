@@ -8,6 +8,8 @@
 @font-face { font-family: "Fira Code"; font-weight: 700; font-display: swap; src: url("fonts/fira-code-latin-700-normal.woff2") format("woff2"); }
 @font-face { font-family: "Fira Code"; font-weight: 400; font-display: swap; unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F; src: url("fonts/fira-code-symbols2-400-normal.woff2") format("woff2"); }
 @font-face { font-family: "Fira Code"; font-weight: 700; font-display: swap; unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F; src: url("fonts/fira-code-symbols2-700-normal.woff2") format("woff2"); }
+/* GRUB's font, printable ASCII only. block: the menu waits a moment for it instead of flashing in another font. */
+@font-face { font-family: "Unifont"; font-display: block; src: url("fonts/unifont-ascii.woff2") format("woff2"); }
 /* Only for the symbol in Kali's prompt, which Fira Code does not have. */
 @font-face { font-family: "Kali Prompt Symbol"; font-display: swap; unicode-range: U+327F; src: url("fonts/noto-sans-kr-prompt-symbol.woff2") format("woff2"); }
 
@@ -75,6 +77,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   .power-facts { flex-direction: column; align-items: center; }
   .power-facts li + li::before { content: none; }
 }
+.power-note { max-width: 400px; margin: 10px 0 0; color: rgba(255, 255, 255, 0.6); font-size: 12.5px; line-height: 1.4; }
 .power-status { min-height: 1.4em; margin: 12px 0 0; color: rgba(255, 255, 255, 0.75); font-size: 13px; }
 .power-status:empty { min-height: 0; margin: 0; }
 .power-status.is-error { color: #ffb4b4; }
@@ -96,8 +99,10 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* GRUB, as Kali's theme draws it (kali-themes share/grub/themes/kali/theme.txt): its own background, the blurred
    cubes with a frosted panel (grub-16x9, without the logo; desktop-color #2f5595 under it), the menu at 25% and 25%,
    50% wide and 60% high, 36 px items 5 px apart in #f3f3f3, the chosen one white on select_*.png (white at 15%, 3 px
-   round ends), "Booting in N seconds" in white at 95%, and no title or help text. GRUB writes in its monospace font. */
-.grub { position: fixed; inset: 0; background: #2f5595 url("backgrounds/grub-16x9.jpg") center / 100% 100% no-repeat; color: #f3f3f3; font: 16px var(--mono); }
+   round ends), "Booting in N seconds" in white at 95%, and no title or help text. The theme names no font, so GRUB
+   writes in its own: GNU Unifont, a 16 px bitmap font. GRUB draws it without smoothing; a browser can be told to
+   only on macOS (-webkit-font-smoothing), and smooths the letters' edges everywhere else. */
+.grub { position: fixed; inset: 0; background: #2f5595 url("backgrounds/grub-16x9.jpg") center / 100% 100% no-repeat; color: #f3f3f3; font: 16px "Unifont", var(--mono); -webkit-font-smoothing: none; }
 .grub-menu { position: absolute; left: 25%; top: 25%; width: 50%; height: 60%; margin: 0; padding: 0; list-style: none; }
 .grub-menu li { height: 36px; margin-bottom: 5px; padding: 0 10px; line-height: 36px; border-radius: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .grub-menu li.is-selected { background: rgba(255, 255, 255, 0.15); color: #fff; }
@@ -175,7 +180,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .clock:hover, .clock[aria-expanded="true"] { background: var(--panel-press); }
 
 /* Menus and popups */
-.menu { position: absolute; top: 36px; left: 4px; z-index: 100001; background: var(--panel); border: 1px solid var(--panel-line); border-radius: 6px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); }
+.menu { position: absolute; top: 36px; left: 4px; z-index: 300000; background: var(--panel); border: 1px solid var(--panel-line); border-radius: 6px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); }
 .whisker { width: 570px; height: min(700px, calc(100vh - 44px)); display: flex; flex-direction: column; }
 .menu-search { display: flex; align-items: center; gap: 8px; margin: 8px; padding: 0 10px; background: #14161c; border: 1px solid #3a3f4b; border-radius: 5px; color: var(--muted); }
 .menu-search input { flex: 1; padding: 7px 0; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; }
@@ -197,6 +202,9 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .menu-foot img { width: 20px; height: 20px; }
 
 .places-menu, .context-menu { width: 220px; padding: 4px; }
+/* A GTK menu is as wide as its longest item, which is never broken over two lines. */
+.context-menu { width: max-content; min-width: 220px; }
+.context-menu button { white-space: nowrap; }
 .places-menu button, .context-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 10px; border: 0; border-radius: 4px; background: transparent; text-align: left; cursor: pointer; }
 .places-menu img, .context-menu img { width: 20px; height: 20px; }
 .places-menu button:hover, .context-menu button:hover { background: var(--accent); color: #fff; }
@@ -205,6 +213,18 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .context-menu button:disabled { opacity: 0.45; cursor: default; }
 .context-menu button:disabled:hover { background: transparent; color: inherit; }
 .context-menu button.menu-switch-item { font-weight: bold; }
+/* The network applet's menu: the active connection in bold, and its labelled separator. */
+.context-menu button.menu-active-item { font-weight: bold; }
+.context-menu button.menu-label:disabled { padding-top: 2px; padding-bottom: 2px; font-size: 12px; opacity: 0.6; }
+/* A slider inside a menu, as the volume plugin's: icon, scale, switch. */
+.menu-scale { display: flex; align-items: center; gap: 8px; padding: 8px 10px 6px; }
+.menu-scale img { width: 20px; height: 20px; flex: none; }
+.menu-scale input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: var(--accent); }
+.menu-scale .menu-switch { margin-left: 0; cursor: pointer; }
+.notice strong { color: var(--text); }
+/* nm-applet's Connection Information: one tab, then its groups. */
+.connection-information .connection-tab { display: inline-block; margin: 0 0 12px; padding: 4px 12px; border-bottom: 2px solid var(--selected); color: var(--text); }
+.connection-information h3 { margin: 0 0 8px; font-size: 14px; color: var(--text); }
 /* GTK's switch, as xfce4-notifyd's menu has beside Do not disturb. */
 .menu-switch { position: relative; width: 34px; height: 18px; margin-left: auto; border-radius: 9px; background: #5c616c; flex: none; }
 .menu-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #eeeeec; }
@@ -245,6 +265,12 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* Windows, after xfwm4's Kali-Dark */
 .window { position: absolute; display: flex; flex-direction: column; min-width: 240px; min-height: 120px; background: var(--surface); border: 1px solid #353946; border-radius: 6px 6px 3px 3px; box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55); }
 .window.is-maximized { border-radius: 0; }
+/* Rolled up (the window menu's Roll Window Up): the title bar alone. */
+.window.is-shaded { height: auto !important; min-height: 0; }
+.window.is-shaded > :not(.titlebar) { display: none; }
+/* While a window follows the pointer (the window menu's Move and Resize). */
+body.is-moving-window, body.is-moving-window * { cursor: move !important; }
+.titlebar > img { cursor: pointer; }
 .titlebar { position: relative; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 5px 0 8px; background: #23252e; border-radius: 6px 6px 0 0; cursor: default; user-select: none; }
 .titlebar > img { width: 16px; height: 16px; }
 .titlebar h2 { position: absolute; inset: 0 90px; margin: 0; font-size: 12px; font-weight: 700; line-height: 30px; text-align: center; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
@@ -332,6 +358,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 
 /* File manager, after Thunar */
 .files { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+/* Root's file manager has its warning as a row of its own under the toolbar, where Thunar puts it. */
+.files:has(> .root-warning) { grid-template-rows: auto auto 1fr auto; }
 .files-toolbar { display: flex; align-items: center; gap: 4px; padding: 6px; background: var(--surface); border-bottom: 1px solid #1c1e25; }
 .files-toolbar > button { display: grid; place-items: center; width: 30px; height: 28px; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
 .files-toolbar > button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
@@ -366,6 +394,13 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .files-grid.is-icon { grid-template-columns: repeat(auto-fill, minmax(calc(var(--icon, 48px) + 48px), 1fr)); }
 .files-grid button.is-selected, .files-grid button:focus-visible { background: var(--accent-soft); border-color: rgba(54, 123, 240, 0.5); outline: none; }
 .files-main.is-without-side { grid-template-columns: 1fr; }
+.files-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.files-view > .files-grid { flex: 1; min-height: 0; }
+.files-trash-bar { display: flex; justify-content: flex-end; gap: 6px; padding: 6px 8px; background: var(--surface); border-bottom: 1px solid #1c1e25; }
+.files-trash-bar[hidden] { display: none; }
+.files-trash-bar button { padding: 4px 12px; border: 1px solid #3a3f4b; border-radius: 4px; background: #2b2e38; font-size: 13px; cursor: pointer; }
+.files-trash-bar button:hover:not(:disabled) { background: #343844; }
+.files-trash-bar button:disabled { opacity: 0.5; cursor: default; }
 /* Thunar's List View: Name, Size, Type and Date Modified columns under a heading row that sorts. */
 .files-grid.is-list { display: block; padding: 0; }
 .files-grid.is-list button { display: grid; grid-template-columns: var(--icon) minmax(130px, 1fr) 90px 150px 110px; align-items: center; justify-items: start; gap: 8px; width: 100%; padding: 2px 8px; border-radius: 0; text-align: left; }
@@ -391,7 +426,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .editor-docs { flex: 1; min-height: 0; }
 .editor-status { padding: 3px 10px; background: var(--surface); border-top: 1px solid #1c1e25; color: var(--muted); font-size: 12px; }
 /* Mousepad as root: its warning bar, #fefefe on #b4254b (mousepad-window.c). */
-.editor-root { padding: 6px 10px; background: #b4254b; color: #fefefe; font-size: 13px; }
+/* Mousepad's and Thunar's warning across the top of a window that root started. */
+.editor-root, .root-warning { padding: 6px 10px; background: #b4254b; color: #fefefe; font-size: 13px; }
 /* Mousepad's tabs: hidden with one document, each tab as wide as it can be, a dot instead of the close cross while the
    document has unsaved changes, the cross again on hover. */
 .editor-tabs { display: flex; gap: 2px; padding: 3px 4px 0; background: var(--surface); border-bottom: 1px solid #1c1e25; }
@@ -416,7 +452,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* Fullscreen windows cover the panel and drop their decorations, as xfwm4 does. */
-.window.is-fullscreen { z-index: 100002 !important; border: 0; border-radius: 0; }
+/* Its place over the panel comes from kali.js (FULLSCREEN_BAND), so that its dialogs and the menus stay above it. */
+.window.is-fullscreen { border: 0; border-radius: 0; }
 .window.is-fullscreen > .titlebar, .window.is-fullscreen > .grip { display: none; }
 
 /* xfce4-appfinder */
@@ -503,5 +540,15 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .polkit > .dialog-buttons { grid-column: 1 / -1; }
 .polkit-password { display: flex; align-items: center; gap: 10px; }
 .polkit-password input { flex: 1; margin: 0; }
+.dialog .polkit-info { margin: 10px 0 0; font-weight: 700; color: var(--text); }
+.polkit-details { margin-top: 10px; font-size: 12px; }
+.polkit-details summary { font-weight: 700; cursor: pointer; }
+.polkit-details dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 0 20px; }
+.polkit-details dt { font-weight: 700; }
+.polkit-details dd { margin: 0; color: #6ea2ff; overflow-wrap: anywhere; }
 .window.is-shaking { animation: shake 0.4s; }
 @keyframes shake { 20%, 60% { translate: -8px 0; } 40%, 80% { translate: 8px 0; } }
+/* GTK's selection rectangle, drawn while a drag from empty space selects files. */
+.rubber-band { position: fixed; z-index: 99998; pointer-events: none; border: 1px solid var(--accent); background: rgba(54, 123, 240, 0.25); }
+/* While the rectangle is drawn, the drag selects files and no text on the page. */
+body.is-banding, body.is-banding * { user-select: none !important; }

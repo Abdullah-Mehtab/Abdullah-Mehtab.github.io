@@ -276,57 +276,154 @@ def enable(verb, units):
             print(f"Removed '{link}'.")
 
 
-def list_units():
-    print("  UNIT                           LOAD   ACTIVE SUB     DESCRIPTION")
-    count = 0
-    for script in sorted(glob.glob("/etc/init.d/*")):
+def list_units(options):
+    # Every unit here is a service, and one that is listed is running: a filter for another type or state, or for
+    # failed units, leaves none.
+    # --all, or a state that names them, lists the services that are not running as well.
+    kinds = options.get("type", "service").split(",")
+    states = set(options["state"].split(",")) if "state" in options else None
+    everything = options.get("all") or options.get("a")
+    rows = []
+    for script in sorted(glob.glob("/etc/init.d/*")) if "service" in kinds and not options.get("failed") else []:
         unit = f"{os.path.basename(script)}.service"
-        if not is_running(unit):
+        active, sub = ("active", "running") if is_running(unit) else ("inactive", "dead")
+        if states is None and active == "inactive" and not everything:
             continue
-        description = unit_fields(unit)[1]["Description"]
-        print(f"  {unit:<30} loaded active running {description}")
-        count += 1
+        if states is not None and not ({active, sub, "loaded"} & states):
+            continue
+        rows.append((unit, active, sub, unit_fields(unit)[1]["Description"]))
+    # The columns are as wide as what they hold, as systemctl sizes them.
+    wide = [max([len(head)] + [len(row[n]) for row in rows]) for n, head in ((1, "ACTIVE"), (2, "SUB"))]
+    print(f"  {'UNIT':<30} LOAD   {'ACTIVE':<{wide[0]}} {'SUB':<{wide[1]}} DESCRIPTION")
+    count = len(rows)
+    for unit, active, sub, description in rows:
+        print(f"  {unit:<30} loaded {active:<{wide[0]}} {sub:<{wide[1]}} {description}")
     print(f"\n{count} loaded units listed.")
 
 
+def list_unit_files(options):
+    kinds = options.get("type", "service").split(",")
+    states = set(options["state"].split(",")) if "state" in options else None
+    print(f"{'UNIT FILE':<30} {'STATE':<8} PRESET")
+    count = 0
+    for script in sorted(glob.glob("/etc/init.d/*")) if "service" in kinds else []:
+        unit = f"{os.path.basename(script)}.service"
+        state = "enabled" if is_enabled(unit) else "disabled"
+        if states is not None and state not in states:
+            continue
+        print(f"{unit:<30} {state:<8} disabled")
+        count += 1
+    print(f"\n{count} unit files listed.")
+
+
+REAL = "/usr/bin/systemctl.systemd"
+# systemctl's options that are taken here. Those in VALUED take a value, joined with "=" or as the next word.
+FLAGS = {"--now", "--no-pager", "--no-block", "-q", "--quiet", "--no-ask-password", "-a", "--all", "-l", "--full",
+         "--no-legend", "--plain", "--system", "--failed", "-f", "--force", "--no-wall", "--no-reload"}
+VALUED = {"-t": "type", "--type": "type", "--state": "state", "-n": "lines", "--lines": "lines", "-o": "output",
+          "--output": "output", "-p": "property", "--property": "property"}
+
+
+def parse(args):
+    # The verb and its operands, and the options, as systemctl reads them: options may stand anywhere. --help and
+    # --version are answered by the real program, still in the image under its diverted name. So is a call with an
+    # option that is not carried here: the real program knows every option systemctl has, names one it does not have,
+    # and never acts, so "systemctl poweroff --help" and "systemctl reboot --nope" power nothing off.
+    words, options = [], {}
+    rest = []
+    for arg in args:
+        # Short options written together (-al, -tservice): a letter that takes a value takes the rest of the word.
+        if len(arg) > 2 and arg[0] == "-" and arg[1] != "-":
+            for n, letter in enumerate(arg[1:], 1):
+                rest.append(f"-{letter}")
+                if f"-{letter}" in VALUED:
+                    if arg[n + 1:]:
+                        rest[-1] += "=" + arg[n + 1:]
+                    break
+        else:
+            rest.append(arg)
+    while rest:
+        arg = rest.pop(0)
+        name, joined, value = arg.partition("=")
+        if arg in ("-h", "--help", "--version"):
+            os.execv(REAL, ["systemctl", "--help" if arg == "-h" else arg])
+        if arg == "--":
+            words += rest
+            break
+        if not arg.startswith("-") or arg == "-":
+            words.append(arg)
+        elif arg in FLAGS:
+            options[arg.lstrip("-")] = True
+        elif name in VALUED:
+            if not joined:
+                if not rest:
+                    print(f"systemctl: option {'requires an argument -- ' + repr(name[1]) if len(name) == 2 else repr(name) + ' requires an argument'}",
+                          file=sys.stderr)
+                    sys.exit(1)
+                value = rest.pop(0)
+            options[VALUED[name]] = value
+        else:
+            os.execv(REAL, ["systemctl", *args])
+    return words, options
+
+
 def systemctl(args):
-    words = [a for a in args if not a.startswith("-")]
-    now = "--now" in args
+    words, options = parse(args)
+    now = options.get("now", False)
     if not words:
-        list_units()
+        list_units(options)
         return
     verb, units = words[0], words[1:]
-    if verb in ("poweroff", "halt"):
-        os.execv("/usr/sbin/poweroff", ["poweroff"])
-    if verb == "reboot":
-        os.execv("/usr/sbin/reboot", ["reboot"])
+    if verb in ("poweroff", "halt", "reboot"):
+        # reboot takes one word (the argument for the reboot system call); the others take none.
+        if len(units) > (1 if verb == "reboot" else 0):
+            print("Too many arguments.", file=sys.stderr)
+            sys.exit(1)
+        command = "reboot" if verb == "reboot" else "poweroff"
+        os.execv(f"/usr/sbin/{command}", [command])
     if verb in ("start", "stop", "restart", "reload", "try-restart"):
         if not units:
             print("Too few arguments.", file=sys.stderr)
             sys.exit(1)
         control(verb, units)
     elif verb == "status":
+        # With no unit, systemctl shows the state of systemd itself, which is not running here: the real program says so.
+        if not units:
+            os.execv(REAL, ["systemctl", *args])
         status(units)
+    elif verb in ("is-active", "is-enabled") and not units:
+        print("Too few arguments.", file=sys.stderr)
+        sys.exit(1)
     elif verb == "is-active":
         states = ["active" if is_running(unit_name(u)) else "inactive" for u in units]
-        print("\n".join(states))
-        sys.exit(0 if states and all(s == "active" for s in states) else 3)
+        if not options.get("q") and not options.get("quiet"):
+            print("\n".join(states))
+        # Success when at least one of the units is active, as systemctl's is-active has it.
+        sys.exit(0 if "active" in states else 3)
     elif verb == "is-enabled":
         states = ["enabled" if is_enabled(unit_name(u)) else "disabled" for u in units]
-        print("\n".join(states))
-        sys.exit(0 if states and all(s == "enabled" for s in states) else 1)
+        if not options.get("q") and not options.get("quiet"):
+            print("\n".join(states))
+        sys.exit(0 if "enabled" in states else 1)
     elif verb in ("enable", "disable"):
         enable(verb, units)
         # "enable --now" also starts the service, "disable --now" also stops it.
         if now:
             control("start" if verb == "enable" else "stop", units)
-    elif verb in ("list-units", "list-unit-files"):
-        list_units()
+    elif verb == "list-units":
+        list_units(options)
+    elif verb == "list-unit-files":
+        list_unit_files(options)
     elif verb == "daemon-reload":
         pass
+    elif verb == "get-default":
+        print("graphical.target")
+    elif verb == "is-system-running":
+        print("running")
     else:
-        print(f"Unknown command verb '{verb}'.", file=sys.stderr)
-        sys.exit(1)
+        # Every other verb goes to the real program: it names a verb it does not have, and for one it has it says
+        # why it cannot act in a machine that systemd did not start.
+        os.execv(REAL, ["systemctl", *args])
 
 
 def hostnamectl(args):
@@ -399,6 +496,14 @@ def journalctl():
 
 
 name = os.path.basename(sys.argv[0])
+# hostnamectl, timedatectl and journalctl: their help and version come from the real programs, and so does any call
+# this script has no answer for (timedatectl set-ntp), which then fails in the real program's own words.
+if name != "systemctl":
+    asked = sys.argv[1:]
+    carried = {"hostnamectl": ([], ["set-hostname"], ["status"]),
+               "timedatectl": ([], ["list-timezones"], ["set-timezone"], ["status"])}.get(name)
+    if any(a in ("-h", "--help", "--version") for a in asked) or (carried and asked[:1] not in carried):
+        os.execv(f"/usr/bin/{name}.systemd", [name, *asked])
 if name == "hostnamectl":
     hostnamectl(sys.argv[1:])
 elif name == "timedatectl":

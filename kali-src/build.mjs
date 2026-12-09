@@ -1,5 +1,5 @@
 // ABOUTME: Builds kali/machine/: the Kali box's packed filesystem and the saved, already booted machine the page restores.
-// ABOUTME: Needs Docker and a Chrome or chrome-headless-shell (CHROME_PATH). Run: node kali-src/build.mjs
+// ABOUTME: Needs Docker and a Chrome or chrome-headless-shell (CHROME_PATH). Run: node kali-src/build.mjs (KALI_KEEP_PACKAGES=1 to keep the last build's packages).
 import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -44,6 +44,16 @@ function findChrome() {
 // KALI_BOOT_ONLY=1 reuses the packed filesystem from the last run and only boots and saves; KALI_VERBOSE=1
 // shows the kernel's boot messages. Both are for working on the boot; a release build uses neither.
 const bootOnly = process.env.KALI_BOOT_ONLY === "1";
+// KALI_KEEP_PACKAGES=1 builds on the packages and kernel of the last full build (the images kali-box-packages and
+// kali-box-kernel), for a change to the machine's own programs: only rootfs/ and the Dockerfile's last stage run.
+// A full build installs from the live mirrors, so it brings that day's kernel and tools and replaces most of the
+// machine's published files. Without those two images this stops and says so; it never falls back to a full build.
+const keepPackages = process.env.KALI_KEEP_PACKAGES === "1";
+function requireImage(name) {
+  try { execFileSync("docker", ["image", "inspect", name], { stdio: "ignore" }); } catch {
+    throw new Error(`KALI_KEEP_PACKAGES=1 needs the image "${name}" from the last full build, and Docker does not have it. Run a full build (without KALI_KEEP_PACKAGES).`);
+  }
+}
 const cmdline = "rw init=/sbin/kali-init console=ttyS3 tsc=reliable mitigations=off random.trust_cpu=on" +
   (process.env.KALI_VERBOSE === "1" ? "" : " quiet");
 
@@ -51,8 +61,15 @@ const cmdline = "rw init=/sbin/kali-init console=ttyS3 tsc=reliable mitigations=
 if (!bootOnly) {
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  sh("docker", ["build", "--platform", "linux/386", "--target", "kernel", "-t", "kali-box-kernel", src]);
-  sh("docker", ["build", "--platform", "linux/386", "-t", "kali-box", src]);
+  if (keepPackages) {
+    requireImage("kali-box-kernel");
+    requireImage("kali-box-packages");
+    sh("docker", ["build", "--platform", "linux/386", "--build-arg", "PACKAGES=kali-box-packages", "-t", "kali-box", src]);
+  } else {
+    sh("docker", ["build", "--platform", "linux/386", "--target", "kernel", "-t", "kali-box-kernel", src]);
+    sh("docker", ["build", "--platform", "linux/386", "--target", "packages", "-t", "kali-box-packages", src]);
+    sh("docker", ["build", "--platform", "linux/386", "-t", "kali-box", src]);
+  }
   for (const [name, image] of [["kali-box-kernel-out", "kali-box-kernel"], ["kali-box-out", "kali-box"]]) {
     try { execFileSync("docker", ["rm", "-f", name], { stdio: "ignore" }); } catch {}
     sh("docker", ["create", "--platform", "linux/386", "--name", name, image]);
@@ -71,11 +88,31 @@ if (!bootOnly) {
   writeFileSync(resolve(work, "packages.txt"), `Packages in the /kali/ machine (Kali ${os}), with the Debian 12 kernel ${kernel}:\n\n${packages}`);
 
   // 2. Pack into v86's 9p layout, zstd compressed. Python 3.14 has zstd built in, so this runs in a container.
-  rmSync(machine, { recursive: true, force: true });
+  // The files under flat/ are named by the hash of what they hold, and the packer leaves alone a name that is already
+  // there, so the folder is kept: only files that changed are compressed (all 50,000 took 35 minutes), and the ones
+  // the new file list no longer names are removed afterwards. Everything else of the last machine goes first, so a
+  // build that fails leaves no saved machine behind.
+  for (const name of ["fs.json", "state.bin.zst", "manifest.json", "packages.txt"]) rmSync(resolve(machine, name), { force: true });
   mkdirSync(resolve(machine, "flat"), { recursive: true });
   const mounts = ["-v", `${resolve(src, "vendor")}:/tools:ro`, "-v", `${work}:/work:ro`, "-v", `${machine}:/out`];
   sh("docker", ["run", "--rm", ...mounts, PACKER, "python", "-I", "/tools/fs2json.py", "--zstd", "--out", "/out/fs.json", "/work/rootfs.tar"]);
   sh("docker", ["run", "--rm", ...mounts, PACKER, "sh", "-c", "python -I /tools/copy-to-sha256.py --zstd /work/rootfs.tar /out/flat > /dev/null"]);
+  const named = new Set();
+  const collect = (entries) => {
+    for (const entry of entries) {
+      const target = entry[6];
+      if (Array.isArray(target)) collect(target);
+      else if (typeof target === "string" && (entry[3] & 0xf000) === 0x8000) named.add(target);
+    }
+  };
+  collect(JSON.parse(readFileSync(resolve(machine, "fs.json"), "utf8")).fsroot);
+  const onDisk = readdirSync(resolve(machine, "flat"));
+  const present = new Set(onDisk);
+  const stale = onDisk.filter((name) => !named.has(name));
+  const lacking = [...named].filter((name) => !present.has(name));
+  if (lacking.length) throw new Error(`the packer left out ${lacking.length} file(s) the file list names, for example ${lacking.slice(0, 3).join(", ")}`);
+  for (const name of stale) rmSync(resolve(machine, "flat", name));
+  console.log(`packed: ${named.size} files named, ${stale.length} no longer named and removed`);
 }
 
 // 3. Boot once, smoke test the tools and the setup, save the machine.
@@ -226,7 +263,7 @@ try {
     "curl -sS -m 60 -o /dev/null -w 'web-%{http_code}\\n' https://api.github.com/zen",
     "curl -sS -m 60 https://example.com/ 2>&1 | grep -o 'reset by peer'",
     "echo PROXY=$https_proxy",
-    "for t in pip3 node npm; do command -v $t >/dev/null && echo has-$t; done",
+    "for t in pip3 node npm vim; do command -v $t >/dev/null && echo has-$t; done",
     "echo SMOKE_''DONE",
   ].join("; ") + "\r");
   const smoke = await waitFor(1, "SMOKE_DONE", from, 600);
@@ -236,7 +273,7 @@ try {
     "has-sqlmap", "has-hydra", "has-john", "has-gobuster", "has-ffuf", "LANG=en_US.UTF-8", "/usr/share/man/man1/ls.1.gz", "has-wordlists",
     "has-nikto", "has-tcpdump", "has-smbclient", "has-enum4linux", "has-netdiscover", "has-wfuzz", "has-kexec",
     "Active: inactive (dead)", "tmpfs", "1 received",
-    "web-200", "reset by peer", "PROXY=http://127.0.0.1:3128", "has-pip3", "has-node", "has-npm"];
+    "web-200", "reset by peer", "PROXY=http://127.0.0.1:3128", "has-pip3", "has-node", "has-npm", "has-vim"];
   for (const e of expect) {
     if (!lines.includes(e)) throw new Error(`smoke test: expected a line "${e}" in the output above`);
   }
@@ -252,6 +289,32 @@ try {
     if (Date.now() > exitDeadline) throw new Error("typing exit did not end the terminal");
     await new Promise((r) => setTimeout(r, 250));
   }
+
+  // Root Terminal is root's own shell with nothing asked inside it (the page asks first, in polkit's dialog), and the
+  // shell a menu launch leaves owns its terminal, so sudo can ask there and Ctrl+C reaches the program. Both were
+  // wrong only inside v86 while the Docker test passed, so the machine itself is asked here. The network link goes
+  // down and up with the real ip, and the web answers again afterwards.
+  await page.evaluate(() => window.mux.open(4, 80, 24, "root"));
+  await waitFor(4, "root", 0, 60);
+  await send(4, "unset HISTFILE; echo ROOT_''CHECK $(id -u) $HOME $PKEXEC_UID; exit\r");
+  await waitFor(4, "ROOT_CHECK 0 /root 1000", 0, 60);
+  await page.evaluate(() => window.mux.open(5, 80, 24, "run", "", "true"));
+  await waitFor(5, "34m$", 0, 60);
+  await send(5, "unset HISTFILE; echo TTY_''CHECK $(ps -o tty= -p $$)\r");
+  await waitFor(5, "TTY_CHECK pts/", 0, 60);
+  const down = await page.evaluate(() => window.mux.setLink(false));
+  const downFrom = await page.evaluate(() => (window.term[5] || "").length);
+  // eth0's state and how many IPv4 addresses it has: "DOWN 0" once it is disconnected.
+  await send(5, "echo LINK_''DOWN $(ip -br link show eth0 | tr -s ' ' | cut -d' ' -f2) $(ip -4 -o addr show eth0 | wc -l)\r");
+  const downSeen = await waitFor(5, "LINK_DOWN DOWN 0", downFrom, 60).then(() => true, (e) => e.message.slice(0, 600));
+  const up = await page.evaluate(() => window.mux.setLink(true));
+  const upFrom = await page.evaluate(() => (window.term[5] || "").length);
+  await send(5, "echo LINK_''UP $(ip -4 -br addr show eth0 | grep -o 10.0.2.15/24) $(curl -sS -m 60 -o /dev/null -w '%{http_code}' https://api.github.com/zen); exit\r");
+  const upSeen = await waitFor(5, "LINK_UP 10.0.2.15/24 200", upFrom, 120).then(() => true, (e) => e.message.slice(0, 600));
+  if (down !== "" || up !== "" || downSeen !== true || upSeen !== true) {
+    throw new Error(`the network link did not go down and come back (down "${down}", ${downSeen}; up "${up}", ${upSeen})`);
+  }
+  console.log("root terminal, a menu launch's terminal, and the network link down and up: as expected");
 
   // reboot must really restart the machine (kexec in kali-term-mux): a file in /tmp is gone, one in the home folder
   // stays, and the uptime starts again. A machine that cannot restart fails the build.
@@ -284,8 +347,9 @@ try {
   }
   // kexec leaves the old kernel's memory in RAM, which the saved machine would carry as about 20 MB of data that does
   // not compress. The kernel zeroes each page it hands out, so taking all free memory once and letting it go leaves
-  // zeros behind, as a first boot has. It takes what the kernel reports available less a margin, so nothing is
-  // pushed out of memory.
+  // zeros behind, as a first boot has. It takes what the kernel reports available less a margin. Available counts
+  // the files the kernel keeps cached, so this empties that cache too: what a first visit needs at once (the login's
+  // password check, a first shell) is read again below, so it is in the saved machine's memory.
   const zeroFrom = await page.evaluate(() => (window.term[3] || "").length);
   await send(3, "python3 -c \"import mmap; n = int(open('/proc/meminfo').read().split('MemAvailable:')[1].split()[0]) // 1024 - 24; "
     + "p = [mmap.mmap(-1, 1 << 20) for _ in range(n)]; [m.write(bytes(1 << 20)) for m in p]; print(n, 'MB')\"; echo ZERO_''DONE\r");
@@ -301,6 +365,16 @@ try {
   console.log(`password check: wrong -> "${wrong}", right -> "${right}"`);
   if (wrong !== "Your password is incorrect. Please try again." || right !== "") {
     throw new Error("the login's password check does not answer as the greeter expects");
+  }
+  // A first shell, for the same reason: zsh reads its own files, Kali's prompt and its plugins as it starts, which
+  // from an empty cache is about twenty seconds on this machine, and a few once they are in memory.
+  await page.evaluate(() => window.mux.open(4, 120, 40));
+  await waitFor(4, "34m$", 0, 120);
+  await send(4, "unset HISTFILE; exit\r");
+  const warmedBy = Date.now() + 30000;
+  while (!(await page.evaluate(() => window.exited[4]))) {
+    if (Date.now() > warmedBy) throw new Error("the shell started to fill the cache did not exit");
+    await new Promise((r) => setTimeout(r, 250));
   }
   await new Promise((r) => setTimeout(r, 3000));
 
