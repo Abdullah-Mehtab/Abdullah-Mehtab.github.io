@@ -2,6 +2,12 @@
 // ABOUTME: Adds speed, drift, boost, wheelie, and landing response to game feel.
 import * as THREE from 'three';
 
+// How far above the ground the camera's line of sight to the car must stay, and how high above the ground the
+// camera itself is kept, in metres. The closest the camera is pulled in to the car is the occlusion pull's own.
+const CAMERA_SIGHT_CLEARANCE = 0.6;
+const CAMERA_GROUND_CLEARANCE = 1.5;
+const CAMERA_CLOSEST = 3.2;
+
 export class CameraRig {
   constructor(camera, vehicle, input, physics = null) {
     this.camera = camera;
@@ -95,7 +101,7 @@ export class CameraRig {
 
     const cameraEase = 1 - Math.pow(0.001, dt);
     const targetEase = 1 - Math.pow(0.0005, dt);
-    const resolvedDesired = this.resolveCameraOcclusion(target, desired);
+    const resolvedDesired = this.keepAboveGround(target, this.resolveCameraOcclusion(target, desired));
     this.camera.position.lerp(resolvedDesired, cameraEase * 0.62);
     this.smoothedTarget.lerp(target, targetEase * 0.7);
     const fovTarget = this.baseFov
@@ -131,6 +137,31 @@ export class CameraRig {
     this.occlusionStats.lastHitDistance = Number(hit.toi.toFixed(2));
     this.occlusionStats.lastResolvedDistance = Number(resolvedDistance.toFixed(2));
     return target.clone().addScaledVector(direction, resolvedDistance);
+  }
+
+  // The occlusion ray above does not see the ground, which is one collision mesh it skips. On level ground the
+  // camera is always far above it; where the land rises behind the car, this keeps the camera out of the hill:
+  // it is pulled in towards the car where its line of sight would cross the ground, and lifted where it would
+  // still sit lower than a person's height above the slope.
+  keepAboveGround(target, desired) {
+    const island = this.vehicle.world?.island;
+    if (!island) return desired;
+    const offset = desired.clone().sub(target);
+    const distance = offset.length();
+    if (distance < 1) return desired;
+    const direction = offset.multiplyScalar(1 / distance);
+    const probe = new THREE.Vector3();
+    let reach = distance;
+    for (let along = 1; along <= distance; along += 1) {
+      probe.copy(target).addScaledVector(direction, along);
+      if (probe.y < island.heightAt(probe.x, probe.z) + CAMERA_SIGHT_CLEARANCE) {
+        reach = Math.max(CAMERA_CLOSEST, along - 1);
+        break;
+      }
+    }
+    const kept = target.clone().addScaledVector(direction, reach);
+    kept.y = Math.max(kept.y, island.heightAt(kept.x, kept.z) + CAMERA_GROUND_CLEARANCE);
+    return kept;
   }
 
   castRapierRay(target, direction, distance) {

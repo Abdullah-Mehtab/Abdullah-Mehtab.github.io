@@ -31,6 +31,8 @@ export const EVENING = {
 // The shadow map covers this far each side of the car. Smaller is sharper: 2048 texels over 90 m is 4.4 cm each.
 const SHADOW_HALF_WIDTH = 45;
 const SHADOW_DISTANCE = 220;
+// The bloom pass picks up anything brighter than 1. Lit surfaces stop short of it.
+const MOST_LIT_BRIGHTNESS = '0.94';
 
 const shared = {
   sun: { value: EVENING.sun.clone().multiplyScalar(EVENING.sunStrength) },
@@ -106,7 +108,10 @@ uniform vec2 uEveningCore;`
 		eveningFacing = dot( normal, directionalLights[ 0 ].direction );
 	#endif
 	float eveningShadeAmount = max( 1.0 - smoothstep( uEveningCore.x, uEveningCore.y, eveningFacing ), 1.0 - getShadowMask() );
-	vec3 outgoingLight = mix( diffuseColor.rgb * uEveningSun, diffuseColor.rgb * uEveningShade, eveningShadeAmount ) + ( ${lampLight} );`);
+	vec3 outgoingLight = mix( diffuseColor.rgb * uEveningSun, diffuseColor.rgb * uEveningShade, eveningShadeAmount ) + ( ${lampLight} );
+	// A lit surface never reaches the brightness at which the bloom pass makes things glow, however many lamps
+	// shine on it: glow belongs to lanterns and lit windows. Without this a pale wall in the headlights burns white.
+	outgoingLight *= min( 1.0, ${MOST_LIT_BRIGHTNESS} / max( dot( outgoingLight, vec3( 0.299, 0.587, 0.114 ) ), 0.0001 ) );`);
     if (patched === withShadowMask || withShadowMask === shader.fragmentShader) {
       throw new Error(`Evening shading could not be added to the material "${material.name || material.type}".`);
     }

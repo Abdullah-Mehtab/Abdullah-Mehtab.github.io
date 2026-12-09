@@ -6,10 +6,8 @@
 
 import math
 
-from stop_kit import Stop
+from stop_kit import BELOW, FLOOR, Stop, flat, on_wall, walls, window
 
-FLOOR = 0.35          # the top of the plinth the building stands on
-BELOW = -0.4          # how far anything that touches the ground reaches under it, so no corner can float
 
 # The main hall and the lower wing beside it, as left, right, back and front walls.
 HALL = {"x0": -7.0, "x1": 3.5, "z0": -5.5, "z1": 1.5, "eaves": 4.65, "rise": 2.6}
@@ -49,48 +47,6 @@ def build():
     stop.patch("yard", [(-8.2, HALL["z1"]), (12.6, HALL["z1"]), (12.6, -11.4), (-8.2, -11.4)])
     stop.keep_clear(-11.3, 14.0, -12.8, 11.5)
     return stop
-
-
-def on_wall(wall, along, up, out):
-    """A point on one of the building's walls: how far along it, how high, and how far out from its face."""
-    face, at = wall
-    if face == "front":
-        return (along, up, at + out)
-    if face == "back":
-        return (along, up, at - out)
-    if face == "right":
-        return (at + out, up, along)
-    return (at - out, up, along)
-
-
-def flat(wall, width, height, depth):
-    """The size of something lying flat against a wall."""
-    return (width, height, depth) if wall[0] in ("front", "back") else (depth, height, width)
-
-
-def window(stop, wall, along, sill, width, height, lit="glow_window"):
-    """A lit window: glass, a frame of four bars, two glazing bars, a sill below and a brick lintel above."""
-    middle = sill + height / 2
-    stop.box(lit, on_wall(wall, along, middle, 0.02), flat(wall, width, height, 0.04))
-    for up in (sill - 0.06, sill + height + 0.06):
-        stop.box("trim", on_wall(wall, along, up, 0.045), flat(wall, width + 0.24, 0.12, 0.09))
-    for side in (-1, 1):
-        stop.box("trim", on_wall(wall, along + side * (width / 2 + 0.06), middle, 0.045), flat(wall, 0.12, height, 0.09))
-    stop.box("trim", on_wall(wall, along, middle, 0.04), flat(wall, 0.06, height, 0.07))
-    stop.box("trim", on_wall(wall, along, sill + height * 0.62, 0.04), flat(wall, width, 0.06, 0.07))
-    stop.box("stone", on_wall(wall, along, sill - 0.17, 0.1), flat(wall, width + 0.44, 0.1, 0.2))
-    stop.box("brick", on_wall(wall, along, sill + height + 0.24, 0.03), flat(wall, width + 0.34, 0.2, 0.06))
-
-
-def walls(stop, x0, x1, z0, z1, top, solid=True):
-    """Four walls as one block, with a stone plinth and a brick base course standing a little proud of it."""
-    centre_x, centre_z, width, depth = (x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0
-    stop.box("wall", (centre_x, (top + BELOW) / 2, centre_z), (width, top - BELOW, depth))
-    stop.box("stone", (centre_x, (FLOOR + BELOW) / 2, centre_z), (width + 0.5, FLOOR - BELOW, depth + 0.5))
-    stop.box("brick", (centre_x, FLOOR + 0.45, centre_z), (width + 0.08, 0.9, depth + 0.08))
-    stop.box("trim", (centre_x, FLOOR + 0.93, centre_z), (width + 0.14, 0.07, depth + 0.14))
-    if solid:
-        stop.solid((centre_x, top / 2, centre_z), (width + 0.3, top, depth + 0.3))
 
 
 def hall(stop):

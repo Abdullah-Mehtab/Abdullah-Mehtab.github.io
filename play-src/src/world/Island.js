@@ -17,6 +17,15 @@ const GROUND_COLOURS = {
 
 // The grass colour at a point, as shader code shared by the ground and by the grass blades that stand on it, so
 // a blade is always the colour of the ground under it.
+// Where a point of the island falls in a texture made from the terrain's grid of points. Each point of the grid is
+// one texel, and a texel's value sits at its centre: reading at p / span + 0.5 instead would find the height a
+// little further out than p, half a metre at 100 m from the middle, which floats grass on any slope.
+export const TERRAIN_UV_GLSL = `
+vec2 terrainUv( vec2 p, float span, float grid ) {
+	return ( p / span + 0.5 ) * ( grid - 1.0 ) / grid + 0.5 / grid;
+}
+`;
+
 export const GROUND_COLOUR_GLSL = `
 uniform vec3 u_grassDeep;
 uniform vec3 u_grassLight;
@@ -273,6 +282,56 @@ ${GROUND_COLOUR_GLSL}`)
   }
 
   // How deep the sea is at a point. Zero or less on dry land.
+  // The line round the island where the sea is this deep (0 is the waterline; below 0 is up the beach), as
+  // points walked round the middle. Each is found by halving the stretch of a ray that holds the crossing.
+  outlineAtDepth(depth, count = 96) {
+    const points = [];
+    for (let index = 0; index < count; index += 1) {
+      const angle = (index / count) * Math.PI * 2;
+      const dx = Math.cos(angle);
+      const dz = Math.sin(angle);
+      // Walked in from the open sea, so the first land met is the coast. Halving the whole ray would take the
+      // lagoon inland for the sea wherever a probe happened to land in it.
+      let outside = this.span / 2;
+      while (outside > 2 && this.depthAt(dx * (outside - 2), dz * (outside - 2)) >= depth) outside -= 2;
+      let inside = outside - 2;
+      for (let step = 0; step < 12; step += 1) {
+        const middle = (inside + outside) / 2;
+        if (this.depthAt(dx * middle, dz * middle) < depth) inside = middle;
+        else outside = middle;
+      }
+      points.push([dx * inside, dz * inside]);
+    }
+    return points;
+  }
+
+  // The waterline of the water the island encloses, as points walked round its middle, or null if it encloses
+  // none. Enclosed water is water over ground with no sand in it: the sand channel is 1 wherever the sea reaches.
+  // One body of water is assumed, which is what the island has.
+  inlandWaterOutline(count = 48) {
+    const cell = this.span / (this.grid - 1);
+    let sumX = 0;
+    let sumZ = 0;
+    let wet = 0;
+    for (let row = 0; row < this.grid; row += 1) {
+      for (let column = 0; column < this.grid; column += 1) {
+        const x = column * cell - this.span / 2;
+        const z = row * cell - this.span / 2;
+        if (this.depthAt(x, z) > 0 && this.sandAt(x, z) < 0.5) { sumX += x; sumZ += z; wet += 1; }
+      }
+    }
+    if (!wet) return null;
+    const middle = [sumX / wet, sumZ / wet];
+    const points = [];
+    for (let index = 0; index < count; index += 1) {
+      const angle = (index / count) * Math.PI * 2;
+      let reach = 0;
+      while (reach < 80 && this.depthAt(middle[0] + Math.cos(angle) * (reach + 0.5), middle[1] + Math.sin(angle) * (reach + 0.5)) > 0) reach += 0.5;
+      points.push([middle[0] + Math.cos(angle) * reach, middle[1] + Math.sin(angle) * reach]);
+    }
+    return points;
+  }
+
   depthAt(x, z) {
     return this.waterY - this.heightAt(x, z);
   }
@@ -359,22 +418,20 @@ ${GROUND_COLOUR_GLSL}`)
     return nearest;
   }
 
-  // A texture of the terrain's heights for the sea to read, so the shoreline is wherever the terrain meets sea level.
+  // A texture of the terrain's heights in metres, for the sea and the grass to read, so the shoreline is wherever the
+  // terrain meets sea level. Half floats hold every height the island has to a few millimetres; eight bits spread
+  // over the whole range would grow coarser with every metre the land rises, and move the waterline with it.
   getHeightTexture() {
     if (this.heightTexture) return this.heightTexture;
     let low = Infinity;
-    let high = -Infinity;
-    for (const height of this.heights) {
-      low = Math.min(low, height);
-      high = Math.max(high, height);
-    }
-    const bytes = new Uint8Array(this.grid * this.grid);
-    for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.round(((this.heights[index] - low) / (high - low)) * 255);
-    const texture = new THREE.DataTexture(bytes, this.grid, this.grid, THREE.RedFormat, THREE.UnsignedByteType);
+    for (const height of this.heights) low = Math.min(low, height);
+    const halves = new Uint16Array(this.grid * this.grid);
+    for (let index = 0; index < halves.length; index += 1) halves[index] = THREE.DataUtils.toHalfFloat(this.heights[index]);
+    const texture = new THREE.DataTexture(halves, this.grid, this.grid, THREE.RedFormat, THREE.HalfFloatType);
     texture.magFilter = THREE.LinearFilter;
     texture.minFilter = THREE.LinearFilter;
     texture.needsUpdate = true;
-    this.heightTexture = { texture, low, high, span: this.span };
+    this.heightTexture = { texture, low, span: this.span, grid: this.grid };
     return this.heightTexture;
   }
 

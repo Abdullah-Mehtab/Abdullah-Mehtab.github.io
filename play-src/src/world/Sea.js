@@ -2,6 +2,7 @@
 // ABOUTME: Slows the car in the water and puts it back on the road once it is properly under.
 import * as THREE from 'three';
 import { EVENING } from './EveningLight.js';
+import { TERRAIN_UV_GLSL } from './Island.js';
 
 const SEA_SIZE = 2200;
 // The car is driving in water once the ground under it is this far below sea level.
@@ -25,9 +26,10 @@ export class Sea {
       uniforms: {
         time: { value: 0 },
         heights: { value: heights.texture },
-        heightLow: { value: heights.low },
-        heightHigh: { value: heights.high },
+        heightFloor: { value: heights.low },
+        terrainData: { value: island.getDataTexture() },
         terrainSpan: { value: heights.span },
+        terrainGrid: { value: heights.grid },
         seaLevel: { value: island.waterY },
         deep: { value: EVENING.seaDeep.clone() },
         shallow: { value: EVENING.seaShallow.clone() },
@@ -50,9 +52,10 @@ export class Sea {
         varying vec3 vWorld;
         uniform float time;
         uniform sampler2D heights;
-        uniform float heightLow;
-        uniform float heightHigh;
+        uniform float heightFloor;
+        uniform sampler2D terrainData;
         uniform float terrainSpan;
+        uniform float terrainGrid;
         uniform float seaLevel;
         uniform vec3 deep;
         uniform vec3 shallow;
@@ -75,9 +78,21 @@ export class Sea {
           return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
         }
 
-        float groundAt(vec2 uv) {
-          float onTerrain = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
-          return mix(heightLow, mix(heightLow, heightHigh, texture2D(heights, uv).r), onTerrain);
+${TERRAIN_UV_GLSL}
+        float onTerrain(vec2 p) {
+          vec2 inside = step(abs(p), vec2(terrainSpan * 0.5));
+          return inside.x * inside.y;
+        }
+
+        // The ground's height under a point, in metres. Beyond the terrain lies the deepest sea floor.
+        float groundAt(vec2 p) {
+          return mix(heightFloor, texture2D(heights, terrainUv(p, terrainSpan, terrainGrid)).r, onTerrain(p));
+        }
+
+        // 1 over open sea, 0 over water the island encloses. The terrain's sand channel is 1 everywhere the sea
+        // reaches and 0 inland, so inland water is known from the terrain alone.
+        float openSea(vec2 p) {
+          return mix(1.0, texture2D(terrainData, terrainUv(p, terrainSpan, terrainGrid)).r, onTerrain(p));
         }
 
         // One travelling wave: its height, and how much it tilts the surface along x and z.
@@ -89,22 +104,24 @@ export class Sea {
 
         void main() {
           vec2 p = vWorld.xz;
-          vec2 uv = p / terrainSpan + 0.5;
-          float ground = groundAt(uv);
+          float ground = groundAt(p);
+          // Water the island encloses lies still: small waves, no surf rolling in, a fine line at its edge.
+          float open = openSea(p);
 
           // Three sets of waves crossing each other. Their summed tilt is what lights the surface, so the sea
           // shows moving wave faces: lit where they lean towards the sun, shaded where they lean away.
           vec3 waves = wave(p, normalize(vec2(0.82, 0.57)), 21.0, 0.9, 0.11)
             + wave(p, normalize(vec2(-0.45, 0.89)), 12.5, 1.25, 0.06)
             + wave(p, normalize(vec2(0.2, -0.98)), 6.5, 1.7, 0.025);
+          waves *= mix(0.2, 1.0, open);
           vec3 normal = normalize(vec3(-waves.y, 1.0, -waves.z));
 
           // The waterline rises and falls with the waves passing over it.
           float depth = seaLevel + waves.x * 0.5 - ground;
           // How far it is to the waterline, in metres, from the slope of the sea bed here. Foam is measured in
           // metres so it is the same width on a shallow beach as on a steep one.
-          float texel = 1.0 / 200.0;
-          vec2 slope = vec2(groundAt(uv + vec2(texel, 0.0)) - groundAt(uv - vec2(texel, 0.0)), groundAt(uv + vec2(0.0, texel)) - groundAt(uv - vec2(0.0, texel))) / (2.0 * texel * terrainSpan);
+          float cell = terrainSpan / (terrainGrid - 1.0);
+          vec2 slope = vec2(groundAt(p + vec2(cell, 0.0)) - groundAt(p - vec2(cell, 0.0)), groundAt(p + vec2(0.0, cell)) - groundAt(p - vec2(0.0, cell))) / (2.0 * cell);
           float toShore = depth / max(length(slope), 0.03);
 
           float clear = 1.0 - smoothstep(0.0, 2.6, depth);
@@ -129,7 +146,7 @@ export class Sea {
           float rollLine = smoothstep(0.0, 0.03, roll) * (1.0 - smoothstep(0.03, 0.11, roll));
           float rollZone = smoothstep(0.6, 1.6, toShore) * (1.0 - smoothstep(7.0, 15.0, toShore));
           float edge = smoothstep(0.0, 0.12, toShore) * (1.0 - smoothstep(0.25, 0.75, toShore + (noise(p * 0.9) - 0.5) * 0.25));
-          float foamAmount = clamp(edge * 0.85 + rollLine * rollZone * 0.45, 0.0, 1.0);
+          float foamAmount = clamp(edge * mix(0.4, 0.85, open) + rollLine * rollZone * 0.45 * open, 0.0, 1.0);
           colour = mix(colour, foam, foamAmount);
 
           colour = mix(colour, farColour, smoothstep(fogNear * 2.0, fogFar * 1.6, distanceToEye) * 0.7);

@@ -2,7 +2,7 @@
 // ABOUTME: Blades take the ground's own colour, stand only where the terrain is grass, and lean with the wind.
 import * as THREE from 'three';
 import { applyEveningShading } from './EveningLight.js';
-import { GROUND_COLOUR_GLSL } from './Island.js';
+import { GROUND_COLOUR_GLSL, TERRAIN_UV_GLSL } from './Island.js';
 
 // Blades per side of the patch, and the patch's size in metres. The patch wraps: a blade that falls off one edge
 // as the car moves comes back on the opposite edge, so the same blades always surround the car.
@@ -89,8 +89,8 @@ export class Grass {
       Object.assign(shader.uniforms, this.uniforms, island.groundColourUniforms, {
         grassTerrain: { value: terrain },
         grassHeights: { value: heights.texture },
-        grassHeightRange: { value: new THREE.Vector2(heights.low, heights.high) },
         grassSpan: { value: island.span },
+        grassGrid: { value: heights.grid },
         grassSeaLevel: { value: island.waterY }
       });
       shader.vertexShader = shader.vertexShader
@@ -103,20 +103,21 @@ uniform float grassPatch;
 uniform vec2 grassBlade;
 uniform sampler2D grassTerrain;
 uniform sampler2D grassHeights;
-uniform vec2 grassHeightRange;
 uniform float grassSpan;
+uniform float grassGrid;
 uniform float grassSeaLevel;
 varying vec2 vGrassFoot;
 varying float vGrassTip;
-varying float vGrassRichness;`)
+varying float vGrassRichness;
+${TERRAIN_UV_GLSL}`)
         // Blades are flat cards that turn to face the camera, so they are lit as if they pointed straight up.
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3( 0.0, 1.0, 0.0 );')
         .replace('#include <begin_vertex>', `
 	// Where this blade stands: its place in the patch, wrapped around the car.
 	vec2 grassFoot = mod( position.xz - grassCentre + grassPatch * 0.5, grassPatch ) - grassPatch * 0.5 + grassCentre;
-	vec2 grassUv = grassFoot / grassSpan + 0.5;
+	vec2 grassUv = terrainUv( grassFoot, grassSpan, grassGrid );
 	vec4 grassData = texture2D( grassTerrain, grassUv );
-	float grassGround = mix( grassHeightRange.x, grassHeightRange.y, texture2D( grassHeights, grassUv ).r );
+	float grassGround = texture2D( grassHeights, grassUv ).r;
 	// No blades on sand, on or beside a road, or at the water. Blades shrink away towards the edge of the patch,
 	// so the patch has no visible border.
 	float grassHere = ( 1.0 - smoothstep( 0.3, 0.5, grassData.r ) ) * ( 1.0 - smoothstep( 0.42, 0.6, grassData.a ) )

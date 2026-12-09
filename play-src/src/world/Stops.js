@@ -10,6 +10,63 @@ export class Stops {
   constructor(world) {
     this.world = world;
     this.groups = new Map();
+    this.places = new Map();
+    this.grounds = [];
+  }
+
+  // What a stop has laid on the ground at a point: 'paved' or 'dirt', or null where no stop has laid anything.
+  groundAt(x, z) {
+    for (const ground of this.grounds) {
+      if (x < ground.minX || x > ground.maxX || z < ground.minZ || z > ground.maxZ) continue;
+      const t = ground.triangles;
+      for (let i = 0; i < t.length; i += 6) {
+        const a = (t[i + 2] - t[i]) * (z - t[i + 1]) - (t[i + 3] - t[i + 1]) * (x - t[i]);
+        const b = (t[i + 4] - t[i + 2]) * (z - t[i + 3]) - (t[i + 5] - t[i + 3]) * (x - t[i + 2]);
+        const c = (t[i] - t[i + 4]) * (z - t[i + 5]) - (t[i + 1] - t[i + 5]) * (x - t[i + 4]);
+        if ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0)) return ground.surface;
+      }
+    }
+    return null;
+  }
+
+  // Keeps a piece of a stop's ground as flat triangles, so the car can be told what it is driving on.
+  rememberGround(mesh) {
+    const surface = mesh.userData.surface;
+    if (surface !== 'paved' && surface !== 'dirt') throw new Error(`The stop ground "${mesh.name}" does not say whether it is paved or dirt.`);
+    mesh.updateMatrixWorld(true);
+    const position = mesh.geometry.attributes.position;
+    const index = mesh.geometry.index;
+    const count = index ? index.count : position.count;
+    const triangles = new Float32Array(count * 2);
+    const point = new THREE.Vector3();
+    const ground = { surface, triangles, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (let i = 0; i < count; i += 1) {
+      point.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld);
+      triangles[i * 2] = point.x;
+      triangles[i * 2 + 1] = point.z;
+      ground.minX = Math.min(ground.minX, point.x);
+      ground.maxX = Math.max(ground.maxX, point.x);
+      ground.minZ = Math.min(ground.minZ, point.z);
+      ground.maxZ = Math.max(ground.maxZ, point.z);
+    }
+    this.grounds.push(ground);
+  }
+
+  // Where a built stop stands: its middle, and the directions to its front (towards its road) and its right.
+  placeOf(id) {
+    return this.places.get(id) || null;
+  }
+
+  // A camera that shows a built stop from the road side, a little to its right.
+  viewOf(id) {
+    const place = this.placeOf(id);
+    if (!place) return null;
+    const { middle, front, right } = place;
+    return {
+      position: new THREE.Vector3(middle.x + front.x * 26 + right.x * 12, middle.y + 8, middle.z + front.z * 26 + right.z * 12),
+      target: new THREE.Vector3(middle.x, middle.y + 4, middle.z),
+      fov: 50
+    };
   }
 
   build() {
@@ -49,13 +106,17 @@ export class Stops {
     } else if (flush) {
       const material = new THREE.MeshLambertMaterial({ name: mesh.material.name, color: colour, side: THREE.DoubleSide });
       material.polygonOffset = true;
-      material.polygonOffsetFactor = GROUND_PULL;
-      material.polygonOffsetUnits = GROUND_PULL;
+      // A stop's surfaces are numbered from the lowest up, and each is drawn over the one before.
+      material.polygonOffsetFactor = GROUND_PULL - flush;
+      material.polygonOffsetUnits = GROUND_PULL - flush;
       mesh.material = applyEveningShading(material);
       mesh.castShadow = false;
       mesh.receiveShadow = true;
+      this.rememberGround(mesh);
     } else {
-      mesh.material = applyEveningShading(new THREE.MeshLambertMaterial({ name: mesh.material.name, color: colour }));
+      // The lit parts of a stop are one object with its colours written on its points.
+      const painted = Boolean(mesh.geometry.attributes.color);
+      mesh.material = applyEveningShading(new THREE.MeshLambertMaterial({ name: mesh.material.name, color: colour, vertexColors: painted }));
       mesh.castShadow = true;
       mesh.receiveShadow = true;
     }
@@ -68,6 +129,13 @@ export class Stops {
     if (!Array.isArray(boxes) || boxes.length < 7 || boxes.length % 7 !== 0) {
       throw new Error(`The stop "${id}" lists its solid boxes as ${Array.isArray(boxes) ? boxes.length : 'no'} numbers; it takes seven a box.`);
     }
+    const place = holder.userData.place;
+    if (!Array.isArray(place) || place.length !== 4) throw new Error(`The stop "${id}" does not say where it stands.`);
+    this.places.set(id, {
+      middle: new THREE.Vector3(place[0], place[1], place[2]),
+      front: new THREE.Vector3(Math.sin(place[3]), 0, Math.cos(place[3])),
+      right: new THREE.Vector3(Math.cos(place[3]), 0, -Math.sin(place[3]))
+    });
     const group = this.groupFor(id);
     for (let index = 0; index < boxes.length; index += 7) {
       const [x, y, z, width, height, depth, turn] = boxes.slice(index, index + 7);

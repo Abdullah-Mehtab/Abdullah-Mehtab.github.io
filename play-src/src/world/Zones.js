@@ -1,5 +1,5 @@
-// ABOUTME: Creates the portfolio stops and places the FCC building, the one landmark that is built.
-// ABOUTME: Gives that building its collider; every other stop is a place on the map with a panel.
+// ABOUTME: Creates the portfolio stops and stands the kept FCC building on the university's plot.
+// ABOUTME: Gives that building its colliders; every other stop's building comes from the island model (Stops.js).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyEveningShading } from './EveningLight.js';
@@ -7,8 +7,12 @@ import { worldZones } from './worldData.js';
 
 const FCC_ZONE_ID = 'education';
 const FCC_ASSET_NAME = 'EnvLandmark_library';
-// Width, height and depth of the building's collider in metres. It sits inside the visible walls.
-const FCC_COLLIDER_SIZE = [17.2, 12.4, 11.6];
+// The model's entrance faces its own -z, and its walls are not centred on its origin. Both solid boxes are given
+// in the model's space as centre and size, in metres: the walls, and the plinth with the entrance steps.
+const FCC_SOLIDS = [
+  { name: 'walls', centre: [0, 6.2, 2.4], size: [17.6, 12.4, 11.4] },
+  { name: 'plinth', centre: [0, 0.29, 1.0], size: [18.6, 0.58, 14.4] }
+];
 
 export class Zones {
   constructor(world) {
@@ -32,7 +36,6 @@ export class Zones {
     const group = new THREE.Group();
     group.name = `ZONE_${definition.id}_${definition.name.replace(/\s+/g, '_')}`;
     group.position.copy(zone.position);
-    group.rotation.y = definition.rotation || 0;
     if (zone.id === FCC_ZONE_ID) this.addFccBuilding(group, zone);
     this.world.scene.add(group);
   }
@@ -50,17 +53,26 @@ export class Zones {
     });
     group.add(building);
 
-    this.world.physics.createFixedBox(
-      [zone.position.x, FCC_COLLIDER_SIZE[1] / 2, zone.position.z],
-      FCC_COLLIDER_SIZE,
-      {
-        debugName: `ZONE_${zone.id}_protected_landmark_collider`,
-        visualName: building.name,
-        rotation: [0, zone.rotation || 0, 0],
-        friction: 0.85,
-        restitution: 0.02
-      }
-    );
+    // The plot, and which way its road lies, come from the island model. The entrance is turned to the road.
+    const place = this.world.stops.placeOf(zone.id);
+    if (!place) throw new Error('The island model has no plot for the university, so the FCC building has nowhere to stand.');
+    const turn = Math.atan2(place.front.x, place.front.z) + Math.PI;
+    group.position.set(place.middle.x, place.middle.y, place.middle.z);
+    group.rotation.y = turn;
+    for (const solid of FCC_SOLIDS) {
+      const [x, y, z] = solid.centre;
+      this.world.physics.createFixedBox(
+        [place.middle.x + x * Math.cos(turn) + z * Math.sin(turn), place.middle.y + y, place.middle.z - x * Math.sin(turn) + z * Math.cos(turn)],
+        solid.size,
+        {
+          debugName: `ZONE_${zone.id}_${solid.name}`,
+          visualName: building.name,
+          rotation: [0, turn, 0],
+          friction: 0.85,
+          restitution: 0.02
+        }
+      );
+    }
   }
 
   mergeStaticMeshes(asset, zoneId) {

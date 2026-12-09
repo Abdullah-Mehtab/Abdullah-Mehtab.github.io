@@ -11,12 +11,19 @@
 #   road_<id>_marks         painted lines
 #   lamp                    one street lamp, standing at the origin, its lantern reaching towards +z
 #   lamp_places             an empty whose "places" property lists x, z and facing for every lamp
-#   stop_<id>_<colour>      the built parts of one stop in one colour; a "glow" property means it is lit, and
-#                           says how many times brighter than white
-#   stop_<id>_<colour>_flush  ground of another surface belonging to a stop, lying on the terrain like a road
+#   stop_<id>_lit           every part of one stop that the sun lights, coloured point by point
+#   stop_<id>_<colour>      the parts of one stop that glow in one colour; its "glow" property says how many
+#                           times brighter than white
+#   stop_<id>_<colour>_flush  ground of another surface belonging to a stop, lying on the terrain like a road;
+#                           its "flush" property is 1 for the lowest such surface of the stop, 2 for one over it,
+#                           and its "surface" property says how it drives: "paved" or "dirt"
 #   stop_<id>_solids        an empty whose "boxes" property lists the stop's solid boxes: centre x y z, size
-#                           x y z and turn about y, seven numbers a box
-# The terrain's colour attribute is data, not colour: R sand, G grass richness, B wetness, A nearness to a road.
+#                           x y z and turn about y, seven numbers a box; its "place" is the stop's middle
+#                           (x, y, z) and the turn about y that points its front at the road
+#   scenery_<n>             the trees, palms and rocks of one ninth of the island, coloured point by point
+#   scenery_<n>_solids      an empty whose "boxes" property lists that ninth's trunks and boulders, as for a stop
+# The terrain's colour attribute is data, not colour: R sand (zero inland, always), G grass richness, B wetness,
+# A worn ground: nearness to a road, a stop's laid ground, the path across the island, the lagoon's muddy margin.
 
 import argparse
 import json
@@ -30,10 +37,34 @@ import numpy as np
 # Blender would otherwise leave a __pycache__ folder beside the stop files.
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import landscape  # noqa: E402
+import scenery  # noqa: E402
+import stop_kit  # noqa: E402
 import stop_contact  # noqa: E402
+import stop_fcc  # noqa: E402
+import stop_potato  # noqa: E402
+import stop_circuit  # noqa: E402
+import stop_todo  # noqa: E402
+import stop_projects  # noqa: E402
+import stop_security  # noqa: E402
+import stop_career  # noqa: E402
+import stop_awards  # noqa: E402
 
 # The stops that are built, by the id of their place in worldData.js. A stop not listed here is still only a place.
-STOP_BUILDERS = {"contact": stop_contact.build}
+# A stop faces the nearest paved road unless it says "any", which lets it face a dirt track.
+STOP_BUILDERS = {
+    # The university's building is the kept FCC model, stood by the game; only its grounds are built here.
+    "education": {"build": stop_fcc.build},
+    "contact": {"build": stop_contact.build},
+    "awards": {"build": stop_awards.build},
+    "career": {"build": stop_career.build},
+    "security": {"build": stop_security.build},
+    "projects": {"build": stop_projects.build},
+    "todo": {"build": stop_todo.build},
+    "circuit": {"build": stop_circuit.build},
+    "potato": {"build": stop_potato.build, "faces": "any"},
+}
+GROUND_PATCH_STEP = 2.0   # a stop's own ground is laid in squares this size, the terrain's own cell
 
 SPAN = 400.0          # metres covered by the terrain, centred on the island
 GRID = 201            # points per side, so one cell is 2 m
@@ -58,6 +89,7 @@ def main():
 
     sites = plan_stops(layout["zones"], roads, layout["islandRadius"])
     height = terrain_height(gx, gz, ratio, road_distance, layout["zones"])
+    report_slopes(gx, gz, height)
     data = terrain_data(gx, gz, ratio, height, road_distance, sites)
     ground = build_ground(gx, gz, height, data)
 
@@ -71,6 +103,7 @@ def main():
     place_lamps(roads, sites)
     for site in sites:
         build_stop(site, roads, sampler)
+    build_scenery(Surveyor(layout, roads, sites, sampler), sampler)
 
     export(args.output)
     if args.blend:
@@ -129,21 +162,83 @@ def rolling(x, z):
 FLAT_UNTIL = 0.935    # the land is level out to this share of the way to the waterline
 
 
+def report_slopes(x, z, height):
+    """Prints the steepest slope of dry land, in degrees, and where it is: the car drives anywhere on the island."""
+    rise_z, rise_x = np.gradient(height, SPAN / (GRID - 1))
+    degrees = np.degrees(np.arctan(np.hypot(rise_x, rise_z)))
+    dry = height > WATER_Y + 0.05
+    worst = np.unravel_index(np.argmax(np.where(dry, degrees, 0.0)), degrees.shape)
+    print(f"island: steepest dry land {degrees[worst]:.1f} degrees at x={x[worst]:.0f} z={z[worst]:.0f}; "
+          f"highest point {height.max():.2f} m")
+
+
 def terrain_height(x, z, ratio, road_distance, zones):
     # The coast: level land, a beach that slopes to the waterline, then the sea bed falling away.
     beach = smoothstep(FLAT_UNTIL, 1.0, ratio)
     sea = smoothstep(1.0, 1.28, ratio)
     height = WATER_Y * beach + (SEA_FLOOR_Y - WATER_Y) * sea
+    coast = height.copy()
 
     # Inland hills, kept away from roads and stops so driving surfaces and building sites stay level.
     stop_distance = np.full_like(x, 1e9)
     for zone in zones:
         stop_distance = np.minimum(stop_distance, np.hypot(x - zone["x"], z - zone["z"]) - zone["radius"])
-    clear_of_roads = smoothstep(9.0, 30.0, road_distance)
-    clear_of_stops = smoothstep(4.0, 22.0, stop_distance)
+    clear_of_roads = smoothstep(LEVEL_BY_ROADS, 30.0, road_distance)
+    clear_of_stops = smoothstep(LEVEL_BY_STOPS, 22.0, stop_distance)
     inland = 1.0 - smoothstep(0.78, 0.9, ratio)
-    hills = (rolling(x, z) * 0.5 + 0.5) * 2.2
-    return height + hills * clear_of_roads * clear_of_stops * inland
+    lagoon_gap = landscape.lagoon_gap(x, z)
+    off_the_lagoon = smoothstep(landscape.LAGOON_BANK, 25.0, lagoon_gap)
+    hills = (rolling(x, z) * 0.5 + 0.5) * 2.2 * clear_of_roads * clear_of_stops * inland * off_the_lagoon
+
+    # The down and the knolls. They are not multiplied by the ramps above, which would turn a 6 m hill into a
+    # bank of 30 degrees beside a road. They are held under a slope that rises from the edge of the level ground,
+    # then smoothed, so beside a road or a plot the land can only climb gently.
+    level_gap = np.minimum(road_distance - LEVEL_BY_ROADS, stop_distance - LEVEL_BY_STOPS)
+    cap = np.maximum(level_gap, 0.0) * math.tan(math.radians(GENTLEST_RISE_FROM_LEVEL))
+    relief = np.minimum(landscape.relief(x, z) * inland, cap)
+    relief = smoothed(relief, 2) * smoothstep(0.0, 2.0, level_gap)
+    # Where the old swells and the new relief meet, the higher one is the land: adding them would stack slopes.
+    height = height + smoothed(np.maximum(hills, relief), 1) * smoothstep(0.0, 2.0, level_gap)
+    # The lagoon is carved last, down to the one sea level.
+    carved = np.minimum(height, landscape.lagoon_ground(lagoon_gap, WATER_Y))
+    check_the_land(x, z, carved, coast, road_distance, stop_distance, lagoon_gap)
+    return carved
+
+
+LEVEL_BY_ROADS = 9.0             # metres beyond a road's edge that stay exactly level
+LEVEL_BY_STOPS = 4.0             # metres beyond a stop's plot that stay exactly level
+GENTLEST_RISE_FROM_LEVEL = 9.0   # degrees: how steeply new relief may climb away from level ground
+STEEPEST_DRY_LAND = 12.0         # degrees: the car climbs this at grass speed; the build stops above it
+
+
+def smoothed(values, times):
+    """Each point averaged with its eight neighbours, `times` over: rounds off creases a couple of cells wide."""
+    for _ in range(times):
+        padded = np.pad(values, 1, mode="edge")
+        values = sum(padded[1 + dr:padded.shape[0] - 1 + dr, 1 + dc:padded.shape[1] - 1 + dc] for dr in (-1, 0, 1) for dc in (-1, 0, 1)) / 9.0
+    return values
+
+
+def check_the_land(x, z, height, coast, road_distance, stop_distance, lagoon_gap):
+    """Stops the build if the land has become something the car, a road or a stop cannot use."""
+    rise_z, rise_x = np.gradient(height, SPAN / (GRID - 1))
+    degrees = np.degrees(np.arctan(np.hypot(rise_x, rise_z)))
+    dry = height > WATER_Y + 0.05
+    worst = np.unravel_index(np.argmax(np.where(dry, degrees, 0.0)), degrees.shape)
+    if degrees[worst] > STEEPEST_DRY_LAND:
+        raise SystemExit(f"The land is {degrees[worst]:.1f} degrees steep at x={x[worst]:.0f} z={z[worst]:.0f}; "
+                         f"the car is only sure of {STEEPEST_DRY_LAND}. Lower or widen what stands there.")
+    must_be_level = (road_distance < LEVEL_BY_ROADS - 1.0) | (stop_distance < LEVEL_BY_STOPS - 1.0)
+    off_level = np.abs(height - coast) * must_be_level
+    worst = np.unravel_index(np.argmax(off_level), off_level.shape)
+    if off_level[worst] > 0.002:
+        raise SystemExit(f"The ground by a road or on a stop's plot is {off_level[worst]:.3f} m off level at "
+                         f"x={x[worst]:.0f} z={z[worst]:.0f}. Something inland reaches too close to it.")
+    floor = WATER_Y - landscape.LAGOON_DEPTH
+    in_lagoon = lagoon_gap < 0
+    if in_lagoon.any() and height[in_lagoon].min() < floor - 0.01:
+        raise SystemExit(f"The lagoon is {WATER_Y - height[in_lagoon].min():.2f} m deep; it is meant to be "
+                         f"{landscape.LAGOON_DEPTH} m, shallow enough to wade.")
 
 
 def terrain_data(x, z, ratio, height, road_distance, sites):
@@ -153,6 +248,21 @@ def terrain_data(x, z, ratio, height, road_distance, sites):
     wet = 1.0 - smoothstep(0.0, 0.5, np.abs(height - WATER_Y))
     wet = np.maximum(wet, smoothstep(0.0, 0.4, WATER_Y - height))
     near_road = 1.0 - smoothstep(0.4, 4.5, road_distance)
+    # The land inside the loop shows in the paint as well as in the light, because beyond the blades round the car
+    # the ground is only paint, and this light shades a slope of under ten degrees very little. Slopes turned to
+    # the evening sun are lighter, slopes turned from it and the floor of the wood are deeper.
+    rise_z, rise_x = np.gradient(height, SPAN / (GRID - 1))
+    to_sun = -(rise_x * landscape.TOWARDS_SUN[0] + rise_z * landscape.TOWARDS_SUN[1])
+    raised = smoothstep(0.3, 1.2, landscape.relief(x, z))
+    richness = np.clip(richness + raised * (np.tanh(to_sun * 7.0) * 0.38 + 0.08)
+                       - 0.28 * landscape.inside(x, z, landscape.WOOD), 0.0, 1.0)
+    # The path is worn earth with no blades on it, and so is a narrow margin of mud round the lagoon. Both are
+    # painted into this channel, which the ground and the grass already read as worn ground. Neither is sand:
+    # the sand channel stays zero inland, which is how the sea tells its own water from the lagoon's.
+    worn = 1.0 - smoothstep(landscape.PATH_HALF_WIDTH * 0.6, landscape.PATH_HALF_WIDTH + 1.3, landscape.path_gap(x, z))
+    lagoon_gap = landscape.lagoon_gap(x, z)
+    mud = (1.0 - smoothstep(1.2, 2.6, np.abs(lagoon_gap - 0.6))) * 0.8
+    near_road = np.maximum(near_road, np.maximum(worn, mud))
     # A built stop's plot counts as beside a road: no grass on it, worn earth round it.
     for site in sites:
         across_plot = (x - site["x"]) * site["right"][0] + (z - site["z"]) * site["right"][1]
@@ -160,6 +270,17 @@ def terrain_data(x, z, ratio, height, road_distance, sites):
         for x0, x1, z0, z1 in site["stop"].clear:
             outside = np.maximum(np.maximum(x0 - across_plot, across_plot - x1), np.maximum(z0 - along_plot, along_plot - z1))
             near_road = np.maximum(near_road, 1.0 - smoothstep(-0.5, 1.5, outside))
+        # Ground the stop lays by patch, path or disc keeps grass out from under itself. Grass comes back a little
+        # over a metre out, so a blade never stands through the edge of a paving where the 2 m grid blends.
+        near = np.hypot(across_plot, along_plot) < site["stop"].reach() + 6.0
+        for outlines in site["stop"].patches.values():
+            for outline in outlines:
+                outside = stop_kit.distance_to_outline(across_plot[near], along_plot[near], outline)
+                near_road[near] = np.maximum(near_road[near], 1.0 - smoothstep(0.5, 2.5, outside))
+        for runs in site["stop"].paths.values():
+            for points, width in runs:
+                outside = stop_kit.distance_to_strip(across_plot[near], along_plot[near], points, width)
+                near_road[near] = np.maximum(near_road[near], 1.0 - smoothstep(0.5, 2.5, outside))
     return np.stack([sand, richness, wet, near_road], axis=-1)
 
 
@@ -516,16 +637,20 @@ def plan_stops(zones, roads, island_radius):
     """Where each built stop stands and which way it faces: on its place from worldData.js, its front to the
     nearest paved road. The plot is also made level, by widening the stop's place to cover it."""
     sites = []
-    paved = [road for road in roads if road["hierarchy"] != "dirt"]
     for zone in zones:
-        builder = STOP_BUILDERS.get(zone["id"])
-        if not builder:
+        entry = STOP_BUILDERS.get(zone["id"])
+        if not entry:
             continue
+        faced = [road for road in roads if entry.get("faces") == "any" or road["hierarchy"] != "dirt"]
         origin = np.array([zone["x"], zone["z"]], dtype=float)
-        nearest = min((road["center"][int(np.linalg.norm(road["center"] - origin, axis=1).argmin())] for road in paved),
-                      key=lambda point: np.linalg.norm(point - origin))
+        road = min(faced, key=lambda road: np.linalg.norm(road["center"] - origin, axis=1).min())
+        nearest = road["center"][int(np.linalg.norm(road["center"] - origin, axis=1).argmin())]
         front = unit(nearest - origin)
-        stop = builder()
+        stop = entry["build"]()
+        # No grass grows through an apron: its whole run, out to the road's verge, is kept clear.
+        to_verge = np.linalg.norm(nearest - origin) - road["width"] / 2 - road["shoulder"]
+        for _, x0, x1, z_near, _ in stop.aprons:
+            stop.keep_clear(x0 - 0.4, x1 + 0.4, z_near, to_verge + 1.5)
         reach = stop.reach()
         edge = (np.hypot(*origin) + reach) / outline_radius(math.atan2(origin[1], origin[0]), island_radius)
         if edge > FLAT_UNTIL:
@@ -544,25 +669,45 @@ def build_stop(site, roads, sampler):
     def on_island(x, z):
         return origin + site["right"] * x + site["front"] * z
 
+    # Everything the sun lights is one object, coloured point by point; each glowing colour is its own.
+    lit_points, lit_faces, lit_colours = [], [], []
     for name, (points, faces) in stop.shapes.items():
         placed = []
         for x, y, z in points:
             p = on_island(x, z)
             placed.append(to_blender(p[0], ground + y, p[1]))
-        make_stop_object(f"stop_{stop.id}_{name}", placed, faces, stop, name, closed=True)
+        if stop.colours[name]["glow"] is not None:
+            make_stop_object(f"stop_{stop.id}_{name}", placed, faces, stop, name, closed=True)
+            continue
+        base = len(lit_points)
+        lit_points += placed
+        lit_faces += [tuple(index + base for index in face) for face in faces]
+        lit_colours += [stop.colours[name]["colour"]] * len(placed)
+    lit = make_coloured_object(f"stop_{stop.id}_lit", lit_points, lit_faces, lit_colours, smooth=False)
+    lit["stop"] = stop.id
+    turn_faces_outwards(lit)
 
+    # Each colour of ground is one object: its patches, paths and aprons, as corners in the stop's own space and faces.
     flat = {}
+
+    def lay(name, corners, faces):
+        held_corners, held_faces = flat.setdefault(name, ([], []))
+        base = len(held_corners)
+        held_corners += corners
+        held_faces += [tuple(index + base for index in face) for face in faces]
+
     for name, outlines in stop.patches.items():
         for outline in outlines:
-            xs, zs = [p[0] for p in outline], [p[1] for p in outline]
-            columns = max(1, int(math.ceil((max(xs) - min(xs)) / 1.0)))
-            rows = max(1, int(math.ceil((max(zs) - min(zs)) / 1.0)))
-            grid = [[(min(xs) + (max(xs) - min(xs)) * c / columns, min(zs) + (max(zs) - min(zs)) * r / rows) for r in range(rows + 1)] for c in range(columns + 1)]
-            flat.setdefault(name, []).append(grid)
+            corners, triangles = stop_kit.triangulate(outline)
+            lay(name, *stop_kit.subdivide(corners, triangles, GROUND_PATCH_STEP))
+    for name, runs in stop.paths.items():
+        for points, width in runs:
+            lay(name, *stop_kit.strip(points, width, GROUND_PATCH_STEP))
     paved = [road for road in roads if road["hierarchy"] != "dirt"]
-    for name, x0, x1, z_near in stop.aprons:
-        columns = max(1, int(math.ceil((x1 - x0) / 1.0)))
-        rows = 9
+    for name, x0, x1, z_near, edge in stop.aprons:
+        columns = max(1, int(math.ceil((x1 - x0) / GROUND_PATCH_STEP)))
+        # The plot is level, so a few rows carry an apron to the road; a kerb line is one row.
+        rows = 3 if edge is None else 1
         grid = []
         for c in range(columns + 1):
             x = x0 + (x1 - x0) * c / columns
@@ -574,22 +719,20 @@ def build_stop(site, roads, sampler):
                     raise SystemExit(f"The stop {stop.id} has no road in front of its apron at x={x:.1f}.")
             if z - z_near < 0.5:
                 raise SystemExit(f"The stop {stop.id} stands too close to the road for an apron at x={x:.1f}.")
-            grid.append([(x, z_near + (z - z_near) * r / rows) for r in range(rows + 1)])
-        flat.setdefault(name, []).append(grid)
-    for name, grids in flat.items():
-        points, faces = [], []
-        for grid in grids:
-            base = len(points)
-            rows = len(grid[0])
-            for column in grid:
-                for x, z in column:
-                    p = on_island(x, z)
-                    points.append(to_blender(p[0], sampler.at(p[0], p[1]), p[1]))
-            for c in range(len(grid) - 1):
-                for r in range(rows - 1):
-                    a = base + c * rows + r
-                    faces.append((a, a + 1, a + rows + 1, a + rows))
-        make_stop_object(f"stop_{stop.id}_{name}_flush", points, faces, stop, name, closed=False)["flush"] = 1
+            start = z_near if edge is None else z - edge
+            grid.append([(x, start + (z - start) * r / rows) for r in range(rows + 1)])
+        lay(name, [corner for column in grid for corner in column],
+            [(c * (rows + 1) + r, c * (rows + 1) + r + 1, (c + 1) * (rows + 1) + r + 1, (c + 1) * (rows + 1) + r)
+             for c in range(len(grid) - 1) for r in range(rows)])
+    for name, (corners, faces) in flat.items():
+        points = []
+        for x, z in corners:
+            p = on_island(x, z)
+            points.append(to_blender(p[0], sampler.at(p[0], p[1]), p[1]))
+        # The number says which ground lies over which where two of a stop's surfaces overlap.
+        laid = make_stop_object(f"stop_{stop.id}_{name}_flush", points, faces, stop, name, closed=False)
+        laid["flush"] = 1 + stop.ground_order.index(name)
+        laid["surface"] = stop.surfaces.get(name, "paved")
 
     boxes = []
     for centre, size, yaw in stop.solids:
@@ -598,23 +741,134 @@ def build_stop(site, roads, sampler):
     holder = bpy.data.objects.new(f"stop_{stop.id}_solids", None)
     bpy.context.scene.collection.objects.link(holder)
     holder["boxes"] = boxes
+    holder["place"] = [round(float(origin[0]), 3), round(float(ground), 3), round(float(origin[1]), 3), round(float(site["turn"]), 4)]
     print(f"island: stop {stop.id}: {stop.triangles()} triangles, {len(stop.solids)} solid boxes, faces the road at {site['turn']:.2f} rad")
 
 
 def make_stop_object(name, points, faces, stop, colour_name, closed):
     colour = stop.colours[colour_name]
-    obj = make_object(name, points, faces, material(f"stop_{colour_name}", colour["colour"]))
+    # Materials are shared by name, so the name carries the stop: two stops may both call a colour "wall".
+    obj = make_object(name, points, faces, material(f"stop_{stop.id}_{colour_name}", colour["colour"]))
     obj["stop"] = stop.id
     if colour["glow"] is not None:
         obj["glow"] = colour["glow"]
     if closed:
-        # Every shape is a closed shell, so this turns each of its faces outwards.
-        bpy.context.view_layer.objects.active = obj
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.mesh.normals_make_consistent(inside=False)
-        bpy.ops.object.mode_set(mode="OBJECT")
+        turn_faces_outwards(obj)
     return obj
+
+
+def turn_faces_outwards(obj):
+    """Every shape of a stop is a closed shell, so this turns each of its faces outwards."""
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.normals_make_consistent(inside=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+# ---- trees, palms and rocks ------------------------------------------------------------------------------------
+
+SCENERY_SQUARES = 3          # the scenery is cut into this many squares each way, so a view draws only what it holds
+
+
+class Surveyor:
+    """Answers what scenery.plan asks about a point of the island."""
+
+    def __init__(self, layout, roads, sites, sampler):
+        self.roads, self.sampler, self.radius = roads, sampler, layout["islandRadius"]
+        self.sites = []
+        for site in sites:
+            clear = site["stop"].clear
+            x0, x1 = min(r[0] for r in clear), max(r[1] for r in clear)
+            z0, z1 = min(r[2] for r in clear), max(r[3] for r in clear)
+            origin = np.array([site["x"], site["z"]])
+            # Places a tree may stand: a loose belt behind the stop, two deep, and beside it only towards its
+            # back, so nothing stands between the road and its front. scenery.plan uses some of them, not all.
+            local = [(x, z0 - 3.5) for x in np.arange(x0 - 2.0, x1 + 2.0, 5.0)]
+            local += [(x, z0 - 10.0) for x in np.arange(x0 - 6.0, x1 + 6.0, 6.0)]
+            for x in (x0 - 4.5, x1 + 4.5, x0 - 10.0, x1 + 10.0):
+                local += [(x, z) for z in np.arange(z0 + 1.0, z0 + (z1 - z0) * 0.4, 6.0)]
+            self.sites.append({**site, "backdrop": [tuple(origin + site["right"] * x + site["front"] * z) for x, z in local]})
+        # A place with nothing built on it still keeps its ground: the start.
+        self.places = [(zone["x"], zone["z"], zone["radius"] + 4.0) for zone in layout["zones"] if zone["id"] not in STOP_BUILDERS]
+
+    def ratio(self, x, z):
+        return float(coast_ratio(np.float64(x), np.float64(z), self.radius))
+
+    def waterline(self, angle):
+        return float(outline_radius(np.float64(angle), self.radius))
+
+    def hill(self, x, z):
+        return float(self.sampler.at(x, z))
+
+    def road_gap(self, x, z):
+        point = np.array([x, z])
+        return min(distance_to_line(point, road["center"], road["closed"]) - road["width"] / 2 - road["shoulder"] for road in self.roads)
+
+    def taken(self, x, z, margin):
+        point = np.array([x, z])
+        for site in self.sites:
+            offset = point - np.array([site["x"], site["z"]])
+            across_plot, along_plot = offset @ site["right"], offset @ site["front"]
+            if any(x0 - margin <= across_plot <= x1 + margin and z0 - margin <= along_plot <= z1 + margin for x0, x1, z0, z1 in site["stop"].clear):
+                return True
+            # Nor on, or hard against, ground the stop has laid.
+            if site["stop"].ground_corners():
+                xs, zs = zip(*site["stop"].ground_corners())
+                if min(xs) - margin <= across_plot <= max(xs) + margin and min(zs) - margin <= along_plot <= max(zs) + margin:
+                    return True
+        return any(math.hypot(x - px, z - pz) < reach + margin for px, pz, reach in self.places)
+
+    def along(self, road, spacing, offset):
+        """Points every `spacing` metres along a road, `offset` metres to the side its lamps stand on."""
+        center = road["center"]
+        count = len(center)
+        travelled, wanted = 0.0, spacing / 2
+        for index in range(count - (0 if road["closed"] else 1)):
+            a, b = center[index], center[(index + 1) % count]
+            segment = np.linalg.norm(b - a)
+            while travelled + segment >= wanted:
+                tangent = (b - a) / max(1e-9, segment)
+                side = np.array([tangent[1], -tangent[0]])
+                point = a + tangent * (wanted - travelled) + side * offset
+                yield float(point[0]), float(point[1])
+                wanted += spacing
+            travelled += segment
+
+
+def build_scenery(surveyor, sampler):
+    pieces = scenery.plan(surveyor)
+    # The trees a stop plants as part of its own design stand with the island's, so they look and behave alike.
+    for site in surveyor.sites:
+        for kind, x, z, size in site["stop"].trees:
+            p = np.array([site["x"], site["z"]]) + site["right"] * x + site["front"] * z
+            pieces.append(scenery.planted(kind, float(p[0]), float(p[1]), size))
+    squares = {}
+    for item in pieces:
+        column = min(SCENERY_SQUARES - 1, int((item["x"] + SPAN / 2) / (SPAN / SCENERY_SQUARES)))
+        row = min(SCENERY_SQUARES - 1, int((item["z"] + SPAN / 2) / (SPAN / SCENERY_SQUARES)))
+        squares.setdefault(row * SCENERY_SQUARES + column, []).append(item)
+    counts = {}
+    for number, items in sorted(squares.items()):
+        points, faces, colours, boxes = [], [], [], []
+        for item in items:
+            piece, ground = item["piece"], sampler.at(item["x"], item["z"])
+            c, s = math.cos(item["turn"]), math.sin(item["turn"])
+            base = len(points)
+            for x, y, z in piece.points:
+                points.append(to_blender(item["x"] + x * c + z * s, ground + y, item["z"] - x * s + z * c))
+            faces += [tuple(index + base for index in face) for face in piece.faces]
+            colours += piece.colours
+            if piece.solid:
+                centre, size = piece.solid
+                boxes += [round(float(v), 3) for v in (item["x"], ground + centre[1], item["z"], size[0], size[1], size[2], item["turn"])]
+            counts[item["kind"]] = counts.get(item["kind"], 0) + 1
+        make_coloured_object(f"scenery_{number}", points, faces, colours, smooth=True)
+        holder = bpy.data.objects.new(f"scenery_{number}_solids", None)
+        bpy.context.scene.collection.objects.link(holder)
+        holder["boxes"] = boxes
+    triangles = sum(len(face) - 2 for item in pieces for face in item["piece"].faces)
+    print(f"island: scenery: {', '.join(f'{count} {kind}' for kind, count in sorted(counts.items()))}; {triangles} triangles")
 
 
 # ---- street lamps --------------------------------------------------------------------------------------------
@@ -742,6 +996,17 @@ def make_object(name, vertices, faces, mat):
     obj = bpy.data.objects.new(name, mesh)
     obj.data.materials.append(mat)
     bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def make_coloured_object(name, vertices, faces, colours, smooth):
+    """An object whose colour is written on its points, so parts of many colours are still one object."""
+    obj = make_object(name, vertices, faces, material("painted", (1.0, 1.0, 1.0)))
+    attribute = obj.data.color_attributes.new(name="colour", type="FLOAT_COLOR", domain="POINT")
+    attribute.data.foreach_set("color", np.array([(*colour, 1.0) for colour in colours], dtype=np.float32).ravel())
+    obj.data.color_attributes.active_color = attribute
+    for polygon in obj.data.polygons:
+        polygon.use_smooth = smooth
     return obj
 
 

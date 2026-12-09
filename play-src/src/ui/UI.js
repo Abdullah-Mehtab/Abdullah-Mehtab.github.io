@@ -1,6 +1,6 @@
 // ABOUTME: Renders the /play HUD, map, menu, panels, prompts, and notifications.
 // ABOUTME: Keeps portfolio interactions available while the world stays drive-first.
-import { circuitCheckpoints, districtFootprints, ISLAND_RADIUS, MAP_PADDING, roadPaths, WORLD_HALF_SIZE, worldZones } from '../world/worldData.js';
+import { MAP_PADDING, roadPaths, WORLD_HALF_SIZE, worldZones } from '../world/worldData.js';
 
 export class UI {
   constructor({ game, achievements, audio }) {
@@ -9,7 +9,7 @@ export class UI {
     this.audio = audio;
     this.projectIndex = 0;
     this.activeTab = 'options';
-    this.mapState = { scale: 1, x: 0, y: 0, dragging: false, lastX: 0, lastY: 0 };
+    this.mapState = { scale: 1.1, x: 0, y: 0, dragging: false, lastX: 0, lastY: 0 };
     this.lastNotification = { message: '', time: 0 };
     this.refs = {
       loading: document.getElementById('loading'),
@@ -115,17 +115,18 @@ export class UI {
     this.refs.prompt.hidden = false;
   }
 
+  hasMore(zone) {
+    return Boolean(moreAtStop(zone, this.game));
+  }
+
   hidePrompt() {
     this.refs.prompt.hidden = true;
   }
 
-  openZone(zone, options = {}) {
+  openZone(zone) {
     this.audio.click();
-    if (zone.scanRequired && !options.skipScan && !this.game.world.securityScan.complete) {
-      this.game.runSecurityScan(zone);
-      return;
-    }
     this.achievements.visitZone(zone);
+    if (zone.id === 'security') this.achievements.unlock('security_scan');
     this.game.recordZoneVisit(zone);
     if (zone.startsCircuit) {
       this.game.startCircuit();
@@ -167,10 +168,7 @@ export class UI {
     title.textContent = name;
     const body = document.createElement('p');
     body.textContent = description || current;
-    const hint = document.createElement('p');
-    hint.className = 'panel-muted';
-    hint.textContent = 'Resume project record from the portfolio data.';
-    this.refs.panelBody.append(index, title, body, hint);
+    this.refs.panelBody.append(index, title, body);
 
     const previous = button('Previous', () => {
       this.projectIndex = (this.projectIndex - 1 + projects.length) % projects.length;
@@ -283,13 +281,12 @@ export class UI {
   }
 
   resetMapView() {
-    this.mapState = { scale: 1, x: 0, y: 0, dragging: false, lastX: 0, lastY: 0 };
+    this.mapState = { scale: 1.1, x: 0, y: 0, dragging: false, lastX: 0, lastY: 0 };
     this.applyMapTransform();
   }
 
   applyMapTransform() {
     this.refs.worldMapLayer.style.transform = `translate(${this.mapState.x}px, ${this.mapState.y}px) scale(${this.mapState.scale})`;
-    this.refs.mapStatus.textContent = `Zoom ${Math.round(this.mapState.scale * 100)}%`;
   }
 
   renderMenu() {
@@ -312,20 +309,20 @@ export class UI {
     const wrap = document.createElement('div');
     wrap.className = 'menu-grid';
     wrap.append(
-      optionButton('Respawn', 'Move the car back to the Start Hub.', () => {
+      optionButton('Respawn', 'Move the car back to the start.', () => {
         this.game.respawn();
         this.closeMenu();
       }),
-      optionButton('Sound', this.audio.muted ? 'Currently muted.' : 'Currently enabled.', () => {
+      optionButton('Sound', this.audio.muted ? 'Muted.' : 'On.', () => {
         const muted = this.audio.toggleMute();
         this.refs.soundButton.textContent = muted ? 'Muted' : 'Sound';
         this.renderMenu();
       }),
-      optionButton('Headlights', this.game.vehicle.headlightsOn ? 'Currently on.' : 'Currently off.', () => {
+      optionButton('Headlights', this.game.vehicle.headlightsOn ? 'On.' : 'Off.', () => {
         this.game.vehicle.toggleHeadlights();
         this.renderMenu();
       }),
-      optionButton('Landscape Quality', `Currently ${capitalize(this.game.world.landscapeQuality)}. Controls foliage, particles, animated signals, water detail, and render cost.`, () => {
+      optionButton('Landscape Quality', `${capitalize(this.game.world.landscapeQuality)}. Low draws less grass, cloud, shadow and glow.`, () => {
         const quality = this.game.world.cycleLandscapeQuality();
         this.renderMenu();
         this.notify(`Landscape quality: ${capitalize(quality)}`);
@@ -349,7 +346,7 @@ export class UI {
       ['W + S from rest', 'Charge burnout, release S for wheelie'],
       ['F', 'Jump'],
       ['H', 'Headlights'],
-      ['E / Enter', 'Interact'],
+      ['E / Enter', 'Read more at a stop'],
       ['P', 'Summon potato at the farm'],
       ['M', 'Map'],
       ['R', 'Respawn'],
@@ -391,8 +388,8 @@ export class UI {
 
   renderAbout() {
     const lines = [
-      'Three.js renders the island drive-world. Rapier handles the driving physics.',
-      'Resume content, project stops, contact links, and counters are connected directly to the portfolio.'
+      'The island is modelled in Blender and drawn with Three.js. Rapier does the driving physics and Howler the sound.',
+      'Every stop links to a page of the portfolio.'
     ];
     for (const line of lines) {
       const p = document.createElement('p');
@@ -414,14 +411,20 @@ export class UI {
       pin.style.setProperty('--pin-color', zone.color);
       pin.dataset.zoneId = zone.id;
       pin.textContent = zone.name;
-      pin.title = `${zone.name} - ${zone.kind}`;
+      pin.title = zone.name;
       pin.addEventListener('click', () => {
         this.game.respawn(zone.id);
         this.closeMap();
       });
-      this.refs.worldMapLayer.append(pin);
+      // The stop's name beside its pin, on the side away from the middle of the island so names do not pile up.
+      const name = document.createElement('span');
+      name.className = `map-pin-name ${zone.position[0] < 0 ? 'is-left' : 'is-right'}`;
+      name.textContent = zone.name;
+      name.style.left = `${coords.x}%`;
+      name.style.top = `${coords.y}%`;
+      name.style.setProperty('--pin-color', zone.color);
+      this.refs.worldMapLayer.append(pin, name);
     }
-    this.refs.worldMapLayer.append(createMapLegend());
     this.mapPlayer = document.createElement('span');
     this.mapPlayer.className = 'map-player';
     this.refs.worldMapLayer.append(this.mapPlayer);
@@ -445,56 +448,37 @@ export class UI {
     this.refs.minimapWorld.append(this.minimapPlayer);
   }
 
+  // The island as it is: its waterline and the top of its beach, read from the terrain, then the roads.
   renderMapBase(container, mode) {
-    const stats = {
-      districts: districtFootprints.length,
-      districtLabels: 0,
-      routeLabels: 0,
-      circuitCheckpoints: 0,
-      roadUnderlays: roadPaths.length,
-      roadLines: roadPaths.length,
-      circuitLines: 1
-    };
-    const island = document.createElement('div');
-    island.className = `${mode}-island`;
-    const span = WORLD_HALF_SIZE * 2 + MAP_PADDING * 2;
-    island.style.inset = `${((WORLD_HALF_SIZE + MAP_PADDING - ISLAND_RADIUS) / span) * 100}%`;
-    container.append(island);
-    for (const district of districtFootprints) {
-      const patch = document.createElement('span');
-      patch.className = `${mode}-district`;
-      const coords = worldToMap(district.center[0], district.center[1]);
-      patch.style.left = `${coords.x}%`;
-      patch.style.top = `${coords.y}%`;
-      patch.style.width = `${(district.size[0] / (WORLD_HALF_SIZE * 2 + MAP_PADDING * 2)) * 100}%`;
-      patch.style.height = `${(district.size[1] / (WORLD_HALF_SIZE * 2 + MAP_PADDING * 2)) * 100}%`;
-      patch.style.setProperty('--district-color', district.color);
-      container.append(patch);
-      if (mode === 'map') {
-        const label = document.createElement('span');
-        label.className = 'map-district-label';
-        label.textContent = district.label;
-        label.style.left = `${coords.x}%`;
-        label.style.top = `${coords.y}%`;
-        label.style.setProperty('--district-color', district.color);
-        container.append(label);
-        stats.districtLabels += 1;
-      }
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', `${mode}-island-svg`);
+    svg.setAttribute('viewBox', '0 0 100 100');
+    svg.setAttribute('aria-hidden', 'true');
+    const island = this.game.world.island;
+    const shapes = [['shallows', island.outlineAtDepth(1.2)], ['beach', island.outlineAtDepth(0)], ['land', island.outlineAtDepth(-0.5)]];
+    const lagoon = island.inlandWaterOutline();
+    if (lagoon) shapes.push(['water', lagoon]);
+    for (const [name, outline] of shapes) {
+      const shape = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+      shape.setAttribute('class', `map-island-${name}`);
+      shape.setAttribute('points', outline.map(([x, z]) => {
+        const coords = worldToMap(x, z);
+        return `${coords.x.toFixed(2)},${coords.y.toFixed(2)}`;
+      }).join(' '));
+      svg.append(shape);
     }
+    container.append(svg);
     container.append(createRoadSvg(mode));
-    container.append(createCircuitSvg(mode));
-    stats.circuitCheckpoints = appendCircuitCheckpoints(container, mode);
-    if (mode === 'map') stats.routeLabels = appendRouteLabels(container);
-    return stats;
   }
 
   update({ speed, activeZone, circuit }) {
     this.refs.speedReadout.textContent = `${Math.round(Math.abs(speed) * 3.6)} km/h`;
-    this.refs.zoneReadout.textContent = activeZone ? activeZone.name : 'Road';
+    // The readout names the stop the car is at, and is not shown anywhere else.
+    this.refs.zoneReadout.textContent = activeZone ? activeZone.name : '';
+    this.refs.zoneReadout.hidden = !activeZone;
     this.refs.soundButton.textContent = this.audio.muted ? 'Muted' : 'Sound';
     const circuitVisible = this.updateCircuitStatus(circuit);
     if (circuit?.active) {
-      this.refs.zoneReadout.textContent = `Circuit ${Math.min(circuit.checkpoint + 1, this.game.world.checkpoints.length - 1)}/${this.game.world.checkpoints.length - 1}`;
       this.hidePrompt();
     } else {
       this.showPrompt(activeZone);
@@ -523,7 +507,7 @@ export class UI {
       ? `Checkpoint ${target}/${targetCount}`
       : 'Circuit complete';
     this.refs.circuitTime.textContent = split;
-    this.refs.circuitBest.textContent = circuit.best ? `Best ${formatTime(circuit.best)}` : 'Best --';
+    this.refs.circuitBest.textContent = circuit.best ? `Best ${formatTime(circuit.best)}` : '';
     this.refs.circuitStatus.hidden = false;
     this.refs.circuitStatus.classList.toggle('is-pulsing', (circuit.checkpointPulse || 0) > 0.22);
     return true;
@@ -574,21 +558,6 @@ function worldToMap(x, z) {
   };
 }
 
-const ROUTE_LABEL_LAYOUT = {
-  default: { dx: 0, dy: 0, priority: 'minor' },
-  'coastal-loop': { dx: 5.2, dy: 4.4, priority: 'major', label: 'Coastal' },
-  'gallery-spine': { dx: 0, dy: -3.4, priority: 'major', label: 'Gallery Spine' },
-  'fcc-walk': { dx: -8.2, dy: -0.4, priority: 'major', label: 'Campus' },
-  'security-run': { dx: -5.2, dy: -2.2, priority: 'major', label: 'Scanner' },
-  'cv-run': { dx: 5.4, dy: -2.8, priority: 'major', label: 'CV Run' },
-  'farm-track': { dx: -6.8, dy: 5.4, priority: 'minor', label: 'Farm' },
-  'sentinel-ridge': { dx: 3.8, dy: -5.2, priority: 'minor', label: 'Sentinel' },
-  'career-link': { dx: 4.6, dy: -3.8, priority: 'minor', label: 'Career' },
-  'harbor-link': { dx: 4.2, dy: 4.2, priority: 'minor', label: 'Harbor' },
-  'behind-spur': { dx: -4.8, dy: 3.8, priority: 'minor', label: 'Build' },
-  'awards-link': { dx: 4.2, dy: -7, priority: 'minor', label: 'Awards' }
-};
-
 function createRoadSvg(mode) {
   const span = WORLD_HALF_SIZE * 2 + MAP_PADDING * 2;
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -618,92 +587,6 @@ function createRoadSvg(mode) {
     svg.append(polyline);
   }
   return svg;
-}
-
-function createCircuitSvg(mode) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', `${mode}-circuit-svg`);
-  svg.setAttribute('viewBox', '0 0 100 100');
-  svg.setAttribute('aria-hidden', 'true');
-  const polyline = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-  polyline.setAttribute('class', `${mode}-circuit-line`);
-  polyline.setAttribute('points', circuitCheckpoints.map(([x, , z]) => {
-    const coords = worldToMap(x, z);
-    return `${coords.x.toFixed(2)},${coords.y.toFixed(2)}`;
-  }).join(' '));
-  svg.append(polyline);
-  return svg;
-}
-
-function appendCircuitCheckpoints(container, mode) {
-  for (let index = 0; index < circuitCheckpoints.length; index += 1) {
-    const [x, , z] = circuitCheckpoints[index];
-    const point = document.createElement('span');
-    point.className = `${mode}-circuit-checkpoint`;
-    const coords = worldToMap(x, z);
-    point.style.left = `${coords.x}%`;
-    point.style.top = `${coords.y}%`;
-    if (mode === 'map' && index === 0) point.dataset.label = 'Start';
-    container.append(point);
-  }
-  return circuitCheckpoints.length;
-}
-
-function appendRouteLabels(container) {
-  let count = 0;
-  for (const path of roadPaths) {
-    const anchor = path.points[Math.floor((path.points.length - 1) / 2)];
-    const next = path.points[Math.min(path.points.length - 1, Math.floor((path.points.length - 1) / 2) + 1)] || anchor;
-    const coords = worldToMap((anchor[0] + next[0]) / 2, (anchor[1] + next[1]) / 2);
-    const layout = ROUTE_LABEL_LAYOUT[path.id] || ROUTE_LABEL_LAYOUT.default;
-    const label = document.createElement('span');
-    label.className = `map-route-label map-route-${path.hierarchy} map-route-${layout.priority}`;
-    label.textContent = layout.label || path.name;
-    label.title = path.name;
-    label.style.left = `${coords.x + layout.dx}%`;
-    label.style.top = `${coords.y + layout.dy}%`;
-    container.append(label);
-    count += 1;
-  }
-  return count;
-}
-
-function createMapLegend() {
-  const legend = document.createElement('div');
-  legend.className = 'map-legend';
-  const items = [
-    ['Avenue', '#ffdf8a'],
-    ['Campus', '#9ccfff'],
-    ['Security', '#68d8ff'],
-    ['Circuit', '#ffffff']
-  ];
-  for (const [label, color] of items) {
-    const item = document.createElement('span');
-    item.style.setProperty('--legend-color', color);
-    item.textContent = label;
-    legend.append(item);
-  }
-  return legend;
-}
-
-function pathToSegments(points, closed, width) {
-  const segments = [];
-  const limit = closed ? points.length : points.length - 1;
-  for (let i = 0; i < limit; i += 1) {
-    const a = points[i];
-    const b = points[(i + 1) % points.length];
-    const dx = b[0] - a[0];
-    const dz = b[1] - a[1];
-    const length = Math.hypot(dx, dz);
-    segments.push([
-      (a[0] + b[0]) / 2,
-      (a[1] + b[1]) / 2,
-      width,
-      length + width * 0.64,
-      Math.atan2(dx, dz)
-    ]);
-  }
-  return segments;
 }
 
 function clear(element) {
@@ -745,7 +628,6 @@ function formatTime(seconds) {
 // What pressing E adds at a stop, in words for its card. Nothing, when the card already shows all there is.
 function moreAtStop(zone, game) {
   if (zone.potatoFarm) return 'Press E for the farm';
-  if (zone.scanRequired && !game.world.securityScan.complete) return 'Press E to scan';
   if (zone.startsCircuit) return 'Press E to start a lap';
   if (zone.projectGallery) return 'Press E for the projects';
   return game.getZoneLines(zone).length ? 'Press E to read more' : '';

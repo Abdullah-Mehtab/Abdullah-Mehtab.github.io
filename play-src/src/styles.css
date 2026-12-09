@@ -1,4 +1,7 @@
-/* ABOUTME: Styles the /play HUD, in-world overlays, map, and touch controls. */
+/* ABOUTME: Styles the /play HUD,
+in-world overlays,
+map,
+and touch controls. */
 /* ABOUTME: Keeps the interface secondary to the driving scene while preserving static hosting. */
 * {
   box-sizing: border-box;
@@ -282,6 +285,11 @@ body:not(.is-driving) .hud {
   letter-spacing: 0;
 }
 
+.title-card .title-keys {
+  margin-top: 6px;
+  color: var(--text, #f4f7fb);
+}
+
 .title-card p {
   max-width: 36ch;
   margin: 2px 0 0;
@@ -331,15 +339,14 @@ body:not(.is-driving) .hud {
 
 .interaction-prompt {
   position: fixed;
-  left: 50%;
-  bottom: 28px;
+  left: 196px;
+  bottom: 20px;
   z-index: 20;
-  width: min(88vw, 360px);
+  width: min(60vw, 330px);
   border-color: color-mix(in srgb, var(--zone-color), transparent 46%);
   border-radius: 8px;
   padding: 14px 16px;
   text-align: left;
-  transform: translateX(-50%);
   animation: prompt-in 180ms ease both;
   background:
     linear-gradient(90deg, color-mix(in srgb, var(--zone-color), transparent 78%), transparent 56%),
@@ -365,6 +372,11 @@ body:not(.is-driving) .hud {
   display: block;
   margin-top: 4px;
   font-size: clamp(1.08rem, 3vw, 1.45rem);
+}
+
+.interaction-prompt #prompt-action {
+  color: #f4f7fb;
+  font-weight: 600;
 }
 
 .interaction-prompt p {
@@ -466,42 +478,6 @@ body:not(.is-driving) .interaction-prompt {
   inset: 0;
 }
 
-.minimap-island,
-.map-island {
-  position: absolute;
-  inset: 13%;
-  border: 1px solid rgba(255, 223, 138, 0.34);
-  border-radius: 55% 45% 53% 47% / 48% 58% 42% 52%;
-  clip-path: polygon(48% 2%, 66% 6%, 84% 17%, 96% 39%, 90% 62%, 76% 86%, 52% 98%, 27% 92%, 8% 72%, 3% 47%, 15% 20%);
-  background:
-    radial-gradient(circle at 50% 50%, rgba(124, 255, 178, 0.22), transparent 47%),
-    radial-gradient(circle at 26% 22%, rgba(255, 223, 138, 0.18), transparent 23%),
-    radial-gradient(circle at 78% 28%, rgba(104, 216, 255, 0.16), transparent 20%),
-    linear-gradient(rgba(255, 223, 138, 0.06) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 223, 138, 0.06) 1px, transparent 1px),
-    radial-gradient(circle at 48% 46%, rgba(65, 139, 76, 0.98) 0 68%, rgba(107, 156, 72, 0.95) 82%, rgba(212, 173, 105, 0.93) 90%, rgba(74, 204, 218, 0.7) 96%, rgba(6, 36, 60, 0.96) 100%);
-  background-size: auto, auto, auto, 9% 9%, 9% 9%, auto;
-  box-shadow: inset 0 0 32px rgba(124, 255, 178, 0.14), 0 0 28px rgba(255, 223, 138, 0.1);
-}
-
-.minimap-district,
-.map-district {
-  position: absolute;
-  border: 1px solid color-mix(in srgb, var(--district-color), transparent 36%);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--district-color), transparent 86%);
-  transform: translate(-50%, -50%);
-}
-
-.minimap-canal,
-.map-canal {
-  position: absolute;
-  border-radius: 999px;
-  background: rgba(66, 196, 232, 0.58);
-  transform: translate(-50%, -50%);
-  box-shadow: 0 0 10px rgba(104, 216, 255, 0.2);
-}
-
 .minimap-road,
 .map-road {
   position: absolute;
@@ -512,9 +488,7 @@ body:not(.is-driving) .interaction-prompt {
 }
 
 .minimap-roads-svg,
-.map-roads-svg,
-.minimap-circuit-svg,
-.map-circuit-svg {
+.map-roads-svg {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -549,15 +523,9 @@ body:not(.is-driving) .interaction-prompt {
   opacity: 0.88;
 }
 
-.minimap-road-plaza,
-.map-road-plaza {
-  stroke: rgba(215, 199, 153, 0.86);
-}
 
-.minimap-road-security,
-.map-road-security {
-  stroke: rgba(51, 119, 137, 0.88);
-}
+
+
 
 .minimap-road-dirt,
 .map-road-dirt {
@@ -567,65 +535,6 @@ body:not(.is-driving) .interaction-prompt {
 .minimap-road-stunt,
 .map-road-stunt {
   stroke: rgba(112, 65, 50, 0.82);
-}
-
-.map-circuit-line,
-.minimap-circuit-line {
-  fill: none;
-  stroke: rgba(255, 155, 109, 0.34);
-  stroke-width: 0.28;
-  stroke-dasharray: 0.9 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.74;
-}
-
-.minimap-circuit-line {
-  stroke-width: 0.34;
-  opacity: 0.34;
-}
-
-.map-district-label,
-.map-route-label,
-.map-legend {
-  pointer-events: none;
-  position: absolute;
-  z-index: 3;
-}
-
-.map-district-label {
-  max-width: 76px;
-  padding: 3px 5px;
-  border: 1px solid color-mix(in srgb, var(--district-color), transparent 42%);
-  border-radius: 6px;
-  background: rgba(2, 8, 13, 0.62);
-  color: color-mix(in srgb, var(--district-color), white 28%);
-  font-size: 0.52rem;
-  font-weight: 800;
-  line-height: 1.05;
-  text-align: center;
-  text-transform: uppercase;
-  transform: translate(-50%, -50%);
-  box-shadow:
-    0 0 12px color-mix(in srgb, var(--district-color), transparent 62%),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  opacity: 0.86;
-}
-
-.map-route-label {
-  padding: 2px 4px;
-  border: 1px solid rgba(255, 223, 138, 0.14);
-  border-radius: 999px;
-  background: rgba(2, 8, 13, 0.48);
-  color: rgba(255, 246, 220, 0.68);
-  font-size: 0.42rem;
-  font-weight: 800;
-  line-height: 1;
-  text-transform: uppercase;
-  transform: translate(-50%, -50%);
-  white-space: nowrap;
-  box-shadow: 0 0 7px rgba(0, 0, 0, 0.24);
-  opacity: 0.66;
 }
 
 .map-route-major {
@@ -657,81 +566,6 @@ body:not(.is-driving) .interaction-prompt {
 
 .map-route-dirt {
   color: #f5c78e;
-}
-
-.map-circuit-checkpoint,
-.minimap-circuit-checkpoint {
-  position: absolute;
-  z-index: 4;
-  width: 6px;
-  height: 6px;
-  border: 1px solid rgba(255, 235, 196, 0.82);
-  border-radius: 50%;
-  background: rgba(255, 155, 109, 0.58);
-  transform: translate(-50%, -50%);
-  box-shadow:
-    0 0 0 2px rgba(255, 155, 109, 0.12),
-    0 0 8px rgba(255, 155, 109, 0.45);
-}
-
-.minimap-circuit-checkpoint {
-  width: 3px;
-  height: 3px;
-  border-width: 1px;
-  box-shadow: 0 0 5px rgba(255, 155, 109, 0.44);
-}
-
-.map-circuit-checkpoint[data-label]::after {
-  content: attr(data-label);
-  position: absolute;
-  left: 12px;
-  top: 50%;
-  padding: 2px 5px;
-  border-radius: 999px;
-  background: rgba(2, 8, 13, 0.78);
-  color: #fff2d2;
-  font-size: 0.55rem;
-  font-weight: 900;
-  text-transform: uppercase;
-  transform: translateY(-50%);
-}
-
-.map-legend {
-  right: 5.5%;
-  bottom: 5.5%;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 8px 9px;
-  border: 1px solid rgba(255, 223, 138, 0.18);
-  border-radius: 6px;
-  background:
-    linear-gradient(135deg, rgba(255, 223, 138, 0.08), transparent 52%),
-    rgba(2, 8, 13, 0.72);
-  box-shadow:
-    0 10px 22px rgba(0, 0, 0, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.map-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: rgba(255, 246, 220, 0.82);
-  font-size: 0.58rem;
-  font-weight: 800;
-  line-height: 1;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.map-legend span::before {
-  content: '';
-  width: 12px;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--legend-color);
-  box-shadow: 0 0 8px var(--legend-color);
 }
 
 .minimap-pin {
@@ -832,9 +666,23 @@ body:not(.is-driving) .interaction-prompt {
   line-height: 1;
 }
 
+.panel-card {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The text scrolls inside the panel, so the title above it and the links below it are always in view. */
 .panel-body {
   margin-top: 18px;
   max-width: 58ch;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--zone-color), transparent 30%) transparent;
+  /* The last lines fade out where the text runs on below, so cut text reads as more to scroll to. */
+  padding-bottom: 26px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
 }
 
 .panel-body p,
@@ -1119,6 +967,53 @@ body:not(.is-driving) .interaction-prompt {
   font-size: 0.92rem;
 }
 
+.minimap-island-svg,
+.map-island-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.map-island-shallows {
+  fill: rgba(74, 190, 214, 0.42);
+}
+
+.map-island-water {
+  fill: rgba(74, 190, 214, 0.9);
+}
+
+.map-island-beach {
+  fill: rgba(222, 184, 120, 0.95);
+}
+
+.map-island-land {
+  fill: rgba(72, 142, 78, 0.98);
+}
+
+.map-pin-name {
+  position: absolute;
+  z-index: 5;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--pin-color), transparent 42%);
+  border-radius: 6px;
+  background: rgba(8, 14, 22, 0.82);
+  color: color-mix(in srgb, var(--pin-color), white 40%);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.map-pin-name.is-right {
+  transform: translate(12px, -50%);
+}
+
+.map-pin-name.is-left {
+  transform: translate(calc(-100% - 12px), -50%);
+}
+
 .map-pin {
   position: absolute;
   z-index: 6;
@@ -1318,11 +1213,11 @@ body:has(.map-modal:not([hidden])) .debug-readout {
 @keyframes prompt-in {
   from {
     opacity: 0;
-    transform: translate(-50%, 8px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translateY(0);
   }
 }
 
@@ -1517,20 +1412,6 @@ body:has(.map-modal:not([hidden])) .debug-readout {
   .world-map {
     width: min(84vw, calc(86vh - 170px));
     min-width: 0;
-  }
-
-  .map-route-label {
-    display: none;
-  }
-
-  .map-district-label {
-    max-width: 62px;
-    font-size: 0.48rem;
-  }
-
-  .map-legend {
-    transform: scale(0.88);
-    transform-origin: right bottom;
   }
 
   .minimap {

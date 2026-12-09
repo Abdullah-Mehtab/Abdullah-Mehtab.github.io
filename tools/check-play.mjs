@@ -34,9 +34,15 @@ const failures = [];
 const notes = [];
 // A collider may reach this far past what is seen before it counts as a wall the player cannot see.
 const COLLIDER_OVERHANG_LIMIT = 0.5;
-// The most any one view may ask of a machine. Both are the worst the world measured on 2026-11-15, before the
-// revamp: it must not cost a visitor more than the world it replaces.
-const MOST_TRIANGLES_IN_A_VIEW = 312766;
+// The most any one view may ask of a machine. The draw-call figure is the worst the world measured on 2026-11-15,
+// before the revamp: it must not cost a visitor more than the world it replaced.
+// The triangle figure was raised from 312,766 on the owner's word of 2026-12-04, so the stops' grounds and the
+// island's interior could be built: the old figure plus about 85,000 of room (48,000 for eight stops' grounds,
+// 37,000 for the interior). It is an allowance against growth nobody noticed, not a frame-rate limit: on this
+// machine's graphics card, hiding all 90,000 grass triangles changed the measured GPU time of a frame by nothing
+// (docs/play/PLAN.md, section 27). Rejected: setting it to whatever the finished build measures, which would
+// limit nothing.
+const MOST_TRIANGLES_IN_A_VIEW = 400000;
 const MOST_DRAW_CALLS_IN_A_VIEW = 382;
 // Anything lower than this over a road is in the way of the car, which is about 1.5 m tall.
 const ROAD_CLEAR_HEIGHT = 2.5;
@@ -53,7 +59,16 @@ const FAULTS = {
   'outside-request': 'POST https://example.com/collect',
   'no-wheelie': 'wheelie',
   'no-jump': 'jump',
-  'dead-link': 'does not exist'
+  'dead-link': 'does not exist',
+  'ghost-building': 'FAULT_ghost',
+  'grass-forecourt': 'drives as grass',
+  'dead-headlight-switch': 'The headlight switch does not switch',
+  'ctrl-drives': 'Ctrl+W drove the car forward',
+  'lamp-never-breaks': 'it is still standing',
+  'no-wake': 'Driving through shallow water laid 0 pieces of wake',
+  'spin-on-handbrake': 'it has spun, not drifted',
+  'no-trees': 'scenery (the trees',
+  'no-climb': 'the car must be able to climb it'
 };
 
 // The kept parts of the world, by the name the page gives them. Each must exist, be visible, hold triangles,
@@ -65,7 +80,16 @@ const KEPT_PARTS = [
   { name: 'MedievalIslandSkyDome', what: 'the sky', pose: 'spawn' },
   { name: 'Vehicle', what: 'the car', pose: 'car' },
   { name: 'stop_contact', what: 'the Contact stop', pose: 'zone:contact' },
-  { name: 'VIS_Landmark_education', what: 'the FCC building', pose: 'zone:education' }
+  { name: 'stop_potato', what: 'the Potato Farm stop', pose: 'zone:potato' },
+  { name: 'stop_circuit', what: 'the Circuit stop', pose: 'zone:circuit' },
+  { name: 'stop_todo', what: 'the Never-Ending List stop', pose: 'zone:todo' },
+  { name: 'stop_projects', what: 'the Projects stop', pose: 'zone:projects' },
+  { name: 'stop_security', what: 'the Security stop', pose: 'zone:security' },
+  { name: 'stop_career', what: 'the Career stop', pose: 'zone:career' },
+  { name: 'stop_awards', what: 'the Awards stop', pose: 'zone:awards' },
+  { name: 'stop_education', what: 'the grounds of the university', pose: 'zone:education' },
+  { name: 'VIS_Landmark_education', what: 'the FCC building', pose: 'zone:education' },
+  { name: 'scenery', what: 'the trees, palms and rocks', pose: 'overview' }
 ];
 
 if (args.includes('--prove')) {
@@ -283,6 +307,19 @@ function judge(result) {
   if (car.handbrake.withHandbrake.widestSlide > 1.2) {
     failures.push(`Holding the handbrake while steering slid the car ${car.handbrake.withHandbrake.widestSlide} rad off its direction of travel; past 1.2 it has spun, not drifted.`);
   }
+  if (car.hill.top[2] < 3) {
+    failures.push(`The island's highest ground is ${car.hill.top[2]} m; the land inside the loop is meant to rise, and the hill trial needs a hill.`);
+  } else if (car.hill.highestGroundReached < car.hill.top[2] - 1) {
+    // The very top holds a tree and rocks, so the measure is the ground the car stood on, not the point itself.
+    failures.push(`Driving up the island's highest ground (${car.hill.top[2]} m) from 60 m away, the car got no higher than ground at ${car.hill.highestGroundReached} m; the car must be able to climb it.`);
+  } else if (car.hill.framesOffTheGround > car.hill.frames * 0.1) {
+    failures.push(`Driving over the island's highest ground the car had fewer than two wheels down for ${car.hill.framesOffTheGround} of ${car.hill.frames} frames; the land must not throw the car.`);
+  }
+  if (!car.forecourts.length) failures.push('No built stop was found, so whether a forecourt drives as grass could not be checked.');
+  for (const court of car.forecourts) {
+    if (!court.found) failures.push(`No ground laid by the stop ${court.id} was found in front of it, so its forecourt could not be checked.`);
+    else if (/grass/.test(court.surface)) failures.push(`The forecourt of the stop ${court.id} drives as ${court.surface}; ground a stop has laid is paving or earth.`);
+  }
   if (!car.lights.atStart || car.lights.afterOneSwitch || !car.lights.afterTwoSwitches) {
     failures.push(`The headlight switch does not switch: beam on at start ${car.lights.atStart}, after one press ${car.lights.afterOneSwitch}, after two ${car.lights.afterTwoSwitches}.`);
   }
@@ -329,8 +366,8 @@ function judge(result) {
 
   const solid = result.colliders.filter((collider) => !collider.sensor).length;
   result.summary = `${result.scene.objects.length} objects, ${result.scene.triangles} triangles in the scene, ${solid} solid colliders, ${result.zones.length} stops, circuit driven in ${(result.car.loop.frames / 60).toFixed(1)} s of game time`;
-  if (result.notSolid.count) {
-    notes.push(`${result.notSolid.count} visible objects taller than 1 m stand on the island with no collider, so the car passes through them (largest: ${result.notSolid.items.slice(0, 3).map((item) => item.path).join(', ')}).`);
+  for (const item of result.notSolid.items) {
+    failures.push(`${item.path} stands ${item.tall} m tall on the island with no collider anywhere under it, so the car drives through it.`);
   }
 }
 
@@ -576,6 +613,58 @@ function installProbe() {
       return { turned: r3(wrap(vehicle.heading - from) * result.steer.leftSign), widestSlide: r3(widestSlide) };
     };
     result.handbrake = { steering: turnFor(['forward', 'left']), withHandbrake: turnFor(['forward', 'left', 'handbrake']) };
+
+    // A stop's own ground is not grass: straight down from above each forecourt, the first thing met is ground
+    // the stop laid, and the car must be told so.
+    result.forecourts = [...world.stops.places.keys()].map((id) => {
+      const place = world.stops.placeOf(id);
+      const laid = [];
+      scene.getObjectByName(`stop_${id}`).traverse((object) => { if (object.isMesh && object.userData.flush) laid.push(object); });
+      const Vector3 = place.middle.constructor;
+      for (let out = 3; out <= 16; out += 0.5) {
+        const x = place.middle.x + place.front.x * out;
+        const z = place.middle.z + place.front.z * out;
+        const from = new Vector3(x, 30, z);
+        const down = new Vector3(0, -1, 0);
+        const hit = laid.some((mesh) => { const hits = []; mesh.raycast({ ray: { origin: from, direction: down }, near: 0, far: 100, layers: mesh.layers }, hits); return hits.length > 0; });
+        if (hit) return { id, found: true, surface: world.getSurfaceInfo({ x, z }).label };
+      }
+      return { id, found: false, surface: null };
+    });
+
+    // The land inside the loop rises, and the car goes anywhere: from the foot of the island's highest ground it
+    // must drive to the top on grass, with its wheels on the ground, and come down the far side.
+    {
+      let top = { x: 0, z: 0, y: -Infinity };
+      for (let x = -100; x <= 100; x += 4) for (let z = -100; z <= 100; z += 4) { const y = world.island.heightAt(x, z); if (y > top.y) top = { x, z, y }; }
+      const away = Math.hypot(top.x, top.z) || 1;
+      // Start 60 m from the top on the side towards the boulevard, which is the down's longest slope.
+      const from = { x: top.x - 0.76 * 60, z: top.z - 0.65 * 60 };
+      hold([]);
+      world.circuit.active = false;
+      vehicle.respawn({ x: from.x, y: world.island.heightAt(from.x, from.z) + 1.05, z: from.z }, Math.atan2(top.x - from.x, top.z - from.z));
+      vehicle.controller.steering = 0;
+      vehicle.controller.throttle = 0;
+      game.physics.accumulator = 0;
+      probe.step(60);
+      let nearest = Infinity;
+      let offGround = 0;
+      let frames = 0;
+      let highest = -Infinity;
+      probe.step(600, () => {
+        const now = state();
+        const error = wrap(Math.atan2(top.x - now.x, top.z - now.z) - vehicle.heading);
+        const gap = Math.hypot(top.x - now.x, top.z - now.z);
+        hold(gap > 6 ? ['forward', ...(Math.abs(error) > 0.06 ? [error * result.steer.leftSign > 0 ? 'left' : 'right'] : [])] : ['forward']);
+        nearest = Math.min(nearest, gap);
+        highest = Math.max(highest, world.island.heightAt(now.x, now.z));
+        frames += 1;
+        if (now.wheels < 2) offGround += 1;
+        return true;
+      });
+      hold([]);
+      result.hill = { top: [top.x, top.z, r3(top.y)], away: r3(away), nearestToTop: r3(nearest), highestGroundReached: r3(highest), framesOffTheGround: offGround, frames };
+    }
 
     // The headlight switch.
     startOnStraight();
@@ -1113,15 +1202,24 @@ function installProbe() {
   };
 
   probe.notSolid = () => {
-    const solids = probe.colliders().filter((collider) => !collider.sensor && collider.type !== 'trimesh').map((collider) => collider.box);
+    const colliders = probe.colliders().filter((collider) => !collider.sensor && collider.type !== 'trimesh');
+    const solids = colliders.map((collider) => collider.box);
+    const named = new Set(colliders.map((collider) => collider.visualName).filter(Boolean));
     const items = [];
     for (const { object, box } of scenery()) {
       if (object.name === 'ground' || object.name === 'sea') continue;
       const tall = box[4] - box[1];
       const area = (box[3] - box[0]) * (box[5] - box[2]);
       if (tall < 1 || box[1] > ROAD_CLEAR_HEIGHT || area < 1) continue;
-      const touches = solids.some((solid) => box[0] < solid[3] && box[3] > solid[0] && box[2] < solid[5] && box[5] > solid[2]);
-      if (!touches) items.push({ path: pathOf(object), tall: r3(tall), area: r3(area) });
+      // Solid means a collider says this object, or something it is part of, is its visible shape. Failing that,
+      // colliders must lie under a good share of it: one tree trunk under a building does not make it solid.
+      let isNamed = false;
+      for (let node = object; node; node = node.parent) if (named.has(node.name)) isNamed = true;
+      let covered = 0;
+      for (const solid of solids) {
+        covered += Math.max(0, Math.min(box[3], solid[3]) - Math.max(box[0], solid[0])) * Math.max(0, Math.min(box[5], solid[5]) - Math.max(box[2], solid[2]));
+      }
+      if (!isNamed && covered < area * 0.3) items.push({ path: pathOf(object), tall: r3(tall), area: r3(area) });
     }
     items.sort((a, b) => b.area * b.tall - a.area * a.tall);
     return { count: items.length, items: items.slice(0, 200) };
@@ -1134,7 +1232,7 @@ function installProbe() {
     world.circuit.active = false;
     const panel = document.getElementById('panel');
     return world.zones.map((zone) => {
-      game.ui.openZone(zone, { skipScan: true });
+      game.ui.openZone(zone);
       const opened = !panel.hidden;
       const entry = {
         id: zone.id,
@@ -1180,6 +1278,26 @@ function installProbe() {
     if (name === 'no-wheelie') vehicle.controller.launchWheelie = () => false;
     if (name === 'no-jump') vehicle.controller.jump = () => false;
     if (name === 'dead-link') world.zones.find((zone) => zone.actions?.length).actions[0].href = '../no-such-page.html';
+    if (name === 'ghost-building') {
+      const ghost = scene.getObjectByName('VIS_Landmark_education').clone(true);
+      ghost.name = 'FAULT_ghost';
+      ghost.position.set(20, 0, 20);
+      scene.add(ghost);
+    }
+    if (name === 'grass-forecourt') world.stops.groundAt = () => null;
+    if (name === 'dead-headlight-switch') vehicle.toggleHeadlights = () => {};
+    if (name === 'ctrl-drives') window.addEventListener('keydown', (event) => { if (event.ctrlKey && event.code === 'KeyW') game.input.actions.forward = true; });
+    if (name === 'lamp-never-breaks') game.physics.setPostLoose = () => {};
+    if (name === 'no-wake') world.wake.update = () => {};
+    if (name === 'spin-on-handbrake') {
+      // A twist that never eases off, which is the fault the drift angle limit exists to prevent.
+      vehicle.controller.applyDriftAssist = (rawSteer, handbrake) => {
+        if (handbrake) vehicle.body.applyTorqueImpulse({ x: 0, y: rawSteer * vehicle.body.mass() * 1.6, z: 0 }, true);
+      };
+    }
+    if (name === 'no-trees') scene.getObjectByName('scenery').visible = false;
+    // A car with a tenth of its drive cannot climb.
+    if (name === 'no-climb') { const drive = vehicle.controller.update.bind(vehicle.controller); let n = 0; vehicle.controller.update = (input, dt) => { n += 1; return drive(n % 10 ? { ...input, actions: { ...input.actions, forward: false } } : input, dt); }; }
   };
 }
 

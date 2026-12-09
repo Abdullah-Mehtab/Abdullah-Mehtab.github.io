@@ -37,7 +37,7 @@
         <strong>Abdullah Mehtab</strong>
       </div>
       <div class="hud-readouts">
-        <span id="zone-readout">Start Hub</span>
+        <span id="zone-readout">Road</span>
         <span id="speed-readout">0 km/h</span>
         <button id="sound-button" class="hud-pill" type="button">Sound</button>
         <button id="map-button" class="hud-pill" type="button">Map</button>
@@ -50,7 +50,8 @@
       <div class="title-card">
         <span>Abdullah Mehtab</span>
         <h1>Portfolio Drive</h1>
-        <p>FCCU Grove, Security Lab, projects, and the CV archive are staged across the island.</p>
+        <p>Drive round the island. Each building opens a part of the portfolio.</p>
+        <p class="title-keys">W A S D or the arrow keys drive. Space is the handbrake, Shift the boost, M the map.</p>
         <div class="title-actions">
           <button id="start-button" type="button">Drive</button>
           <a href="../projects.html" target="_blank" rel="noopener noreferrer">Projects</a>
@@ -60,7 +61,7 @@
     </section>
 
     <section id="interaction-prompt" class="interaction-prompt" hidden>
-      <strong id="prompt-title">Start Hub</strong>
+      <strong id="prompt-title"></strong>
       <div id="prompt-links" class="panel-actions prompt-links" hidden></div>
       <p id="prompt-action" hidden></p>
     </section>
@@ -101,7 +102,7 @@
           <button data-tab="options" type="button">Options</button>
           <button data-tab="controls" type="button">Controls</button>
           <button data-tab="achievements" type="button">Achievements</button>
-          <button data-tab="about" type="button">World</button>
+          <button data-tab="about" type="button">About</button>
         </nav>
         <div id="menu-content" class="menu-content"></div>
       </div>
@@ -117,7 +118,7 @@
           <button id="map-zoom-out" type="button">-</button>
           <button id="map-reset" type="button">Reset</button>
           <button id="map-zoom-in" type="button">+</button>
-          <span id="map-status">Drag map. Click pins to jump.</span>
+          <span id="map-status">Drag the map. Click a stop to go there.</span>
         </div>
         <div id="world-map" class="world-map" aria-label="Portfolio island map">
           <div id="world-map-layer" class="world-map-layer"></div>

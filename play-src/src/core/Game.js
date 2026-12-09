@@ -220,7 +220,8 @@ export class Game {
     if (this.input.consume('potato') && !this.ui.isPanelOpen()) {
       this.summonPotato();
     }
-    if (this.input.consume('interact') && this.activeZone && !this.ui.isPanelOpen()) {
+    // E opens a stop's panel only where the panel holds more than the card already shows.
+    if (this.input.consume('interact') && this.activeZone && !this.ui.isPanelOpen() && this.ui.hasMore(this.activeZone)) {
       this.ui.openZone(this.activeZone);
     }
   }
@@ -260,26 +261,6 @@ export class Game {
       this.ui.notify(`Potato counter: ${count}`);
     }
   }
-
-  runSecurityScan(zone) {
-    if (!this.world.startSecurityScan(this.ticker.elapsed)) {
-      this.ui.notify('Scanner already running');
-      return;
-    }
-    this.ui.notify('Security scanner warming up');
-    this.audio.click(880);
-    this.audio.sweep(180, 920, 0.42, 0.045);
-    window.setTimeout(() => {
-      this.world.completeSecurityScan();
-      this.achievements.unlock('security_scan');
-      this.audio.click(1180);
-      this.audio.sweep(520, 1280, 0.24, 0.035);
-      this.ui.notify('Security scan complete');
-      this.ui.openZone(zone, { skipScan: true });
-    }, 1250);
-  }
-
-
 
   updateZoneStinger(zone) {
     if (!this.started || !zone || this.ui?.isPanelOpen?.()) return;
@@ -355,10 +336,9 @@ export class Game {
 
   getZoneLines(zone) {
     if (zone.lines) return zone.lines;
-    if (zone.dialogueId && this.resumeData.dialogues?.[zone.dialogueId]) {
-      return this.resumeData.dialogues[zone.dialogueId].lines || [];
-    }
-    return ['Information for this area is being prepared.'];
+    // A stop that took over another's subject reads both of their texts, one after the other.
+    const ids = zone.dialogueIds || (zone.dialogueId ? [zone.dialogueId] : []);
+    return ids.flatMap((id) => this.resumeData.dialogues?.[id]?.lines || []);
   }
 
   respawn(zoneId = 'landing') {

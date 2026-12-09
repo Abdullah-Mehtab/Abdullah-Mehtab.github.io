@@ -8,6 +8,7 @@ import { Grass } from './Grass.js';
 import { Island } from './Island.js';
 import { Lamps } from './Lamps.js';
 import { QUALITY_ORDER, QUALITY_PROFILES } from './quality.js';
+import { Scenery } from './Scenery.js';
 import { Sea } from './Sea.js';
 import { Stops } from './Stops.js';
 import { Wake } from './Wake.js';
@@ -54,11 +55,6 @@ export class World {
       summaryUntil: 0,
       best: Number(localStorage.getItem('portfolio-drive-best-lap') || 0)
     };
-    this.securityScan = {
-      active: false,
-      complete: false,
-      startedAt: 0
-    };
 
     this.build();
   }
@@ -70,6 +66,7 @@ export class World {
     this.grass = new Grass(this);
     this.lamps = new Lamps(this);
     this.stops = new Stops(this);
+    this.scenery = new Scenery(this);
     this.zonesSystem = new Zones(this);
     this.circuitMarkers = new CircuitMarkers(this);
     this.atmosphere = new Atmosphere(this);
@@ -80,6 +77,7 @@ export class World {
     this.grass.build();
     this.lamps.build();
     this.stops.build();
+    this.scenery.build();
     this.zonesSystem.build();
     this.circuitMarkers.build();
     this.atmosphere.build();
@@ -135,33 +133,21 @@ export class World {
     return { position: new THREE.Vector3(onRoad.x, this.island.heightAt(onRoad.x, onRoad.z) + 1.05, onRoad.z), heading: onRoad.heading };
   }
 
+  // A built stop is arrived at on the road in front of it, with the stop on the car's right: for the stops
+  // inside the loop that is the way a lap of the circuit runs. The start has its pose written.
   getWrittenRespawnPose(zoneId) {
     const zone = this.zones.find((item) => item.id === zoneId) || this.zones.find((item) => item.id === 'landing');
-    if (!zone) {
-      return { position: new THREE.Vector3(4, 1.45, 26), heading: 0 };
+    if (!zone) throw new Error('The world has no start to put the car at.');
+    const place = this.stops.placeOf(zone.id);
+    if (place) {
+      return {
+        position: new THREE.Vector3(place.middle.x + place.front.x * 14, place.middle.y + 1.08, place.middle.z + place.front.z * 14),
+        heading: Math.atan2(-place.right.x, -place.right.z)
+      };
     }
     const authored = zonePresentation[zone.id]?.respawn;
-    if (authored?.position) {
-      return {
-        position: vectorFromArray(authored.position),
-        heading: authored.heading ?? zone.rotation ?? 0
-      };
-    }
-    if (authored?.offset) {
-      return {
-        position: zone.position.clone().add(vectorFromArray(authored.offset)),
-        heading: authored.heading ?? zone.rotation ?? 0
-      };
-    }
-    if (zone.id === 'landing') {
-      return { position: zone.position.clone().add(new THREE.Vector3(4, 1.08, -16)), heading: 0.15 };
-    }
-    const distance = zone.id === 'education' ? 18 : zone.id === 'security' ? 15 : 10;
-    const offset = new THREE.Vector3(Math.sin(zone.rotation || 0) * -distance, 1.08, Math.cos(zone.rotation || 0) * -distance);
-    return {
-      position: zone.position.clone().add(offset),
-      heading: zone.rotation || 0
-    };
+    if (!authored) throw new Error(`The place "${zone.id}" is not built and has no pose written for the car.`);
+    return { position: vectorFromArray(authored.position), heading: authored.heading };
   }
 
   getPresentationPose(zoneId = 'landing') {
@@ -173,6 +159,9 @@ export class World {
         fov: 42
       };
     }
+    // A built stop is shown from its own front; only an unbuilt place needs a camera written for it.
+    const built = this.stops?.viewOf(zone.id);
+    if (built) return built;
     const authored = zonePresentation[zone.id] || {};
     const position = authored.camera
       ? vectorFromArray(authored.camera)
@@ -191,11 +180,15 @@ export class World {
     if (!position) return SURFACES.road;
     const depth = this.island.depthAt(position.x, position.z);
     const road = this.island.roadAt(position.x, position.z);
+    const court = road ? null : this.stops.groundAt(position.x, position.z);
     let surface = SURFACES.grass;
     if (depth > 0.12) {
       surface = SURFACES.water;
     } else if (road) {
       surface = roadSurfaceForPath(road);
+    } else if (court) {
+      // A stop's own ground: its paved court drives like the paved boulevard, its bare earth like the farm track.
+      surface = roadSurfaceForPath({ id: 'forecourt', name: 'forecourt', hierarchy: court === 'dirt' ? 'dirt' : 'plaza' });
     } else if (depth > -0.3) {
       // The strip of beach the sea reaches.
       surface = SURFACES.shore;
@@ -226,18 +219,6 @@ export class World {
     this.circuit.checkpointPulse = 0;
     this.circuit.lastLap = 0;
     this.circuit.summaryUntil = 0;
-  }
-
-  startSecurityScan(now) {
-    if (this.securityScan.active) return false;
-    this.securityScan.active = true;
-    this.securityScan.startedAt = now;
-    return true;
-  }
-
-  completeSecurityScan() {
-    this.securityScan.active = false;
-    this.securityScan.complete = true;
   }
 
   updateCircuit(position, now) {
