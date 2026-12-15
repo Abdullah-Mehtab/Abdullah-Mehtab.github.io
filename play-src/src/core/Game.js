@@ -2,6 +2,7 @@
 // ABOUTME: Owns scene setup, input handling, zone interactions, and verification hooks.
 import * as THREE from 'three';
 import { Ticker } from './Ticker.js';
+import { TestControls } from './TestControls.js';
 import { Input } from './Input.js';
 import { AudioSystem } from './AudioSystem.js';
 import { Achievements } from './Achievements.js';
@@ -123,6 +124,7 @@ export class Game {
     if (this.debugReadout && this.debugEnabled) this.debugReadout.hidden = false;
     window.__portfolioDrive = {
       game: this,
+      test: new TestControls(this),
       sampleCanvas: () => {
         this.rendererSystem.render();
         const gl = this.renderer.getContext();

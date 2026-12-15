@@ -26,6 +26,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { parseAst } from 'vite';
 import { readIslandSources } from '../play-assets/tools/check-island-sources.mjs';
 import { worldZones } from '../play-src/src/world/worldData.js';
 import { protectedStopIds, protectedLinks, protectedAchievementIds, achievementStorageKey } from './play-protected.mjs';
@@ -191,7 +192,7 @@ const KEPT_PARTS = [
 try {
   checkRules(await readFile(fileURLToPath(import.meta.url), 'utf8'));
 } catch (error) {
-  console.error(`The rule lists in tools/check-play.mjs do not match its fail calls, so nothing was checked:\n${error.message}`);
+  console.error(`The bookkeeping of tools/check-play.mjs found problems in its own source, so nothing was checked:\n${error.message}`);
   process.exit(2);
 }
 
@@ -303,7 +304,53 @@ function checkRules(source) {
       problems.push(`${rule}: this rule has a fault. Remove it from UNPROVED.`);
     }
   }
+  checkProbeAccess(source, problems);
   if (problems.length) throw new Error(problems.join('\n'));
+}
+
+function checkProbeAccess(source, problems) {
+  // Use the build tool's JavaScript parser. A name after a dot is an identifier too, including the
+  // game in __portfolioDrive.game. Template expressions are code, but the surrounding text is not.
+  const program = parseAst(source);
+  const installs = program.body.filter((node) =>
+    node.type === 'FunctionDeclaration' && node.id?.name === 'installProbe'
+  );
+  if (installs.length !== 1) {
+    problems.push(`Expected to find one installProbe function in tools/check-play.mjs, found ${installs.length}.`);
+    return;
+  }
+  const install = installs[0];
+  const faults = install.body.body.map((statement) => statement.expression).filter((node) =>
+    node?.type === 'AssignmentExpression' && node.operator === '='
+    && node.left.type === 'MemberExpression' && !node.left.computed
+    && node.left.object.name === 'probe' && node.left.property.name === 'breakPage'
+    && (node.right.type === 'ArrowFunctionExpression' || node.right.type === 'FunctionExpression')
+    && node.right.body.type === 'BlockStatement'
+  );
+  if (faults.length !== 1) {
+    problems.push(`Expected to find one probe.breakPage function inside installProbe, found ${faults.length}.`);
+    return;
+  }
+
+  // Exempt only the fault function, not the rest of the file or even the statements after it.
+  const breakPage = faults[0].right;
+  const forbidden = new Set(['game', 'world', 'vehicle']);
+  const badLines = new Set();
+  const visit = (node) => {
+    if (!node?.type || node === breakPage) return;
+    if (node.type === 'Identifier' && forbidden.has(node.name)) {
+      badLines.add(source.slice(0, node.start).split('\n').length);
+    }
+    for (const child of Object.values(node)) {
+      if (Array.isArray(child)) child.forEach(visit);
+      else if (child?.type) visit(child);
+    }
+  };
+  visit(install);
+  const lines = source.split('\n');
+  for (const line of [...badLines].sort((a, b) => a - b)) {
+    problems.push(`Line ${line}: use the test controls inside installProbe: ${lines[line - 1].trim()}`);
+  }
 }
 
 function carValuesProblem(values) {
@@ -396,7 +443,7 @@ async function measurePage({ analyticsOff, loadOnly = false, readProgress = fals
     await page.goto(`${server.base}/play/`, { waitUntil: 'domcontentloaded', timeout: 120000 });
     try {
       await page.waitForFunction(
-        () => window.__portfolioDrive?.ready?.() && document.getElementById('loading')?.classList.contains('is-hidden'),
+        () => window.__portfolioDrive?.test?.ready() && document.getElementById('loading')?.classList.contains('is-hidden'),
         { timeout: 120000 }
       );
       result.ready = true;
@@ -408,7 +455,7 @@ async function measurePage({ analyticsOff, loadOnly = false, readProgress = fals
     }
     if (readProgress) {
       // Read what the game restored, not what is still in storage. Do not earn anything on this visit.
-      result.unlocked = await page.evaluate(() => [...window.__portfolioDrive.game.ui.achievements.unlocked]);
+      result.unlocked = await page.evaluate(() => window.__portfolioDrive.test.achievements().unlocked);
       return result;
     }
     if (loadOnly) {
@@ -418,7 +465,7 @@ async function measurePage({ analyticsOff, loadOnly = false, readProgress = fals
     }
 
     const carModel = await page.waitForFunction(
-      () => { const first = window.__portfolioDrive.game.vehicle.modelRoot.children[0]; return first ? first.name || '(an unnamed box)' : false; },
+      () => window.__portfolioDrive.test.carModelName(),
       { timeout: 60000 }
     ).then((handle) => handle.jsonValue()).catch(() => null);
     if (carModel !== 'VehicleModel_SabreTurboGLB') {
@@ -723,30 +770,28 @@ function judge(result) {
 
 // Everything below runs inside the page.
 function installProbe() {
-  const game = window.__portfolioDrive.game;
-  const scene = game.scene;
-  const world = game.world;
-  const vehicle = game.vehicle;
+  const test = window.__portfolioDrive.test;
+  const scene = test.scene;
   const ROAD_CLEAR_HEIGHT = 2.5;
   const r3 = (value) => Math.round(value * 1000) / 1000;
-  const probe = { frame: 0 };
+  const probe = { get frame() { return test.frame; } };
   window.__playCheck = probe;
 
   probe.graphics = () => {
-    const gl = game.renderer.getContext();
+    const gl = test.renderer.getContext();
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     return {
       renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown',
-      canvas: [game.renderer.domElement.width, game.renderer.domElement.height],
-      quality: world.landscapeQuality
+      canvas: [test.canvas.width, test.canvas.height],
+      quality: test.quality
     };
   };
 
   // Real frames, driven by the browser, with the car driving forward. Reported only: this number depends on
   // what else the machine is doing.
   probe.frameTimes = (milliseconds) => new Promise((done) => {
-    game.startDriving();
-    game.input.actions.forward = true;
+    test.startDriving();
+    test.forward = true;
     const deltas = [];
     let last = null;
     const started = performance.now();
@@ -755,7 +800,7 @@ function installProbe() {
       last = now;
       if (now - started < milliseconds) requestAnimationFrame(tick);
       else {
-        game.input.actions.forward = false;
+        test.forward = false;
         deltas.sort((a, b) => a - b);
         const at = (fraction) => r3(deltas[Math.min(deltas.length - 1, Math.floor(deltas.length * fraction))] || 0);
         done({ frames: deltas.length, median: at(0.5), p95: at(0.95), worst: at(1) });
@@ -766,64 +811,26 @@ function installProbe() {
 
   // From here on the page advances only when asked, one sixtieth of a second at a time, and draws only when
   // asked. The same inputs then give the same motion on every run.
-  probe.freeze = () => {
-    game.renderer.setAnimationLoop(null);
-    probe.draw = game.rendererSystem.render.bind(game.rendererSystem);
-    game.rendererSystem.render = () => {};
-    game.ticker.last = 0;
-    game.physics.accumulator = 0;
-    probe.frame = 0;
-    game.startDriving();
-    probe.respawns = 0;
-    const respawn = vehicle.respawn.bind(vehicle);
-    vehicle.respawn = (...values) => { probe.respawns += 1; return respawn(...values); };
+  probe.freeze = () => test.freeze();
+  probe.step = (count, each) => test.step(count, each);
+
+  const hold = test.hold.bind(test);
+  const state = () => test.carState();
+
+  // Choose the placement after releasing the keys and stopping the circuit. Rest through probe.step
+  // so the pad checks the wheels on the settling frames as well as the driving frames.
+  const startTrial = (place, { rest = 90, clearPresses = false } = {}) => {
+    hold([], { clearPresses });
+    test.setCircuitActive(false);
+    place();
+    probe.step(rest);
   };
 
-  probe.step = (count, each) => {
-    for (let index = 0; index < count; index += 1) {
-      probe.frame += 1;
-      // The clock is rewound before every frame so each frame is the same length to the last bit. Counting
-      // time upward instead makes frame lengths differ by rounding, and the physics then steps unevenly.
-      game.ticker.last = 0;
-      game.loop(1000 / 60);
-      if (each && each(index) === false) return index + 1;
-    }
-    return count;
-  };
+  const startAt = (zoneId) => startTrial(() => test.placeCar({ stop: zoneId }));
 
-  const hold = (names) => {
-    for (const name of Object.keys(game.input.actions)) game.input.actions[name] = names.includes(name);
-  };
-
-  const state = () => {
-    const p = vehicle.body.translation();
-    const v = vehicle.body.linvel();
-    const q = vehicle.body.rotation();
-    const drive = vehicle.controller.driveState || {};
-    return {
-      x: r3(p.x), y: r3(p.y), z: r3(p.z),
-      speed: r3(Math.hypot(v.x, v.z)),
-      rise: r3(v.y),
-      heading: r3(vehicle.heading),
-      // The height of the car's forward direction: above zero means the nose is up.
-      nose: r3(2 * (q.y * q.z - q.w * q.x)),
-      wheels: vehicle.controller.groundedWheels,
-      burnout: Boolean(drive.burnout),
-      wheelie: Boolean(drive.wheelie),
-      boost: Boolean(drive.boost)
-    };
-  };
-
-  // Every trial starts from the same state: the car placed exactly, its steering and throttle at zero (a respawn
-  // leaves both where they were), and the physics clock empty.
-  const startAt = (zoneId) => {
-    hold([]);
-    world.circuit.active = false;
-    game.respawn(zoneId);
-    vehicle.controller.steering = 0;
-    vehicle.controller.throttle = 0;
-    game.physics.accumulator = 0;
-    probe.step(90);
+  const placeOnLand = (x, z, heading) => {
+    const position = { x, y: test.heightAt(x, z) + 1.05, z };
+    test.placeCar({ position, heading });
   };
 
   const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -850,8 +857,7 @@ function installProbe() {
   // roads themselves: the stretch whose direction changes least over 170 m.
   const straight = (() => {
     let best = null;
-    for (const road of world.island.roads) {
-      const points = road.points;
+    for (const points of test.roadLines()) {
       const count = points.length / 2;
       for (let i = 0; i + 1 < count; i += 4) {
         let length = 0;
@@ -866,32 +872,20 @@ function installProbe() {
     }
     return best;
   })();
-  const startOnStraight = () => {
-    hold([]);
-    world.circuit.active = false;
-    const pose = world.island.roadPoseNear(straight.x, straight.z, straight.heading, 5);
-    vehicle.respawn({ x: pose.x, y: world.island.heightAt(pose.x, pose.z) + 1.05, z: pose.z }, pose.heading);
-    vehicle.controller.steering = 0;
-    vehicle.controller.throttle = 0;
-    game.physics.accumulator = 0;
-    probe.step(90);
-  };
+  const startOnStraight = () => startTrial(() => {
+    const pose = test.roadPoseNear(straight.x, straight.z, straight.heading, 5);
+    placeOnLand(pose.x, pose.z, pose.heading);
+  });
 
-  const startOnPad = (pad) => {
-    hold([]);
-    game.input.pressed.clear();
-    world.circuit.active = false;
+  const startOnPad = (pad) => startTrial(() => {
     // Leave 20 m of pad behind the car.
     const back = padHalfLength - 20;
-    vehicle.respawn({ x: pad.x - back * pad.dx, y: pad.top + 1.05, z: pad.z - back * pad.dz }, pad.heading);
-    vehicle.controller.steering = 0;
-    vehicle.controller.throttle = 0;
-    game.physics.accumulator = 0;
-    probe.step(90);
-  };
+    const position = { x: pad.x - back * pad.dx, y: pad.top + 1.05, z: pad.z - back * pad.dz };
+    test.placeCar({ position, heading: pad.heading });
+  }, { clearPresses: true });
 
   const checkPadEnd = (pad, trial) => {
-    const position = vehicle.body.translation();
+    const position = test.carPosition;
     const x = position.x - pad.x;
     const z = position.z - pad.z;
     const height = position.y - pad.top;
@@ -912,10 +906,10 @@ function installProbe() {
     startOnStraight();
     hold(['forward']);
     probe.step(60);
-    const before = vehicle.heading;
+    const before = test.heading;
     hold(['forward', 'left']);
     probe.step(30);
-    const turned = wrap(vehicle.heading - before);
+    const turned = wrap(test.heading - before);
     result.steer = { turned: r3(Math.abs(turned)), leftSign: Math.sign(turned) || 1 };
 
     startOnStraight();
@@ -975,7 +969,7 @@ function installProbe() {
     hold(['forward']);
     probe.step(90);
     const ground = state().y;
-    game.input.pressed.add('jump');
+    test.press('jump');
     let top = ground;
     let left = false;
     let landedAfter = null;
@@ -995,22 +989,22 @@ function installProbe() {
       startOnStraight();
       hold(['forward']);
       probe.step(120);
-      const from = vehicle.heading;
+      const from = test.heading;
       let widestSlide = 0;
       hold(keys);
       probe.step(40, () => {
-        const v = vehicle.body.linvel();
-        if (Math.hypot(v.x, v.z) > 3) widestSlide = Math.max(widestSlide, Math.abs(wrap(vehicle.heading - Math.atan2(v.x, v.z))));
+        const v = test.carVelocity;
+        if (Math.hypot(v.x, v.z) > 3) widestSlide = Math.max(widestSlide, Math.abs(wrap(test.heading - Math.atan2(v.x, v.z))));
         return true;
       });
-      return { turned: r3(wrap(vehicle.heading - from) * result.steer.leftSign), widestSlide: r3(widestSlide) };
+      return { turned: r3(wrap(test.heading - from) * result.steer.leftSign), widestSlide: r3(widestSlide) };
     };
     result.handbrake = { steering: turnFor(['forward', 'left']), withHandbrake: turnFor(['forward', 'left', 'handbrake']) };
 
     // A stop's own ground is not grass: straight down from above each forecourt, the first thing met is ground
     // the stop laid, and the car must be told so.
-    result.forecourts = [...world.stops.places.keys()].map((id) => {
-      const place = world.stops.placeOf(id);
+    result.forecourts = test.stopPlaces().map((place) => {
+      const { id } = place;
       const laid = [];
       scene.getObjectByName(`stop_${id}`).traverse((object) => { if (object.isMesh && object.userData.flush) laid.push(object); });
       const Vector3 = place.middle.constructor;
@@ -1021,7 +1015,7 @@ function installProbe() {
         const down = new Vector3(0, -1, 0);
         const hit = laid.some((mesh) => { const hits = []; mesh.raycast({ ray: { origin: from, direction: down }, near: 0, far: 100, layers: mesh.layers }, hits); return hits.length > 0; });
         if (hit) {
-          const surface = world.getSurfaceInfo({ x, z });
+          const surface = test.surfaceAt(x, z);
           return { id, found: true, surface: surface.label, earth: surface.roadHierarchy === 'dirt', topSpeed: surface.topSpeedFactor };
         }
       }
@@ -1032,28 +1026,24 @@ function installProbe() {
     // must drive to the top on grass, with its wheels on the ground, and come down the far side.
     {
       let top = { x: 0, z: 0, y: -Infinity };
-      for (let x = -100; x <= 100; x += 4) for (let z = -100; z <= 100; z += 4) { const y = world.island.heightAt(x, z); if (y > top.y) top = { x, z, y }; }
+      for (let x = -100; x <= 100; x += 4) for (let z = -100; z <= 100; z += 4) { const y = test.heightAt(x, z); if (y > top.y) top = { x, z, y }; }
       const away = Math.hypot(top.x, top.z) || 1;
       // Start 60 m from the top on the side towards the boulevard, which is the down's longest slope.
       const from = { x: top.x - 0.76 * 60, z: top.z - 0.65 * 60 };
-      hold([]);
-      world.circuit.active = false;
-      vehicle.respawn({ x: from.x, y: world.island.heightAt(from.x, from.z) + 1.05, z: from.z }, Math.atan2(top.x - from.x, top.z - from.z));
-      vehicle.controller.steering = 0;
-      vehicle.controller.throttle = 0;
-      game.physics.accumulator = 0;
-      probe.step(60);
+      startTrial(() => {
+        placeOnLand(from.x, from.z, Math.atan2(top.x - from.x, top.z - from.z));
+      }, { rest: 60 });
       let nearest = Infinity;
       let offGround = 0;
       let frames = 0;
       let highest = -Infinity;
       probe.step(600, () => {
         const now = state();
-        const error = wrap(Math.atan2(top.x - now.x, top.z - now.z) - vehicle.heading);
+        const error = wrap(Math.atan2(top.x - now.x, top.z - now.z) - test.heading);
         const gap = Math.hypot(top.x - now.x, top.z - now.z);
         hold(gap > 6 ? ['forward', ...(Math.abs(error) > 0.06 ? [error * result.steer.leftSign > 0 ? 'left' : 'right'] : [])] : ['forward']);
         nearest = Math.min(nearest, gap);
-        highest = Math.max(highest, world.island.heightAt(now.x, now.z));
+        highest = Math.max(highest, test.heightAt(now.x, now.z));
         frames += 1;
         if (now.wheels < 2) offGround += 1;
         return true;
@@ -1064,12 +1054,12 @@ function installProbe() {
 
     // The headlight switch.
     startOnStraight();
-    const beam = () => vehicle.headlightBeam.intensity > 0;
+    const beam = () => test.headlightStrength > 0;
     const lights = { atStart: beam() };
-    game.input.pressed.add('lights');
+    test.press('lights');
     probe.step(2);
     lights.afterOneSwitch = beam();
-    game.input.pressed.add('lights');
+    test.press('lights');
     probe.step(2);
     lights.afterTwoSwitches = beam();
     result.lights = lights;
@@ -1080,28 +1070,25 @@ function installProbe() {
     const keys = {};
     hold([]);
     press('keydown', { ctrlKey: true });
-    keys.forwardWithCtrl = game.input.actions.forward;
+    keys.forwardWithCtrl = test.forward;
     press('keyup', {});
     press('keydown', {});
-    keys.forwardAlone = game.input.actions.forward;
+    keys.forwardAlone = test.forward;
     window.dispatchEvent(new Event('blur'));
-    keys.forwardAfterBlur = game.input.actions.forward;
+    keys.forwardAfterBlur = test.forward;
     result.keys = keys;
 
     // Lamps: a slow car is stopped by one and leaves it standing; a car at speed knocks it down, keeps
     // most of its speed, and the lamp comes to rest on the ground nearby.
+    const lamps = test.lamps();
     const lampTrial = (index, run, creep) => {
-      const lamp = world.lamps.lamps[index];
-      const road = world.island.roadPoseNear(lamp.x, lamp.z, 0, 12);
-      hold([]);
-      world.circuit.active = false;
-      const x = lamp.x - Math.sin(road.heading) * run;
-      const z = lamp.z - Math.cos(road.heading) * run;
-      vehicle.respawn({ x, y: world.island.heightAt(x, z) + 1.05, z }, road.heading);
-      vehicle.controller.steering = 0;
-      vehicle.controller.throttle = 0;
-      game.physics.accumulator = 0;
-      probe.step(60);
+      const lamp = lamps[index];
+      const road = test.roadPoseNear(lamp.x, lamp.z, 0, 12);
+      startTrial(() => {
+        const x = lamp.x - Math.sin(road.heading) * run;
+        const z = lamp.z - Math.cos(road.heading) * run;
+        placeOnLand(x, z, road.heading);
+      }, { rest: 60 });
       let fastest = 0;
       let speedAfterHit = null;
       let framesSinceHit = 0;
@@ -1117,120 +1104,116 @@ function installProbe() {
         return true;
       });
       hold([]);
-      const at = lamp.body.translation();
-      const moving = lamp.body.linvel();
+      const at = lamp.position;
+      const moving = lamp.velocity;
       return {
         standing: lamp.standing,
         carSpeedBefore: r3(fastest),
         carSpeedAfter: speedAfterHit === null ? null : r3(speedAfterHit),
         carSpeedAtEnd: state().speed,
         lampSpeedAtEnd: r3(Math.hypot(moving.x, moving.y, moving.z)),
-        lampHeightAtEnd: r3(at.y - world.island.heightAt(at.x, at.z)),
+        lampHeightAtEnd: r3(at.y - test.heightAt(at.x, at.z)),
         lampMoved: r3(Math.hypot(at.x - lamp.x, at.z - lamp.z)),
-        weightAgainstCar: r3(lamp.body.mass() / vehicle.body.mass())
+        weightAgainstCar: r3(lamp.weightAgainstCar)
       };
     };
-    result.lamps = { count: world.lamps.lamps.length, slow: lampTrial(0, 7, true), fast: lampTrial(1, 26, false) };
+    result.lamps = { count: lamps.length, slow: lampTrial(0, 7, true), fast: lampTrial(1, 26, false) };
 
     // The wake: foam and spray in shallow water, none on dry land.
-    const wake = world.wake;
-    const dropsFlying = () => wake.drops.filter((drop) => drop.life > 0).length;
     startOnStraight();
-    for (const drop of wake.drops) drop.life = 0;
-    const laidOnLandBefore = wake.piecesLaid;
+    test.clearSpray();
+    const laidOnLandBefore = test.wakePieces;
     hold(['forward']);
     probe.step(120);
-    const onLand = { pieces: wake.piecesLaid - laidOnLandBefore, drops: dropsFlying() };
+    const onLand = { pieces: test.wakePieces - laidOnLandBefore, drops: test.dropsFlying };
     let shore = null;
     for (let distance = 40; distance < 199 && shore === null; distance += 0.25) {
-      if (world.island.depthAt(distance, 0) > 0.3) shore = distance;
+      if (test.depthAt(distance, 0) > 0.3) shore = distance;
     }
     const inWater = { found: shore !== null, pieces: 0, drops: 0 };
     if (shore !== null) {
       hold([]);
-      vehicle.respawn({ x: shore, y: world.island.heightAt(shore, 0) + 1.0, z: 0 }, 0);
+      // The water run follows the dry run with a respawn, keeping the throttle and physics clock.
+      test.respawnCar({ x: shore, y: test.heightAt(shore, 0) + 1.0, z: 0 }, 0);
       probe.step(25);
-      const laidBefore = wake.piecesLaid;
+      const laidBefore = test.wakePieces;
       hold(['forward']);
-      probe.step(60, () => { inWater.drops = Math.max(inWater.drops, dropsFlying()); return true; });
-      inWater.pieces = wake.piecesLaid - laidBefore;
+      probe.step(60, () => { inWater.drops = Math.max(inWater.drops, test.dropsFlying); return true; });
+      inWater.pieces = test.wakePieces - laidBefore;
     }
     hold([]);
     result.wake = { onLand, inWater };
 
     // The circuit: start at its gate and steer for each checkpoint in turn.
     startAt('circuit');
-    probe.respawns = 0;
-    game.startCircuit();
-    const checkpoints = world.checkpoints;
-    const finishedBefore = world.circuit.finishedCount;
+    const checkpoints = test.startCircuit();
+    const finishedBefore = test.circuitState().finishedCount;
     let onRoadFrames = 0;
     let slowFrames = 0;
     const loopFrames = probe.step(7200, (index) => {
-      if (world.circuit.finishedCount > finishedBefore) return false;
-      const target = checkpoints[Math.min(checkpoints.length - 1, world.circuit.checkpoint + 1)];
+      const circuit = test.circuitState();
+      if (circuit.finishedCount > finishedBefore) return false;
+      const target = checkpoints[Math.min(checkpoints.length - 1, circuit.checkpoint + 1)];
       const now = state();
-      const error = wrap(Math.atan2(target.x - now.x, target.z - now.z) - vehicle.heading);
+      const error = wrap(Math.atan2(target.x - now.x, target.z - now.z) - test.heading);
       const limit = Math.abs(error) > 0.5 ? 12 : 30;
       const names = [];
       if (now.speed < limit) names.push('forward');
       else if (now.speed > limit + 6) names.push('brake');
       if (Math.abs(error) > 0.04) names.push(error * result.steer.leftSign > 0 ? 'left' : 'right');
       hold(names);
-      if (world.surfaceState?.onRoad) onRoadFrames += 1;
+      if (test.onRoad) onRoadFrames += 1;
       if (index > 180 && now.speed < 1) slowFrames += 1;
       if (index % 120 === 0) sample('loop');
       return true;
     });
     hold([]);
+    const circuit = test.circuitState();
     result.loop = {
-      finished: world.circuit.finishedCount > finishedBefore,
+      finished: circuit.finishedCount > finishedBefore,
       frames: loopFrames,
-      checkpoint: world.circuit.checkpoint,
+      checkpoint: circuit.checkpoint,
       checkpoints: checkpoints.length - 1,
-      respawns: probe.respawns,
+      respawns: circuit.respawns,
       onRoadShare: r3(onRoadFrames / Math.max(1, loopFrames)),
       framesNearStill: slowFrames,
-      lap: r3(world.circuit.lastLap || 0)
+      lap: r3(circuit.lastLap || 0)
     };
-    world.circuit.active = false;
+    test.setCircuitActive(false);
     result.trace = trace;
     return result;
   };
 
   probe.carPad = () => {
     const pad = placeCarPad();
-    const physics = game.physics.world;
-    const RAPIER = game.physics.RAPIER;
-    const getSurfaceInfo = world.getSurfaceInfo;
-    const depthAt = world.island.depthAt;
-    const surfaceState = world.surfaceState;
+    const restoreState = test.saveSurfaceState();
     const step = probe.step;
-    // This box belongs to the trial, not to the island or its list of colliders to audit.
-    const body = physics.createRigidBody(RAPIER.RigidBodyDesc.fixed()
-      .setTranslation(pad.x, pad.top - 0.5, pad.z)
-      .setRotation({ x: 0, y: Math.sin(pad.heading / 2), z: 0, w: Math.cos(pad.heading / 2) }));
+    let removeGround;
+    let releaseSurface;
     try {
-      physics.createCollider(RAPIER.ColliderDesc.cuboid(padHalfWidth, 0.5, padHalfLength)
-        .setFriction(0.85).setRestitution(0.05), body);
-      // Ask the road itself for its grip, drive and speed factors. The lookup also sets surfaceState.
-      const road = world.getSurfaceInfo({ x: straight.x, z: straight.z });
-      if (road?.id !== 'road' || !world.surfaceState.onRoad) {
+      removeGround = test.addGround({
+        position: [pad.x, pad.top - 0.5, pad.z],
+        halfSize: [padHalfWidth, 0.5, padHalfLength],
+        heading: pad.heading,
+        friction: 0.85,
+        restitution: 0.05
+      });
+      // Ask the road itself for its grip, drive and speed factors. The lookup also sets the road status.
+      const road = test.surfaceAt(straight.x, straight.z);
+      if (road?.id !== 'road' || !test.onRoad) {
         return { error: 'The straight road did not supply a road surface for the pad' };
       }
       // The road's own kind is set aside: an avenue grips 3 percent better than a street, and which kind of road
       // the straight happens to be is the island's choice, not the car's. Every factor is held at a plain road's 1.
       const plainRoad = { ...road, forwardGrip: 1, sideGrip: 1, engineFactor: 1, topSpeedFactor: 1, drag: 1, roughnessFeedback: 0 };
-      world.getSurfaceInfo = () => plainRoad;
-      // The game reads water depth from x and z alone, so it would treat a car high above the sea as in the water.
-      world.island.depthAt = () => -1;
+      // Water depth comes from x and z alone, even when the car is high above the sea.
+      releaseSurface = test.holdSurface(plainRoad, -1);
       return { values: driveOnPad(pad, step) };
     } finally {
       probe.step = step;
-      world.getSurfaceInfo = getSurfaceInfo;
-      world.island.depthAt = depthAt;
-      world.surfaceState = surfaceState;
-      physics.removeRigidBody(body);
+      releaseSurface?.();
+      restoreState();
+      removeGround?.();
       hold([]);
     }
   };
@@ -1248,14 +1231,13 @@ function installProbe() {
     // Check every frame, including those spent at rest before the driver presses a key.
     probe.step = (count, each) => step(count, (index) => {
       frame += 1;
-      const wheels = vehicle.controller.controller;
       let contacts = 0;
       let allZero = true;
       for (let i = 0; i < 4; i += 1) {
-        const impulse = wheels.wheelSideImpulse(i);
-        if (wheels.wheelIsInContact(i)) {
+        const { sideImpulse, contact } = test.wheelState(i);
+        if (contact) {
           contacts += 1;
-          if (impulse !== 0) allZero = false;
+          if (sideImpulse !== 0) allZero = false;
         }
       }
       zeroFrames = contacts >= 2 && allZero ? zeroFrames + 1 : 0;
@@ -1269,10 +1251,10 @@ function installProbe() {
     startOnPad(pad);
     hold(['forward']);
     probe.step(60);
-    const before = vehicle.heading;
+    const before = test.heading;
     hold(['forward', 'left']);
     probe.step(30);
-    const turned = wrap(vehicle.heading - before);
+    const turned = wrap(test.heading - before);
     const leftSign = Math.sign(turned) || 1;
     values['steer.turned'] = r3(Math.abs(turned));
     checkPadEnd(pad, 'steering');
@@ -1330,7 +1312,7 @@ function installProbe() {
     probe.step(90);
     // Measure the rise from the car's running height, not the clearance it already has above the pad.
     const ground = state().y;
-    game.input.pressed.add('jump');
+    test.press('jump');
     let top = ground;
     let left = false;
     let landedAfter = null;
@@ -1350,14 +1332,14 @@ function installProbe() {
       startOnPad(pad);
       hold(['forward']);
       probe.step(120);
-      const from = vehicle.heading;
+      const from = test.heading;
       let widestSlide = 0;
       hold(keys);
       probe.step(40, () => {
-        const v = vehicle.body.linvel();
-        if (Math.hypot(v.x, v.z) > 3) widestSlide = Math.max(widestSlide, Math.abs(wrap(vehicle.heading - Math.atan2(v.x, v.z))));
+        const v = test.carVelocity;
+        if (Math.hypot(v.x, v.z) > 3) widestSlide = Math.max(widestSlide, Math.abs(wrap(test.heading - Math.atan2(v.x, v.z))));
       });
-      values[`${trial}.turned`] = r3(wrap(vehicle.heading - from) * leftSign);
+      values[`${trial}.turned`] = r3(wrap(test.heading - from) * leftSign);
       checkPadEnd(pad, trial);
       return r3(widestSlide);
     };
@@ -1528,7 +1510,7 @@ function installProbe() {
 
   probe.colliders = () => {
     scene.updateMatrixWorld(true);
-    return game.physics.getColliderDebugData().map((collider) => {
+    return test.colliders().map((collider) => {
       const box = boxOfCollider(collider);
       const visualObject = collider.visualName ? scene.getObjectByName(collider.visualName) : null;
       const visualBox = visualObject && visibleInScene(visualObject) ? treeBox(visualObject) : null;
@@ -1562,35 +1544,24 @@ function installProbe() {
 
   // ---- drawing ----
 
-  const aim = (pose) => {
-    game.camera.position.set(pose.from[0], pose.from[1], pose.from[2]);
-    game.camera.fov = pose.fov || 50;
-    game.camera.updateProjectionMatrix();
-    game.camera.lookAt(pose.at[0], pose.at[1], pose.at[2]);
-    game.camera.updateMatrixWorld(true);
-  };
+  const aim = (pose) => test.aim(pose);
 
   const poseFor = (name) => {
     if (name === 'overview') return { from: [0.01, 330, 0], at: [0, 0, 0], fov: 60 };
     if (name === 'spawn') {
-      const p = vehicle.position;
+      const p = test.carPosition;
       return { from: [p.x - 4, p.y + 5, p.z - 13], at: [p.x + 2, p.y + 1.5, p.z + 8], fov: 58 };
     }
     if (name === 'car') {
-      const p = vehicle.position;
+      const p = test.carPosition;
       return { from: [p.x + 5, p.y + 3, p.z - 7], at: [p.x, p.y + 0.4, p.z], fov: 50 };
     }
-    const pose = world.getPresentationPose(name.replace('zone:', ''));
-    return { from: pose.position.toArray(), at: pose.target.toArray(), fov: pose.fov };
+    return test.presentationPose(name.replace('zone:', ''));
   };
 
   const grab = () => {
-    // With bloom on, one frame is several passes. The counts are added up over all of them; left to reset
-    // themselves they would show only the last pass, which is a single full-screen rectangle.
-    game.renderer.info.autoReset = false;
-    game.renderer.info.reset();
-    probe.draw();
-    const gl = game.renderer.getContext();
+    test.render({ count: true });
+    const gl = test.renderer.getContext();
     const width = gl.drawingBufferWidth;
     const height = gl.drawingBufferHeight;
     const pixels = new Uint8Array(width * height * 4);
@@ -1602,7 +1573,7 @@ function installProbe() {
         samples.push((pixels[offset] << 16) | (pixels[offset + 1] << 8) | pixels[offset + 2]);
       }
     }
-    return { samples, calls: game.renderer.info.render.calls, triangles: game.renderer.info.render.triangles };
+    return { samples, ...test.renderStats };
   };
 
   probe.parts = (parts) => {
@@ -1625,7 +1596,7 @@ function installProbe() {
     });
   };
 
-  const poseNames = () => ['spawn', 'overview', ...world.zones.map((zone) => `zone:${zone.id}`)];
+  const poseNames = () => ['spawn', 'overview', ...test.zones().map((zone) => `zone:${zone.id}`)];
 
   probe.frames = () => {
     const result = {};
@@ -1641,8 +1612,8 @@ function installProbe() {
     const result = {};
     for (const name of poseNames()) {
       aim(poseFor(name));
-      probe.draw();
-      result[name.replace('zone:', '')] = game.renderer.domElement.toDataURL('image/png');
+      test.render();
+      result[name.replace('zone:', '')] = test.canvas.toDataURL('image/png');
     }
     return result;
   };
@@ -1657,7 +1628,7 @@ function installProbe() {
     scene.traverse((object) => {
       if (!object.isMesh || !object.geometry?.attributes.position || !visibleInScene(object)) return;
       for (let node = object; node; node = node.parent) {
-        if (node === vehicle.group || node.name === 'roads') return;
+        if (node === test.carGroup || node.name === 'roads') return;
         // The car's own dust and smoke and the dark patch it lays on the ground under itself, and the sky's clouds.
         // Grass blades and the pools of lamplight are drawn on the ground but are not things standing on it.
         if (/^(DEBUG_|VehicleFX_|VehicleContactShadow|Atmosphere_|Cloud_|Cinematic|grass$|lamp_pools$)/.test(node.name)) return;
@@ -1793,10 +1764,10 @@ function installProbe() {
 
   probe.zones = () => {
     hold([]);
-    world.circuit.active = false;
+    test.setCircuitActive(false);
     const panel = document.getElementById('panel');
-    return world.zones.map((zone) => {
-      game.ui.openZone(zone);
+    return test.zones().map((zone, index) => {
+      test.openStop(index);
       const opened = !panel.hidden;
       const entry = {
         id: zone.id,
@@ -1814,18 +1785,16 @@ function installProbe() {
         })),
         buttons: [...document.querySelectorAll('#panel-actions button')].map((item) => item.textContent)
       };
-      game.ui.closePanel();
-      world.circuit.active = false;
+      test.closePanel();
+      test.setCircuitActive(false);
       return entry;
     });
   };
 
-  // The UI awards achievements on this instance when it opens a stop.
+  // Read the save independently of the achievements the UI awarded.
   probe.achievements = (key) => {
-    const achievements = game.ui.achievements;
     return {
-      defined: achievements.definitions.map((item) => item.id),
-      unlocked: [...achievements.unlocked],
+      ...test.achievements(),
       saved: localStorage.getItem(key)
     };
   };
@@ -1833,6 +1802,9 @@ function installProbe() {
   // ---- breaking the page on purpose, for --prove ----
 
   probe.breakPage = (name) => {
+    const game = window.__portfolioDrive.game;
+    const world = game.world;
+    const vehicle = game.vehicle;
     if (name === 'no-fcc') {
       const fcc = scene.getObjectByName('VIS_Landmark_education');
       fcc.parent.remove(fcc);
