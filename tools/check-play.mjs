@@ -26,6 +26,8 @@ import { createServer } from 'node:http';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { readIslandSources } from '../play-assets/tools/check-island-sources.mjs';
+import { worldZones } from '../play-src/src/world/worldData.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const toolsRoot = resolve(repoRoot, '.claude-tools');
@@ -150,6 +152,21 @@ const UNPROVED = [
 
 const faultRules = new Set(Object.values(FAULTS).map(({ rule }) => rule));
 
+// Blender records which zones have a built stop. A zone on its own need not have anything to draw.
+let keptStops;
+try {
+  const { record } = readIslandSources();
+  keptStops = record.stops.map((id) => {
+    const zone = worldZones.find((zone) => zone.id === id);
+    if (!zone) throw new Error(`The recorded stop ${id} is not a zone in worldData.js.`);
+    return { name: `stop_${id}`, what: `the ${zone.name} stop`, pose: `zone:${id}` };
+  });
+} catch (error) {
+  console.error(`Cannot list the built stops, so nothing was checked:\n${error.message}`);
+  console.error('Rebuild the island with Blender: PLAY_ASSETS_BLENDER=1 npm run play:assets');
+  process.exit(2);
+}
+
 // The kept parts of the world, by the name the page gives them. Each must exist, be visible, hold triangles,
 // and change the picture when it is hidden.
 const KEPT_PARTS = [
@@ -158,15 +175,7 @@ const KEPT_PARTS = [
   { name: 'sea', what: 'the sea', pose: 'overview' },
   { name: 'MedievalIslandSkyDome', what: 'the sky', pose: 'spawn' },
   { name: 'Vehicle', what: 'the car', pose: 'car' },
-  { name: 'stop_contact', what: 'the Contact stop', pose: 'zone:contact' },
-  { name: 'stop_potato', what: 'the Potato Farm stop', pose: 'zone:potato' },
-  { name: 'stop_circuit', what: 'the Circuit stop', pose: 'zone:circuit' },
-  { name: 'stop_todo', what: 'the Never-Ending List stop', pose: 'zone:todo' },
-  { name: 'stop_projects', what: 'the Projects stop', pose: 'zone:projects' },
-  { name: 'stop_security', what: 'the Security stop', pose: 'zone:security' },
-  { name: 'stop_career', what: 'the Career stop', pose: 'zone:career' },
-  { name: 'stop_awards', what: 'the Awards stop', pose: 'zone:awards' },
-  { name: 'stop_education', what: 'the grounds of the university', pose: 'zone:education' },
+  ...keptStops,
   { name: 'VIS_Landmark_education', what: 'the FCC building', pose: 'zone:education' },
   { name: 'scenery', what: 'the trees, palms and rocks', pose: 'overview' }
 ];

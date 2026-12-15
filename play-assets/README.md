@@ -21,4 +21,6 @@ By default, the asset builder reuses the committed GLB files so normal validatio
 
 Set `PLAY_ASSETS_BLENDER=1` to regenerate the models with Blender. The builder checks `BLENDER`, the local portable Blender path at `C:\Tools\blender-4.5.0-windows-x64\blender.exe`, and then `blender` on `PATH`.
 
+`island.glb` records the Python sources and layout it was built from. The tests fail when a source or the layout no longer matches. Rebuild with Blender using `PLAY_ASSETS_BLENDER=1 npm run play:assets` and commit the rebuilt `island.glb` with the sources.
+
 The page loads three model files: `sabre-turbo.glb` for the car, `runtime-props.glb` for the FCC/S-block building, and `island.glb` for the ground, roads, lamps, the built stops and the scenery.

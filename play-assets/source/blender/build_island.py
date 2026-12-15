@@ -26,10 +26,12 @@
 # A worn ground: nearness to a road, a stop's laid ground, the path across the island, the lagoon's muddy margin.
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import sys
+from pathlib import Path
 
 import bpy
 import numpy as np
@@ -73,10 +75,32 @@ SEA_FLOOR_Y = -3.4
 ROAD_SAMPLE_STEP = 1.5
 
 
+def python_sources():
+    """Hash the script and the Python modules the build loaded from beside it, including indirect imports."""
+    script = Path(__file__).resolve()
+    paths = {script}
+    for module in tuple(sys.modules.values()):
+        filename = getattr(module, "__file__", None)
+        if not isinstance(filename, str) or not filename.endswith(".py"):
+            continue
+        # A module may live anywhere, and a link beside the script may lead outside its folder.
+        path = Path(filename).resolve()
+        if path.parent == script.parent and path.suffix == ".py":
+            paths.add(path)
+
+    hashes = {}
+    for path in sorted(paths, key=lambda path: path.name):
+        # Git may check out the same file with CRLF or LF. Keep every other character, including a lone CR.
+        text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        hashes[path.name] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return hashes
+
+
 def main():
     args = parse_args()
-    with open(args.layout, "r", encoding="utf-8") as handle:
-        layout = json.load(handle)
+    # Hash the bytes Blender actually reads, not a layout written back out after the stops widen their plots.
+    layout_bytes = Path(args.layout).read_bytes()
+    layout = json.loads(layout_bytes.decode("utf-8"))
 
     reset_scene()
     roads = [prepare_road(road) for road in layout["roads"]]
@@ -104,6 +128,13 @@ def main():
     for site in sites:
         build_stop(site, roads, sampler)
     build_scenery(Surveyor(layout, roads, sites, sampler), sampler)
+
+    # Wait for the last builder to finish importing. The sites are in build order, not STOP_BUILDERS order.
+    ground["build_sources"] = json.dumps({
+        "layout": hashlib.sha256(layout_bytes).hexdigest(),
+        "python": python_sources(),
+        "stops": [site["id"] for site in sites],
+    }, separators=(",", ":"))
 
     export(args.output)
     if args.blend:
