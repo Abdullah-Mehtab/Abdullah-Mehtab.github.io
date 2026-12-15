@@ -1,0 +1,22 @@
+{
+  "measuredOn": "2026-12-15",
+  "values": {
+    "steer.turned": 0.262,
+    "launch.speedAt1s": 36.152,
+    "launch.speedAt2s": 51.935,
+    "launch.speedAt3s": 57.894,
+    "brake.stoppedAfterFrames": 249,
+    "brake.distance": 96.081,
+    "boost.speedAt1s": 74.412,
+    "boost.speedAt2s": 104.16,
+    "boost.speedAt3s": 106.295,
+    "burnout.burnoutFrames": 72,
+    "burnout.maxSpeedWhileHeld": 1.439,
+    "burnout.maxNoseLift": 0.21,
+    "jump.rise": 0.834,
+    "jump.landedAfterFrames": 36,
+    "handbrake.steering.turned": 0.324,
+    "handbrake.withHandbrake.turned": 1.101,
+    "handbrake.withHandbrake.widestSlide": 0.795
+  }
+}

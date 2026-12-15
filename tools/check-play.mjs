@@ -8,6 +8,8 @@
 //   node tools/check-play.mjs --pictures         with --snapshot: also save a picture from each camera pose
 //   node tools/check-play.mjs --fault <name>     break the page in one named way and run the checks
 //   node tools/check-play.mjs --prove            check the clean page and require each fault to trip its named rule
+//   node tools/check-play.mjs --source --record-car-reference
+//                                               record the pad readings if all other checks pass
 //
 // Every failure starts with its rule id in square brackets. Before building or looking for a browser, the
 // script checks that every rule belongs to FAULTS or UNPROVED, never both. A bookkeeping error exits 2.
@@ -31,6 +33,8 @@ const args = process.argv.slice(2);
 const snapshotName = readFlagValue('--snapshot');
 const wantPictures = args.includes('--pictures');
 const fault = readFlagValue('--fault');
+const recordCarReference = args.includes('--record-car-reference');
+const carReferenceFile = resolve(repoRoot, 'tools', 'play-car-reference.json');
 // With --source the page under test is a fresh build of play-src/, not the committed play/ folder. The committed
 // folder is what visitors get, and it may deliberately lag behind the source while the world is being rebuilt.
 const fromSource = args.includes('--source');
@@ -55,6 +59,23 @@ const MOST_DRAW_CALLS_IN_A_VIEW = 382;
 // Anything lower than this over a road is in the way of the car, which is about 1.5 m tall.
 const ROAD_CLEAR_HEIGHT = 2.5;
 
+// These bands absorb rounding differences between machines. They are narrow enough that a car with a
+// tenth less engine fails. Counts of frames have their own band because they move in whole steps.
+const CAR_RELATIVE_TOLERANCE = 0.03;
+const CAR_ABSOLUTE_TOLERANCE = 0.03;
+const CAR_FRAME_TOLERANCE = 3;
+
+// Both sides must supply every reading. Two equally incomplete sets of readings are not a match.
+const CAR_MEASUREMENTS = [
+  'steer.turned',
+  'launch.speedAt1s', 'launch.speedAt2s', 'launch.speedAt3s',
+  'brake.stoppedAfterFrames', 'brake.distance',
+  'boost.speedAt1s', 'boost.speedAt2s', 'boost.speedAt3s',
+  'burnout.burnoutFrames', 'burnout.maxSpeedWhileHeld', 'burnout.maxNoseLift',
+  'jump.rise', 'jump.landedAfterFrames',
+  'handbrake.steering.turned', 'handbrake.withHandbrake.turned', 'handbrake.withHandbrake.widestSlide'
+];
+
 // Each fault must trip the named rule with these words in its message.
 const FAULTS = {
   // A model the page cannot fetch stops it booting, so the rule that fires is the one that waits for the page,
@@ -70,6 +91,10 @@ const FAULTS = {
   'outside-request': { rule: 'test-requests-stay-local', words: 'POST https://example.com/collect' },
   'no-steering': { rule: 'car-steering', words: 'steering does nothing' },
   'stuck-in-first': { rule: 'car-launch-speed', words: 'From rest the car reached' },
+  'engine-ten-percent-weaker': { rule: 'car-matches-reference', words: 'The car differs from its reference' },
+  'no-car-reference': { rule: 'car-reference-found', words: 'The car reference is missing or invalid' },
+  'pad-too-short': { rule: 'car-pad-ready', words: 'The car left the pad' },
+  'pad-on-axis': { rule: 'car-pad-ready', words: 'side impulse was exactly zero on every wheel' },
   'boost-applies-burnout-hold': { rule: 'car-boost-speed', words: 'boost adds nothing' },
   'brake-creep': { rule: 'car-braking', words: 'The brake did not stop the car' },
   'no-burnout': { rule: 'car-burnout', words: 'a burnout holds the car near still' },
@@ -153,6 +178,10 @@ try {
   process.exit(2);
 }
 
+if (recordCarReference && args.includes('--fault')) {
+  console.error('Cannot record the car reference with --fault. Remove --fault and run npm run record:play-car.');
+  process.exit(2);
+}
 if (args.includes('--fault') && (!fault || !Object.hasOwn(FAULTS, fault))) {
   console.error(`Unknown fault "${fault || ''}". Choose one of: ${Object.keys(FAULTS).join(', ')}`);
   process.exit(2);
@@ -161,6 +190,7 @@ if (args.includes('--prove')) {
   process.exit(proveChecksFail());
 }
 
+const carReference = await readCarReference();
 const chromePath = findTestBrowser();
 if (fromSource && !process.env.PLAY_CHECK_BUILT) buildSource();
 const playDir = fromSource ? sourceBuildDir : resolve(repoRoot, 'play');
@@ -192,6 +222,20 @@ try {
 }
 
 if (snapshotDir && measured?.ready) await saveSnapshot(snapshotDir, measured);
+
+// Wait for every check, including the visit with analytics left on, before replacing a reference.
+if (recordCarReference) {
+  const onlyReferenceFailures = failures.every((line) =>
+    line.startsWith('[car-reference-found] ') || line.startsWith('[car-matches-reference] ')
+  );
+  if (measured?.ready && onlyReferenceFailures && !carValuesProblem(measured.carPad?.values)) {
+    await writeCarReference(measured.carPad.values);
+    // Recording resolves only the missing or different reference, never a failure elsewhere.
+    failures.length = 0;
+  } else {
+    console.error('The car reference was not written. Fix the other failures and run npm run record:play-car again.');
+  }
+}
 
 for (const note of notes) console.log(`note: ${note}`);
 if (failures.length) {
@@ -237,6 +281,48 @@ function checkRules(source) {
     }
   }
   if (problems.length) throw new Error(problems.join('\n'));
+}
+
+function carValuesProblem(values) {
+  if (!values || typeof values !== 'object' || Array.isArray(values)) return 'no set of readings';
+  const bad = CAR_MEASUREMENTS.filter((name) => {
+    if (!Object.hasOwn(values, name)) return true;
+    const value = values[name];
+    // Only a stop or a landing can time out. A missing speed or angle must not become a null reading.
+    if (value === null) return name !== 'brake.stoppedAfterFrames' && name !== 'jump.landedAfterFrames';
+    if (name.endsWith('Frames')) return !Number.isSafeInteger(value) || value < 0;
+    return !Number.isFinite(value);
+  });
+  if (bad.length) return `missing or invalid readings: ${bad.join(', ')}`;
+  const extra = Object.keys(values).filter((name) => !CAR_MEASUREMENTS.includes(name));
+  return extra.length ? `unknown readings: ${extra.join(', ')}` : null;
+}
+
+async function readCarReference() {
+  if (fault === 'no-car-reference') return { problem: 'file not found' };
+  let reference;
+  try {
+    reference = JSON.parse(await readFile(carReferenceFile, 'utf8'));
+  } catch (error) {
+    return { problem: error.message };
+  }
+  const date = reference?.measuredOn;
+  const validDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+    && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+  const values = reference?.values;
+  // Keep the readable values even if the date or another reading is wrong, so they can still be compared.
+  return { values, problem: validDate ? carValuesProblem(values) : 'missing or invalid measuredOn date' };
+}
+
+async function writeCarReference(values) {
+  const reference = { measuredOn: new Date().toISOString().slice(0, 10), values };
+  await writeFile(carReferenceFile, `${JSON.stringify(reference, null, 2)}\n`);
+  console.log('Recorded tools/play-car-reference.json. Previous and recorded values:');
+  for (const name of CAR_MEASUREMENTS) {
+    const previous = carReference.values?.[name];
+    console.log(`  ${name}: ${previous === undefined ? '(missing)' : JSON.stringify(previous)} -> ${values[name]}`);
+  }
+  console.log('Review and commit tools/play-car-reference.json.');
 }
 
 async function measurePage({ analyticsOff, loadOnly = false }) {
@@ -318,6 +404,9 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
     result.onRoads = await page.evaluate(() => window.__playCheck.onRoads());
     result.notSolid = await page.evaluate(() => window.__playCheck.notSolid());
     result.car = await page.evaluate(() => window.__playCheck.car());
+    // The snapshot repeats the island trials, but a reference reading is taken only once per page load.
+    result.carPad = await page.evaluate(() => window.__playCheck.carPad())
+      .catch((error) => ({ error: error.message }));
     result.zones = await page.evaluate(() => window.__playCheck.zones());
     if (snapshotDir) result.carAgain = await page.evaluate(() => window.__playCheck.car());
     if (snapshotDir && wantPictures) result.pictures = await page.evaluate(() => window.__playCheck.pictures());
@@ -327,6 +416,40 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
     await page.close();
   }
   return result;
+}
+
+function judgeCarPad(pad) {
+  if (carReference.problem) {
+    fail('car-reference-found', `The car reference is missing or invalid in tools/play-car-reference.json: ${carReference.problem}. Restore the file or run npm run record:play-car and commit it.`);
+  }
+  const problem = pad?.error || carValuesProblem(pad?.values);
+  if (problem) {
+    fail('car-pad-ready', `The car pad could not give a complete set of readings: ${problem}. Check the pad and the car placement before measuring again.`);
+    return;
+  }
+
+  const differences = [];
+  for (const name of CAR_MEASUREMENTS) {
+    const expected = carReference.values?.[name];
+    const actual = pad.values[name];
+    // A missing or malformed entry already fails car-reference-found. Compare every readable pair.
+    if (expected !== null && !Number.isFinite(expected)) continue;
+    let matches;
+    if (expected === null || actual === null) {
+      matches = expected === actual;
+    } else {
+      const band = name.endsWith('Frames')
+        ? CAR_FRAME_TOLERANCE
+        : Math.max(CAR_ABSOLUTE_TOLERANCE, Math.abs(expected) * CAR_RELATIVE_TOLERANCE);
+      // Subtracting two decimal readings can put an exact boundary a fraction of a machine step outside it.
+      const roundoff = Number.EPSILON * Math.max(1, Math.abs(expected), Math.abs(actual));
+      matches = Math.abs(actual - expected) <= band + roundoff;
+    }
+    if (!matches) differences.push(`${name}: reference ${expected}, measured ${actual}`);
+  }
+  if (differences.length) {
+    fail('car-matches-reference', `The car differs from its reference: ${differences.join('; ')}. Check the car. If it was changed on purpose, record the reference again with npm run record:play-car and commit the new tools/play-car-reference.json.`);
+  }
 }
 
 function judge(result) {
@@ -384,6 +507,7 @@ function judge(result) {
   }
 
   // The car.
+  judgeCarPad(result.carPad);
   const car = result.car;
   if (car.steer.turned < 0.05) fail('car-steering', `Steering left for half a second turned the car ${car.steer.turned.toFixed(3)} rad; steering does nothing.`);
   if (car.launch.speedAt3s < 15) fail('car-launch-speed', `From rest the car reached ${car.launch.speedAt3s} m/s in 3 s; it should pass 15.`);
@@ -579,6 +703,24 @@ function installProbe() {
 
   const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
 
+  // On a flat pad along a world axis, Rapier left the wheels' grip unlimited whenever their side impulse
+  // was exactly zero, as measured. Keep the heading in radians away from multiples of a right angle.
+  const CAR_PAD_HEADING = -0.5643;
+  const CAR_PAD_ZERO_IMPULSE_FRAMES = 5;
+  let padHeading = CAR_PAD_HEADING;
+  let padHalfLength = 160;
+  const padHalfWidth = 15;
+
+  const placeCarPad = () => {
+    const ground = scene.getObjectByName('ground');
+    const box = ground && treeBox(ground);
+    if (!box || !box.every(Number.isFinite)) throw new Error('The island has no usable ground bounds');
+    const middleX = (box[0] + box[3]) / 2;
+    const middleZ = (box[2] + box[5]) / 2;
+    const heading = padHeading;
+    return { x: middleX, z: middleZ, top: box[4] + 60, heading, dx: Math.sin(heading), dz: Math.cos(heading) };
+  };
+
   // The straight-line trials need a straight road with nothing in the way. The longest one is found from the
   // roads themselves: the stretch whose direction changes least over 170 m.
   const straight = (() => {
@@ -608,6 +750,32 @@ function installProbe() {
     vehicle.controller.throttle = 0;
     game.physics.accumulator = 0;
     probe.step(90);
+  };
+
+  const startOnPad = (pad) => {
+    hold([]);
+    game.input.pressed.clear();
+    world.circuit.active = false;
+    // Leave 20 m of pad behind the car.
+    const back = padHalfLength - 20;
+    vehicle.respawn({ x: pad.x - back * pad.dx, y: pad.top + 1.05, z: pad.z - back * pad.dz }, pad.heading);
+    vehicle.controller.steering = 0;
+    vehicle.controller.throttle = 0;
+    game.physics.accumulator = 0;
+    probe.step(90);
+  };
+
+  const checkPadEnd = (pad, trial) => {
+    const position = vehicle.body.translation();
+    const x = position.x - pad.x;
+    const z = position.z - pad.z;
+    const height = position.y - pad.top;
+    // Project onto the box's own axes. Its world bounds also contain ground outside a rotated pad.
+    const along = x * pad.dx + z * pad.dz;
+    const across = x * pad.dz - z * pad.dx;
+    if (!(height >= 0 && height <= 3 && Math.abs(along) <= padHalfLength && Math.abs(across) <= padHalfWidth)) {
+      throw new Error(`The car left the pad during ${trial}: height ${r3(height)} m, along ${r3(along)} m, across ${r3(across)} m`);
+    }
   };
 
   probe.car = () => {
@@ -903,6 +1071,174 @@ function installProbe() {
     world.circuit.active = false;
     result.trace = trace;
     return result;
+  };
+
+  probe.carPad = () => {
+    const pad = placeCarPad();
+    const physics = game.physics.world;
+    const RAPIER = game.physics.RAPIER;
+    const getSurfaceInfo = world.getSurfaceInfo;
+    const depthAt = world.island.depthAt;
+    const surfaceState = world.surfaceState;
+    const step = probe.step;
+    // This box belongs to the trial, not to the island or its list of colliders to audit.
+    const body = physics.createRigidBody(RAPIER.RigidBodyDesc.fixed()
+      .setTranslation(pad.x, pad.top - 0.5, pad.z)
+      .setRotation({ x: 0, y: Math.sin(pad.heading / 2), z: 0, w: Math.cos(pad.heading / 2) }));
+    try {
+      physics.createCollider(RAPIER.ColliderDesc.cuboid(padHalfWidth, 0.5, padHalfLength)
+        .setFriction(0.85).setRestitution(0.05), body);
+      // Ask the road itself for its grip, drive and speed factors. The lookup also sets surfaceState.
+      const road = world.getSurfaceInfo({ x: straight.x, z: straight.z });
+      if (road?.id !== 'road' || !world.surfaceState.onRoad) {
+        return { error: 'The straight road did not supply a road surface for the pad' };
+      }
+      // The road's own kind is set aside: an avenue grips 3 percent better than a street, and which kind of road
+      // the straight happens to be is the island's choice, not the car's. Every factor is held at a plain road's 1.
+      const plainRoad = { ...road, forwardGrip: 1, sideGrip: 1, engineFactor: 1, topSpeedFactor: 1, drag: 1, roughnessFeedback: 0 };
+      world.getSurfaceInfo = () => plainRoad;
+      // The game reads water depth from x and z alone, so it would treat a car high above the sea as in the water.
+      world.island.depthAt = () => -1;
+      return { values: driveOnPad(pad, step) };
+    } finally {
+      probe.step = step;
+      world.getSurfaceInfo = getSurfaceInfo;
+      world.island.depthAt = depthAt;
+      world.surfaceState = surfaceState;
+      physics.removeRigidBody(body);
+      hold([]);
+    }
+  };
+
+  const driveOnPad = (pad, step) => {
+    const values = {};
+    let currentTrial;
+    let frame = 0;
+    let zeroFrames = 0;
+    const beginTrial = (trial) => {
+      currentTrial = trial;
+      frame = 0;
+    };
+
+    // Check every frame, including those spent at rest before the driver presses a key.
+    probe.step = (count, each) => step(count, (index) => {
+      frame += 1;
+      const wheels = vehicle.controller.controller;
+      let contacts = 0;
+      let allZero = true;
+      for (let i = 0; i < 4; i += 1) {
+        const impulse = wheels.wheelSideImpulse(i);
+        if (wheels.wheelIsInContact(i)) {
+          contacts += 1;
+          if (impulse !== 0) allZero = false;
+        }
+      }
+      zeroFrames = contacts >= 2 && allZero ? zeroFrames + 1 : 0;
+      if (zeroFrames === CAR_PAD_ZERO_IMPULSE_FRAMES) {
+        throw new Error(`During ${currentTrial} at frame ${frame}, side impulse was exactly zero on every wheel in contact for ${zeroFrames} frames in a row`);
+      }
+      if (each) return each(index);
+    });
+
+    beginTrial('steering');
+    startOnPad(pad);
+    hold(['forward']);
+    probe.step(60);
+    const before = vehicle.heading;
+    hold(['forward', 'left']);
+    probe.step(30);
+    const turned = wrap(vehicle.heading - before);
+    const leftSign = Math.sign(turned) || 1;
+    values['steer.turned'] = r3(Math.abs(turned));
+    checkPadEnd(pad, 'steering');
+
+    const speeds = (trial, keys) => {
+      beginTrial(trial);
+      startOnPad(pad);
+      hold(keys);
+      probe.step(180, (index) => {
+        if ((index + 1) % 60 === 0) values[`${trial}.speedAt${(index + 1) / 60}s`] = state().speed;
+      });
+      checkPadEnd(pad, trial);
+    };
+    speeds('launch', ['forward']);
+
+    // Braking begins on the very next frame, at the speed the launch actually reached.
+    beginTrial('braking');
+    const brakeFrom = state();
+    hold(['brake']);
+    let stoppedAfter = null;
+    probe.step(300, (index) => {
+      if (state().speed < 0.5) { stoppedAfter = index + 1; return false; }
+      return true;
+    });
+    const brakeEnd = state();
+    values['brake.stoppedAfterFrames'] = stoppedAfter;
+    values['brake.distance'] = r3(Math.hypot(brakeEnd.x - brakeFrom.x, brakeEnd.z - brakeFrom.z));
+    checkPadEnd(pad, 'braking');
+
+    speeds('boost', ['forward', 'boost']);
+
+    beginTrial('burnout');
+    startOnPad(pad);
+    hold(['forward', 'backward']);
+    let burnoutFrames = 0;
+    let maxHeld = 0;
+    probe.step(72, () => {
+      const now = state();
+      if (now.burnout) burnoutFrames += 1;
+      maxHeld = Math.max(maxHeld, now.speed);
+    });
+    values['burnout.burnoutFrames'] = burnoutFrames;
+    values['burnout.maxSpeedWhileHeld'] = r3(maxHeld);
+    checkPadEnd(pad, 'burnout');
+    beginTrial('wheelie');
+    hold(['forward']);
+    let maxNose = -1;
+    probe.step(90, () => { maxNose = Math.max(maxNose, state().nose); });
+    values['burnout.maxNoseLift'] = r3(maxNose);
+    checkPadEnd(pad, 'wheelie');
+
+    beginTrial('jump');
+    startOnPad(pad);
+    hold(['forward']);
+    probe.step(90);
+    // Measure the rise from the car's running height, not the clearance it already has above the pad.
+    const ground = state().y;
+    game.input.pressed.add('jump');
+    let top = ground;
+    let left = false;
+    let landedAfter = null;
+    probe.step(180, (index) => {
+      const now = state();
+      top = Math.max(top, now.y);
+      if (now.wheels < 2) left = true;
+      if (left && now.wheels >= 2) { landedAfter = index + 1; return false; }
+      return true;
+    });
+    values['jump.rise'] = r3(top - ground);
+    values['jump.landedAfterFrames'] = landedAfter;
+    checkPadEnd(pad, 'jump');
+
+    const turnFor = (trial, keys) => {
+      beginTrial(trial);
+      startOnPad(pad);
+      hold(['forward']);
+      probe.step(120);
+      const from = vehicle.heading;
+      let widestSlide = 0;
+      hold(keys);
+      probe.step(40, () => {
+        const v = vehicle.body.linvel();
+        if (Math.hypot(v.x, v.z) > 3) widestSlide = Math.max(widestSlide, Math.abs(wrap(vehicle.heading - Math.atan2(v.x, v.z))));
+      });
+      values[`${trial}.turned`] = r3(wrap(vehicle.heading - from) * leftSign);
+      checkPadEnd(pad, trial);
+      return r3(widestSlide);
+    };
+    turnFor('handbrake.steering', ['forward', 'left']);
+    values['handbrake.withHandbrake.widestSlide'] = turnFor('handbrake.withHandbrake', ['forward', 'left', 'handbrake']);
+    return values;
   };
 
   // ---- the scene ----
@@ -1383,6 +1719,14 @@ function installProbe() {
       const wheels = vehicle.controller.controller;
       const steer = wheels.setWheelSteering.bind(wheels);
       wheels.setWheelSteering = (index) => steer(index, 0);
+    }
+    if (name === 'pad-too-short') padHalfLength = 20;
+    if (name === 'pad-on-axis') padHeading = 0;
+    if (name === 'engine-ten-percent-weaker') {
+      // Keep the gearing and speed limits, but deliver only nine tenths of every force asked of a wheel.
+      const wheels = vehicle.controller.controller;
+      const drive = wheels.setWheelEngineForce.bind(wheels);
+      wheels.setWheelEngineForce = (index, force) => drive(index, force * 0.9);
     }
     if (name === 'stuck-in-first') {
       // A gearbox stuck in first cuts engine power at 10 m/s instead of changing up.
