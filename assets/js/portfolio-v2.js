@@ -110,6 +110,7 @@
       const href = (link.getAttribute("href") || "").toLowerCase();
       if (href === file || (file === "" && href === "index.html")) {
         link.classList.add("active");
+        link.setAttribute("aria-current", "page");
       }
     });
   }

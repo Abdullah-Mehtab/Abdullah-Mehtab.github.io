@@ -180,7 +180,7 @@
 
     if (!result.comments.length) {
       list.innerHTML = result.warning
-        ? '<div class="comment-item"><p>Comments are not loading. That is a connection problem, not an empty thread.</p></div>'
+        ? '<div class="comment-item"><p>Comments are not loading. That is a connection problem, not an empty thread. Reload the page to try again.</p></div>'
         : '<div class="comment-item"><p>No comments yet. Suspiciously quiet.</p></div>';
       return;
     }
@@ -255,7 +255,7 @@
           : result.message;
         loadComments(key).then((loaded) => render(root, loaded));
       } catch (error) {
-        status.textContent = "Comment did not send. The server is not reachable right now, so nothing was saved.";
+        status.textContent = "Comment did not send. The server is not reachable right now, so nothing was saved. Your text is still in the box: try again in a minute.";
       }
     });
   }

@@ -780,8 +780,36 @@ body[data-theme="cassie"] {
 }
 
 html {
-  scroll-behavior: smooth;
   scroll-padding-top: 82px;
+}
+
+/* Smooth scrolling follows the Motion setting once the page script has applied it. Until then,
+   and if the script never runs, it follows the visitor's system preference. */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+html:has(body[data-motion="full"]),
+html:has(body[data-motion="calm"]) {
+  scroll-behavior: smooth;
+}
+
+html:has(body[data-motion="off"]) {
+  scroll-behavior: auto;
+}
+
+/* The same fallback for animation: a visitor who asked their system for less motion gets it
+   before the page script has set data-motion, and still gets it if the script fails. */
+@media (prefers-reduced-motion: reduce) {
+  body:not([data-motion]) *,
+  body:not([data-motion]) *::before,
+  body:not([data-motion]) *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
 }
 
 body.portfolio-v2 {
@@ -2455,8 +2483,16 @@ select:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--amber) 78%, white);
+  /* Tinted with the theme's text colour, not white: on a light theme white washes the ring out
+     against the page, and the text colour is the one value every theme keeps readable there. */
+  outline: 3px solid color-mix(in srgb, var(--amber) 78%, var(--text));
   outline-offset: 3px;
+}
+
+/* At the top of the page the header has its own bar, pale in some themes and clear in others.
+   The bar's own text colour is the only one sure to show against it. */
+.site-header:not(.is-scrolled) :focus-visible {
+  outline-color: var(--nav-top-text);
 }
 
 .mobile-nav {
@@ -2504,10 +2540,6 @@ body[data-motion="calm"] .lite-video::before {
 .loop-wrapper.is-animation-paused *,
 body[data-motion="calm"] .loop-wrapper:not(:hover) * {
   animation-play-state: paused !important;
-}
-
-body[data-motion="off"] {
-  scroll-behavior: auto;
 }
 
 body[data-motion="off"] *,
@@ -3757,6 +3789,7 @@ html:has(.video-dialog[open]) {
   margin-inline: auto;
   font-size: clamp(1.75rem, 3.8vw, 3rem);
   line-height: 1.05;
+  text-wrap: balance;
 }
 
 .case-hero {
@@ -4693,7 +4726,8 @@ body[data-cursor="reticle"] .cursor-reticle {
 
 .skip-link:focus {
   top: 12px;
-  outline: 2px solid var(--cyan);
+  /* It lands on the header's bar at the top of the page, so it takes that bar's text colour. */
+  outline: 2px solid var(--nav-top-text);
   outline-offset: 2px;
 }
 
