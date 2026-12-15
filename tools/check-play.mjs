@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { readIslandSources } from '../play-assets/tools/check-island-sources.mjs';
 import { worldZones } from '../play-src/src/world/worldData.js';
+import { protectedStopIds, protectedLinks, protectedAchievementIds, achievementStorageKey } from './play-protected.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const toolsRoot = resolve(repoRoot, '.claude-tools');
@@ -106,6 +107,10 @@ const FAULTS = {
   'no-jump': { rule: 'car-jump', words: 'jump' },
   'handbrake-locks-yaw': { rule: 'handbrake-turn', words: 'the handbrake must swing the car round further' },
   'dead-link': { rule: 'local-link-exists', words: 'does not exist' },
+  'stop-removed': { rule: 'protected-stop-present', words: 'The game is missing protected stop ids', when: 'before-stops' },
+  'cv-link-removed': { rule: 'protected-link-offered', words: 'The stop panels are missing protected links', when: 'before-stops' },
+  'achievement-renamed': { rule: 'protected-achievement-defined', words: 'The game is missing protected achievement definitions', when: 'before-stops' },
+  'achievements-not-saved': { rule: 'achievements-survive-reload', words: 'The game did not save', when: 'before-driving' },
   'ghost-building': { rule: 'scenery-has-collider', words: 'FAULT_ghost' },
   'grass-forecourt': { rule: 'forecourt-surface', words: 'drives as grass' },
   'slow-forecourt': { rule: 'paved-forecourt-speed', words: 'holds the car to' },
@@ -221,6 +226,12 @@ let measured = null;
 try {
   measured = await measurePage({ analyticsOff: true });
   if (measured.ready) {
+    // The measured page has closed, so it cannot earn anything during the second load.
+    // Read its progress in the same profile before the analytics trial clears storage.
+    const reload = await measurePage({ analyticsOff: true, readProgress: true })
+      .catch((error) => ({ ready: false, error: error.message, outsideRequests: [] }));
+    judgeProtected(measured, reload);
+
     // A local copy of the page must not report a visit even when nothing switches its analytics off.
     const open = await measurePage({ analyticsOff: false, loadOnly: true });
     measured.withoutAnalyticsSwitch = { outsideRequests: open.outsideRequests };
@@ -337,10 +348,10 @@ async function writeCarReference(values) {
   console.log('Review and commit tools/play-car-reference.json.');
 }
 
-async function measurePage({ analyticsOff, loadOnly = false }) {
+async function measurePage({ analyticsOff, loadOnly = false, readProgress = false }) {
   const result = { ready: false, outsideRequests: [], consoleErrors: [], pageErrors: [], badResponses: [], modelResponses: {} };
   const page = await browser.newPage();
-  const record = !loadOnly;
+  const record = !loadOnly && !readProgress;
   try {
     await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
     await page.setRequestInterception(true);
@@ -374,13 +385,13 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
       }
     });
     page.on('pageerror', (error) => result.pageErrors.push(String(error.message).slice(0, 300)));
-    await page.evaluateOnNewDocument((off) => {
-      // The profile folder is reused between runs, so saved progress from the last run is cleared first.
-      localStorage.clear();
+    await page.evaluateOnNewDocument((off, keepProgress) => {
+      // The profile folder is reused between runs. Only the visit that reads back progress keeps it.
+      if (!keepProgress) localStorage.clear();
       localStorage.setItem('portfolio-drive-landscape-quality', 'medium');
       localStorage.setItem('portfolio-drive-muted', '1');
       if (off) localStorage.setItem('portfolio-drive-disable-analytics', '1');
-    }, analyticsOff);
+    }, analyticsOff, readProgress);
 
     await page.goto(`${server.base}/play/`, { waitUntil: 'domcontentloaded', timeout: 120000 });
     try {
@@ -393,6 +404,11 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
       if (record) {
         fail('page-loads', `The page did not finish loading in 120 s, so nothing else could be measured. Page errors: ${result.pageErrors.join(' | ') || 'none'}. Console errors: ${result.consoleErrors.join(' | ') || 'none'}. Files not served: ${result.badResponses.join(' | ') || 'none'}.`);
       }
+      return result;
+    }
+    if (readProgress) {
+      // Read what the game restored, not what is still in storage. Do not earn anything on this visit.
+      result.unlocked = await page.evaluate(() => [...window.__portfolioDrive.game.ui.achievements.unlocked]);
       return result;
     }
     if (loadOnly) {
@@ -410,11 +426,18 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
     }
 
     await page.evaluate(installProbe);
+    // Most faults need the game frozen. Saving starts with driving, and the camera trials need the stops intact.
+    const breakPage = async (when) => {
+      if (fault && (FAULTS[fault].when || 'frozen') === when) {
+        await page.evaluate((name) => window.__playCheck.breakPage(name), fault);
+      }
+    };
+    await breakPage('before-driving');
     result.graphics = await page.evaluate(() => window.__playCheck.graphics());
     if (snapshotDir) result.frameTimes = await page.evaluate(() => window.__playCheck.frameTimes(5000));
 
     await page.evaluate(() => window.__playCheck.freeze());
-    if (fault) await page.evaluate((name) => window.__playCheck.breakPage(name), fault);
+    await breakPage('frozen');
 
     result.scene = await page.evaluate(() => window.__playCheck.scene());
     result.colliders = await page.evaluate(() => window.__playCheck.colliders());
@@ -426,7 +449,10 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
     // The snapshot repeats the island trials, but a reference reading is taken only once per page load.
     result.carPad = await page.evaluate(() => window.__playCheck.carPad())
       .catch((error) => ({ error: error.message }));
+    await breakPage('before-stops');
     result.zones = await page.evaluate(() => window.__playCheck.zones());
+    // Read the save before another drive can give the game another chance to write it.
+    result.achievements = await page.evaluate((key) => window.__playCheck.achievements(key), achievementStorageKey);
     if (snapshotDir) result.carAgain = await page.evaluate(() => window.__playCheck.car());
     if (snapshotDir && wantPictures) result.pictures = await page.evaluate(() => window.__playCheck.pictures());
 
@@ -471,6 +497,88 @@ function judgeCarPad(pad) {
   }
 }
 
+function judgeLocalRequests(requests) {
+  for (const request of requests) {
+    fail('test-requests-stay-local', `The page tried to reach a server outside this repository during a test: ${request}`);
+  }
+}
+
+function judgeProtected(result, reload) {
+  const ownerDecision = 'If the owner decided to change this, edit tools/play-protected.mjs in the same commit.';
+  judgeLocalRequests(reload.outsideRequests);
+
+  // The probe opens each member of world.zones, whether or not that stop has a building.
+  const stops = new Set(result.zones.map((zone) => zone.id));
+  const missingStops = protectedStopIds.filter((id) => !stops.has(id));
+  if (!stops.size || missingStops.length) {
+    const problem = stops.size ? 'The game is missing protected stop ids' : 'The game has no zones';
+    fail('protected-stop-present', `${problem}. Restore these stops: ${missingStops.join(', ')}. ${ownerDecision}`);
+  }
+
+  // A link can move to another stop or use different words. It must still appear in an open panel.
+  const offered = new Set(result.zones.filter((zone) => zone.opened)
+    .flatMap((zone) => zone.links.map((link) => link.href)).filter(Boolean));
+  const missingLinks = protectedLinks.filter(({ href }) => !offered.has(href));
+  if (!offered.size || missingLinks.length) {
+    const problem = offered.size ? 'The stop panels are missing protected links' : 'No links were recorded from the stop panels';
+    const links = missingLinks.map(({ label, href }) => `${label} (${href})`);
+    fail('protected-link-offered', `${problem}. Restore these links: ${links.join(', ')}. ${ownerDecision}`);
+  }
+
+  // A saved id must still have a definition even if no stop on the island awards it.
+  const defined = new Set(result.achievements.defined);
+  const missingDefinitions = protectedAchievementIds.filter((id) => !defined.has(id));
+  if (!defined.size || missingDefinitions.length) {
+    const problem = defined.size ? 'The game is missing protected achievement definitions' : 'The game has no achievement definitions';
+    fail('protected-achievement-defined', `${problem}. Restore these achievement ids: ${missingDefinitions.join(', ')}. ${ownerDecision}`);
+  }
+
+  // Check the second visit independently of the save. A failed load cannot stand in for an empty set.
+  if (!reload.ready) {
+    const detail = reload.error ? `: ${reload.error}` : ' within 120 s';
+    fail('achievements-survive-reload', `The second load did not become ready to read achievements${detail}. Restore loading with saved progress. ${ownerDecision}`);
+  }
+
+  // Opening the panels should earn their achievements. Driving alone can leave a nonempty save.
+  const expected = result.zones.map((zone) => zone.achievement).filter(Boolean);
+  const unlocked = new Set(result.achievements.unlocked);
+  const notEarned = expected.filter((id) => !unlocked.has(id));
+  if (!expected.length || notEarned.length === expected.length) {
+    fail('achievements-survive-reload', `Opening the stop panels earned no stop achievements. Restore the achievement ids on the stops and the awards for visiting them. ${ownerDecision}`);
+  } else if (notEarned.length) {
+    fail('achievements-survive-reload', `Opening the stop panels did not earn these achievements: ${notEarned.join(', ')}. Restore the awards for visiting those stops. ${ownerDecision}`);
+  }
+
+  // Read the protected key directly. The game's own reader treats a broken save as an empty array.
+  let saved;
+  try {
+    saved = JSON.parse(result.achievements.saved);
+  } catch {
+    saved = null;
+  }
+  if (!Array.isArray(saved) || !saved.every((id) => typeof id === 'string' && id.length > 0)) {
+    fail('achievements-survive-reload', `The game did not save a JSON array of achievement ids under ${achievementStorageKey}. Restore that key and format. ${ownerDecision}`);
+    return;
+  }
+
+  const stored = new Set(saved);
+  const notSaved = expected.filter((id) => !stored.has(id));
+  if (!stored.size) {
+    fail('achievements-survive-reload', `The game did not save any achievement ids under ${achievementStorageKey}. Restore saving earned achievements. ${ownerDecision}`);
+  } else if (notSaved.length) {
+    fail('achievements-survive-reload', `The game did not save these stop achievements under ${achievementStorageKey}: ${notSaved.join(', ')}. Restore saving every earned stop achievement. ${ownerDecision}`);
+  }
+
+  if (!reload.ready) return;
+  // The save can also contain driving awards. The game must restore the whole set, in any order, and no more.
+  const restored = new Set(reload.unlocked);
+  const lost = [...stored].filter((id) => !restored.has(id));
+  const added = [...restored].filter((id) => !stored.has(id));
+  if (lost.length || added.length) {
+    fail('achievements-survive-reload', `The unlocked achievements after reload differ from the save. Missing: ${lost.join(', ') || 'none'}. Unexpected: ${added.join(', ') || 'none'}. Restore exactly the ids saved under ${achievementStorageKey}. ${ownerDecision}`);
+  }
+}
+
 function judge(result) {
   // Loading.
   for (const error of result.pageErrors) fail('page-no-errors', `The page threw an error: ${error}`);
@@ -481,9 +589,7 @@ function judge(result) {
     const status = result.modelResponses[file];
     if (status !== 200) fail('model-request-succeeds', `The model ${file} ${status ? `was answered with ${status}` : 'was never requested'}; the page needs it.`);
   }
-  for (const request of result.outsideRequests) {
-    fail('test-requests-stay-local', `The page tried to reach a server outside this repository during a test: ${request}`);
-  }
+  judgeLocalRequests(result.outsideRequests);
 
   // The kept parts exist and draw.
   if (result.scene.objects.length < 20) fail('scene-has-objects', `The scene holds only ${result.scene.objects.length} objects, so there was no world to measure.`);
@@ -1694,6 +1800,7 @@ function installProbe() {
       const opened = !panel.hidden;
       const entry = {
         id: zone.id,
+        achievement: zone.achievement,
         at: [r3(zone.position.x), r3(zone.position.z)],
         radius: zone.radius,
         opened,
@@ -1711,6 +1818,16 @@ function installProbe() {
       world.circuit.active = false;
       return entry;
     });
+  };
+
+  // The UI awards achievements on this instance when it opens a stop.
+  probe.achievements = (key) => {
+    const achievements = game.ui.achievements;
+    return {
+      defined: achievements.definitions.map((item) => item.id),
+      unlocked: [...achievements.unlocked],
+      saved: localStorage.getItem(key)
+    };
   };
 
   // ---- breaking the page on purpose, for --prove ----
@@ -1781,6 +1898,17 @@ function installProbe() {
       };
     }
     if (name === 'dead-link') world.zones.find((zone) => zone.actions?.length).actions[0].href = '../no-such-page.html';
+    if (name === 'stop-removed') world.zones = world.zones.filter((zone) => zone.id !== 'contact');
+    if (name === 'cv-link-removed') {
+      const career = world.zones.find((zone) => zone.id === 'career');
+      career.actions = career.actions.filter((action) => action.href !== '../Abdullah-Mehtab-Master-CV.pdf');
+    }
+    if (name === 'achievement-renamed') {
+      // A visitor may have earned this id even though no stop awards it today.
+      const definition = game.ui.achievements.definitions.find((item) => item.id === 'cv_vault');
+      definition.id = 'FAULT_renamed';
+    }
+    if (name === 'achievements-not-saved') game.ui.achievements.save = () => {};
     if (name === 'ghost-building') {
       const ghost = scene.getObjectByName('VIS_Landmark_education').clone(true);
       ghost.name = 'FAULT_ghost';
