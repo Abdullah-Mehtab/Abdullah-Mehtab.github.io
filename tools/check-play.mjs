@@ -68,8 +68,14 @@ const FAULTS = {
   'oversized-collider': { rule: 'collider-overhang', words: 'FAULT_wide reaches' },
   'road-block': { rule: 'road-clearance', words: 'FAULT_block' },
   'outside-request': { rule: 'test-requests-stay-local', words: 'POST https://example.com/collect' },
+  'no-steering': { rule: 'car-steering', words: 'steering does nothing' },
+  'stuck-in-first': { rule: 'car-launch-speed', words: 'From rest the car reached' },
+  'boost-applies-burnout-hold': { rule: 'car-boost-speed', words: 'boost adds nothing' },
+  'brake-creep': { rule: 'car-braking', words: 'The brake did not stop the car' },
+  'no-burnout': { rule: 'car-burnout', words: 'a burnout holds the car near still' },
   'no-wheelie': { rule: 'car-wheelie', words: 'wheelie' },
   'no-jump': { rule: 'car-jump', words: 'jump' },
+  'handbrake-locks-yaw': { rule: 'handbrake-turn', words: 'the handbrake must swing the car round further' },
   'dead-link': { rule: 'local-link-exists', words: 'does not exist' },
   'ghost-building': { rule: 'scenery-has-collider', words: 'FAULT_ghost' },
   'grass-forecourt': { rule: 'forecourt-surface', words: 'drives as grass' },
@@ -98,12 +104,6 @@ const UNPROVED = [
   'road-surface-found',
   'view-triangle-budget',
   'view-draw-call-budget',
-  'car-steering',
-  'car-launch-speed',
-  'car-boost-speed',
-  'car-braking',
-  'car-burnout',
-  'handbrake-turn',
   'hill-height',
   'car-hill-contact',
   'built-stops-found',
@@ -398,6 +398,8 @@ function judge(result) {
   if (car.jump.rise < 0.3 || car.jump.landedAfterFrames === null) {
     fail('car-jump', `The jump lifted the car ${car.jump.rise} m and it ${car.jump.landedAfterFrames === null ? 'did not land on its wheels within 3 s' : 'landed'}; a jump clears 0.3 m and lands.`);
   }
+  // This holds only at speed. The handbrake cuts the engine, so below about 10 m/s it turns the car less than
+  // steering alone (measured 0.712 against 0.769 rad with the car held to 10 m/s). The trial runs at about 31 m/s.
   if (car.handbrake.withHandbrake.turned <= car.handbrake.steering.turned) {
     fail('handbrake-turn', `Holding the handbrake while steering turned the car ${car.handbrake.withHandbrake.turned} rad in 40 frames against ${car.handbrake.steering.turned} by steering alone; the handbrake must swing the car round further, not hold it straight.`);
   }
@@ -1376,8 +1378,45 @@ function installProbe() {
       scene.add(block);
     }
     if (name === 'outside-request') fetch('https://example.com/collect', { method: 'POST', body: 'x' }).catch(() => {});
+    if (name === 'no-steering') {
+      // A jammed steering rack holds the front wheels straight however far the driver turns the wheel.
+      const wheels = vehicle.controller.controller;
+      const steer = wheels.setWheelSteering.bind(wheels);
+      wheels.setWheelSteering = (index) => steer(index, 0);
+    }
+    if (name === 'stuck-in-first') {
+      // A gearbox stuck in first cuts engine power at 10 m/s instead of changing up.
+      const wheels = vehicle.controller.controller;
+      const drive = wheels.setWheelEngineForce.bind(wheels);
+      wheels.setWheelEngineForce = (index, force) => drive(index, vehicle.controller.speed >= 10 ? 0 : force);
+    }
+    // The boost runs the burnout hold instead of pushing the car forward.
+    if (name === 'boost-applies-burnout-hold') vehicle.controller.applyHeldBoost = vehicle.controller.applyBurnoutHold;
     if (name === 'no-wheelie') vehicle.controller.launchWheelie = () => false;
     if (name === 'no-jump') vehicle.controller.jump = () => false;
+    if (name === 'brake-creep') {
+      // The idle drive keeps the car creeping forward at 4 m/s even against the foot brake.
+      const drive = vehicle.controller.update.bind(vehicle.controller);
+      vehicle.controller.update = (input, dt) => {
+        const result = drive(input, dt);
+        if (input.actions.brake) {
+          const v = vehicle.body.linvel();
+          if (Math.hypot(v.x, v.z) < 4) {
+            const forward = vehicle.controller.getForwardVector();
+            vehicle.body.setLinvel({ x: forward.x * 4, y: v.y, z: forward.z * 4 }, true);
+          }
+        }
+        return result;
+      };
+    }
+    if (name === 'no-burnout') {
+      // The lockout meant to prevent burnouts at speed also blocks them from rest.
+      const drive = vehicle.controller.update.bind(vehicle.controller);
+      vehicle.controller.update = (input, dt) => {
+        vehicle.controller.burnoutBlocked = true;
+        return drive(input, dt);
+      };
+    }
     if (name === 'dead-link') world.zones.find((zone) => zone.actions?.length).actions[0].href = '../no-such-page.html';
     if (name === 'ghost-building') {
       const ghost = scene.getObjectByName('VIS_Landmark_education').clone(true);
@@ -1394,6 +1433,14 @@ function installProbe() {
     if (name === 'ctrl-drives') window.addEventListener('keydown', (event) => { if (event.ctrlKey && event.code === 'KeyW') game.input.actions.forward = true; });
     if (name === 'lamp-never-breaks') game.physics.setPostLoose = () => {};
     if (name === 'no-wake') world.wake.update = () => {};
+    if (name === 'handbrake-locks-yaw') {
+      // The drift assist cancels the car's turn instead of swinging the tail out.
+      vehicle.controller.applyDriftAssist = (rawSteer, handbrake) => {
+        if (!handbrake) return;
+        const angular = vehicle.body.angvel();
+        vehicle.body.setAngvel({ x: angular.x, y: 0, z: angular.z }, true);
+      };
+    }
     if (name === 'spin-on-handbrake') {
       // A twist that never eases off, which is the fault the drift angle limit exists to prevent.
       vehicle.controller.applyDriftAssist = (rawSteer, handbrake) => {
