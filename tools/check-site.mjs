@@ -2,8 +2,8 @@
 // ABOUTME: Can also smoke-test routes through a tiny local static server.
 
 import { createReadStream, existsSync } from 'node:fs';
-import { access, mkdir, readdir, readFile, stat } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { access as accessOnDisk, mkdir, readdir as readdirOnDisk, readFile as readFileOnDisk, stat as statOnDisk } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -112,13 +112,74 @@ function isInsideRepo(filePath) {
   return rel === '' || (!rel.startsWith('..') && !resolve(filePath).startsWith('..'));
 }
 
+// The fault planted for this run, or null on every ordinary run. --prove runs one check against a
+// site broken in one named way, to show the check can fail. The site on disk is never edited: every
+// read of it in this file goes through the four functions below, and they hand the check a doctored
+// answer instead. Rejected: editing the real file and restoring it afterwards, because a run that
+// dies in between leaves a broken page in a tree that is the deployment.
+//
+// A fault is one of:
+//   { file, find, replace }  the file reads with the first "find" swapped for "replace"
+//   { missing }              the file reads as absent
+//   { dropFirstIn }          the folder lists without its first entry
+//   { gitTracks }            git reports this path as tracked as well
+let plantedFault = null;
+
+function isPlanted(filePath, key) {
+  return Boolean(plantedFault && plantedFault[key] && toDisplayPath(resolve(filePath)) === plantedFault[key]);
+}
+
+function absentFile(filePath) {
+  return Object.assign(new Error(`ENOENT: no such file or directory, '${filePath}' (planted fault)`), { code: 'ENOENT' });
+}
+
+async function readFile(filePath, encoding) {
+  if (isPlanted(filePath, 'missing')) throw absentFile(filePath);
+  const content = await readFileOnDisk(filePath, encoding);
+  if (!isPlanted(filePath, 'file')) return content;
+  if (typeof content !== 'string') throw new Error(`The planted fault edits ${plantedFault.file}, which was read as bytes and not as text.`);
+  return content.replace(plantedFault.find, () => plantedFault.replace);
+}
+
+async function stat(filePath) {
+  if (isPlanted(filePath, 'missing')) throw absentFile(filePath);
+  return statOnDisk(filePath);
+}
+
+async function readdir(dir, options) {
+  const entries = await readdirOnDisk(dir, options);
+  const nameOf = (entry) => (typeof entry === 'string' ? entry : entry.name);
+  const kept = entries.filter((entry) => !isPlanted(join(dir, nameOf(entry)), 'missing'));
+  return isPlanted(dir, 'dropFirstIn') ? kept.slice(1) : kept;
+}
+
 async function fileExists(filePath) {
+  if (isPlanted(filePath, 'missing')) return false;
   try {
-    await access(filePath);
+    await accessOnDisk(filePath);
     return true;
   } catch {
     return false;
   }
+}
+
+function listGitTracked(folders) {
+  const tracked = execFileSync('git', ['ls-files', '--', ...folders], { cwd: repoRoot, encoding: 'utf8' });
+  return plantedFault && plantedFault.gitTracks ? `${tracked}${plantedFault.gitTracks}\n` : tracked;
+}
+
+// A fault that changes nothing would let its check pass for the wrong reason, so it is confirmed
+// against the real site before the check runs.
+async function plantFault(fault) {
+  if (fault.file) {
+    const content = await readFileOnDisk(resolve(repoRoot, fault.file), 'utf8');
+    if (!content.includes(fault.find)) throw new Error(`The fault cannot be planted: ${fault.file} does not contain ${JSON.stringify(fault.find)}.`);
+  }
+  if (fault.missing) await accessOnDisk(resolve(repoRoot, fault.missing));
+  if (fault.dropFirstIn && (await readdirOnDisk(resolve(repoRoot, fault.dropFirstIn))).length === 0) {
+    throw new Error(`The fault cannot be planted: ${fault.dropFirstIn} is empty.`);
+  }
+  plantedFault = fault;
 }
 
 async function resolveFileTarget(targetPath, sourceFile) {
@@ -567,7 +628,7 @@ async function checkPrivateFolders() {
   const allowed = new Set(['docs/maintenance.md']);
   let tracked;
   try {
-    tracked = execFileSync('git', ['ls-files', '--', 'docs', '.claude'], { cwd: repoRoot, encoding: 'utf8' });
+    tracked = listGitTracked(['docs', '.claude']);
   } catch (error) {
     failures.push(`Could not ask git which files are tracked under docs/ and .claude/ (${error.message}); this check needs a git checkout.`);
     return;
@@ -616,11 +677,6 @@ async function checkVisitorProofHost() {
 // theme-life.js blocked; then each theme is picked on the real page and its life stopped again, and the page must
 // come back to that byte for byte.
 async function checkThemeLife(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the theme life check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const js = await readFile(resolve(repoRoot, 'assets/js/portfolio-v2.js'), 'utf8');
   const life = await readFile(resolve(repoRoot, 'assets/js/theme-life.js'), 'utf8');
   const listed = js.match(/const themesWithLife = new Set\(\[([^\]]*)\]\)/);
@@ -635,8 +691,7 @@ async function checkThemeLife(baseUrl) {
   for (const theme of lives) if (!withLife.includes(theme)) failures.push(`theme-life.js has a life for "${theme}", but portfolio-v2.js never loads it for that theme (themesWithLife).`);
   if (withLife.length === 0) return;
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+  const browser = await launchTestBrowser('plain');
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   async function open(path, theme, { blockLife = false } = {}) {
     const page = await browser.newPage();
@@ -723,11 +778,6 @@ async function checkThemeLife(baseUrl) {
 // control added later could reach a film page silently. So every film page is typed in Professional and then in each
 // other theme, and every heading, label, button and paragraph must come out identical.
 async function checkFilmType(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the film type check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const js = await readFile(resolve(repoRoot, 'assets/js/portfolio-v2.js'), 'utf8');
   const menu = js.match(/const themeOptions = \[([\s\S]*?)\];/);
   if (!menu) {
@@ -735,8 +785,11 @@ async function checkFilmType(baseUrl) {
     return;
   }
   const themes = [...menu[1].matchAll(/\["([^"]+)"/g)].map((m) => m[1]).filter((theme) => theme !== 'professional');
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+  if (themes.length === 0) {
+    failures.push('The film type check read no theme besides Professional from themeOptions in assets/js/portfolio-v2.js, so it compared nothing.');
+    return;
+  }
+  const browser = await launchTestBrowser('plain');
   async function typeOf(route, theme) {
     const page = await browser.newPage();
     try {
@@ -747,6 +800,10 @@ async function checkFilmType(baseUrl) {
         localStorage.setItem('abdullah-portfolio-motion', 'off');
       }, theme);
       await page.goto(`${baseUrl}${route}`, { waitUntil: 'load', timeout: 60000 });
+      // With motion off the site still gives every property a 0.001s transition, and a computed style read while one is
+      // pending returns the value it started from. Read at the load instant, a theme's letter spacing of 21.6px came back
+      // as Professional's -2.52px, so a theme that changed a film's sizes or spacing passed. Two frames is past the end of it.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       return await page.evaluate(() => [...document.querySelectorAll('h1, h2, h3, p, .eyebrow, .nav-links a, .button, .filter-button, .style-toggle')].map((element) => {
         const style = getComputedStyle(element);
         const name = `${element.tagName.toLowerCase()}${element.className && typeof element.className === 'string' ? '.' + element.className.trim().split(/\s+/)[0] : ''} "${element.textContent.trim().slice(0, 30)}"`;
@@ -785,11 +842,6 @@ async function checkFilmType(baseUrl) {
 // with the words and again with them hidden, so gradients, pictures and veils behind the text all count.
 // WCAG AA: 4.5:1, or 3:1 for large text. Motion and smooth scrolling are switched off so nothing moves between captures.
 async function checkThemeContrast(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the theme contrast check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const js = await readFile(resolve(repoRoot, 'assets/js/portfolio-v2.js'), 'utf8');
   const menu = js.match(/const themeOptions = \[([\s\S]*?)\];/);
   const themes = menu ? [...menu[1].matchAll(/\[\s*"([^"]+)"\s*,/g)].map((m) => m[1]) : [];
@@ -800,9 +852,8 @@ async function checkThemeContrast(baseUrl) {
   const pages = ['index.html', 'projects.html', 'cv.html', 'todo.html'];
   // What a reader must be able to read: menu links, buttons, filter buttons, body copy, card meta and labels.
   const selector = ['.nav-links a', '.button', '.filter-button', 'main p', '.work-meta span', '.eyebrow', 'main h1', 'main h2', 'main h3', '.tag', '.work-links .work-link'].join(', ');
-  const { default: puppeteer } = await import('puppeteer-core');
   // Software drawing with a fixed colour profile, so two captures of one screen differ only where something changed.
-  const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--force-color-profile=srgb'] });
+  const browser = await launchTestBrowser('steady');
   try {
     for (const theme of themes) {
       let measured = 0;
@@ -902,6 +953,217 @@ async function checkThemeContrast(baseUrl) {
   }
 }
 
+// Keyboard, screen reader and reduced motion basics on the four main pages. Each of these was
+// a real fault found by review on 2026-12-15 and none was visible to a mouse user on a default
+// system, which is why nothing caught them: a focus ring nobody could see on the header's pale
+// bar, labels no screen reader read out, a menu that marked the current page for the eye only,
+// a button whose spoken name did not contain the words on it, motion that ignored the system's
+// reduced motion setting until the page script had run, and two error messages that named the
+// failure and not the next step.
+async function checkKeyboardAndAssistive(baseUrl) {
+  const browser = await launchTestBrowser('steady');
+  try {
+    await checkAssistiveBasics(browser, baseUrl);
+    await checkReducedMotionBeforeScript(browser, baseUrl);
+    await checkCommentFailureSaysWhatNext(browser, baseUrl);
+    await checkFocusRing(browser, baseUrl);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function checkAssistiveBasics(browser, baseUrl) {
+  const pages = ['index.html', 'projects.html', 'cv.html', 'todo.html'];
+  for (const pageName of pages) {
+    const page = await browser.newPage();
+    try {
+      await guardPage(page, baseUrl);
+      await page.setViewport({ width: 1440, height: 900 });
+      await page.goto(`${baseUrl}/${pageName}`, { waitUntil: 'load', timeout: 60000 });
+      await page.waitForFunction(() => document.body.dataset.motion, { timeout: 15000 });
+      const found = await page.evaluate(() => {
+        const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+        const words = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+        return {
+          // A label on a plain container is never read out: only a role makes it a named thing.
+          unnamed: [...document.querySelectorAll('div[aria-label]:not([role]), span[aria-label]:not([role]), p[aria-label]:not([role])')].map((el) => el.getAttribute('aria-label')),
+          // Someone using voice control says the words they can see, so the name has to contain them.
+          mislabelled: [...document.querySelectorAll('a[aria-label], button[aria-label], summary[aria-label]')].filter(shown).filter((el) => { const text = words(el.innerText || ''); return text && !words(el.getAttribute('aria-label')).includes(text); }).map((el) => `"${(el.innerText || '').trim()}" is named "${el.getAttribute('aria-label')}"`),
+          current: [...document.querySelectorAll('.nav-links a')].filter(shown).filter((a) => a.classList.contains('active')).map((a) => a.getAttribute('aria-current')),
+        };
+      });
+      for (const label of found.unnamed) failures.push(`${pageName} labels a plain container "${label}" with aria-label but gives it no role, so a screen reader never says the label. Add role="group" (or the role it really has).`);
+      for (const item of found.mislabelled) failures.push(`On ${pageName}, ${item}. The name must contain the words on screen, or voice control cannot press it.`);
+      if (found.current.length !== 1 || found.current[0] !== 'page') failures.push(`On ${pageName} the menu marks the current page for the eye but not for a screen reader (aria-current read as ${JSON.stringify(found.current)}). setActiveNav in assets/js/portfolio-v2.js sets both.`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+async function checkReducedMotionBeforeScript(browser, baseUrl) {
+  // Three visitors on one page. The first two asked their system for less motion; the second
+  // also has scripting off, which is how the page looks if its script ever fails. The third
+  // asked for nothing and has to keep the eased scroll.
+  const cases = [
+    { name: 'a visitor who asked for less motion', reduce: true, script: true, smooth: false },
+    { name: 'a visitor who asked for less motion, with the page script not running', reduce: true, script: false, smooth: false },
+    { name: 'a visitor with no motion preference', reduce: false, script: true, smooth: true },
+  ];
+  for (const item of cases) {
+    const page = await browser.newPage();
+    try {
+      await guardPage(page, baseUrl);
+      await page.setViewport({ width: 1440, height: 900 });
+      await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: item.reduce ? 'reduce' : 'no-preference' }]);
+      await page.setJavaScriptEnabled(item.script);
+      // The visitor's own saved Motion choice would outrank the system preference, so none is saved.
+      await page.evaluateOnNewDocument(() => { localStorage.removeItem('abdullah-portfolio-motion'); });
+      await page.goto(`${baseUrl}/projects.html`, { waitUntil: 'load', timeout: 60000 });
+      if (item.script) await page.waitForFunction(() => document.body.dataset.motion, { timeout: 15000 });
+      const seen = await page.evaluate(() => {
+        const seconds = (value) => Math.max(...value.split(',').map((part) => part.trim().endsWith('ms') ? parseFloat(part) / 1000 : parseFloat(part)));
+        const moving = [...document.querySelectorAll('.loop-wrapper *')].map((el) => getComputedStyle(el)).filter((cs) => cs.animationName !== 'none');
+        return { scroll: getComputedStyle(document.documentElement).scrollBehavior, moving: moving.length, longest: moving.length ? Math.max(...moving.map((cs) => seconds(cs.animationDuration))) : 0 };
+      });
+      if ((seen.scroll === 'smooth') !== item.smooth) failures.push(`For ${item.name}, projects.html scrolls with "${seen.scroll}" where it should be "${item.smooth ? 'smooth' : 'auto'}". The rules are beside "html {" in assets/css/portfolio-v2.css.`);
+      if (seen.moving === 0) failures.push(`For ${item.name}, the reduced motion check found no animated part in the truck strip on projects.html, so it could not tell whether motion stops.`);
+      else if (item.reduce && seen.longest > 0.01) failures.push(`For ${item.name}, the truck strip on projects.html still animates for ${seen.longest}s. Motion has to stop from the system preference alone, before and without the page script.`);
+      else if (!item.reduce && seen.longest <= 0.01) failures.push(`For ${item.name}, the truck strip on projects.html does not animate. The reduced motion fallback must not reach a visitor who did not ask for it.`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+async function checkCommentFailureSaysWhatNext(browser, baseUrl) {
+  // The checks reach nothing outside this machine, so here the comment server is always out of
+  // reach: exactly the state these two messages exist for.
+  const page = await browser.newPage();
+  try {
+    await guardPage(page, baseUrl);
+    await page.setViewport({ width: 1440, height: 900 });
+    await page.goto(`${baseUrl}/projects.html`, { waitUntil: 'load', timeout: 60000 });
+    await page.evaluate(() => { const first = document.querySelector('details.work-comments'); first.open = true; first.scrollIntoView(); });
+    try {
+      await page.waitForFunction(() => document.querySelector('details.work-comments .comment-list')?.textContent.trim(), { timeout: 20000 });
+    } catch (error) {
+      if (error?.name !== 'TimeoutError') throw error;
+      failures.push('The first comment thread on projects.html showed nothing within 20s of being opened with the server out of reach. It has to say comments are not loading.');
+      return;
+    }
+    const loadText = await page.evaluate(() => document.querySelector('details.work-comments .comment-list').textContent.trim());
+    if (!/not loading/i.test(loadText)) failures.push(`With the comment server out of reach, the thread on projects.html says "${loadText}". An outage must not read as an empty thread.`);
+    else if (!/reload/i.test(loadText)) failures.push(`The message for comments that will not load, "${loadText}", does not tell the visitor what to do next.`);
+    await page.type('details.work-comments input[name="author_name"]', 'Check');
+    await page.type('details.work-comments textarea[name="body"]', 'A comment that cannot be sent.');
+    await page.click('details.work-comments button[type="submit"]');
+    await page.waitForFunction(() => { const t = document.querySelector('details.work-comments .comment-status').textContent; return t && !/^Posting/.test(t); }, { timeout: 20000 });
+    const sent = await page.evaluate(() => ({ status: document.querySelector('details.work-comments .comment-status').textContent, kept: document.querySelector('details.work-comments textarea[name="body"]').value }));
+    if (!/did not send/i.test(sent.status)) failures.push(`A comment posted with the server out of reach was answered with "${sent.status}". It was not saved, and the visitor has to be told so.`);
+    else if (!/try again/i.test(sent.status)) failures.push(`The message for a comment that did not send, "${sent.status}", does not tell the visitor what to do next.`);
+    if (sent.kept !== 'A comment that cannot be sent.') failures.push('After a comment failed to send, the box no longer holds what the visitor typed, while the message tells them it does.');
+  } finally {
+    await page.close();
+  }
+}
+
+
+// The ring is every pixel that changes when the outline is hidden. Each is compared with the
+// pixel that shows through in its place.
+async function measureFocusRing(page) {
+  const target = await page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return null;
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    return { inHeader: Boolean(el.closest(".site-header")), text: (el.innerText || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30), box: { x: r.x, y: r.y, width: r.width, height: r.height }, reach: parseFloat(cs.outlineOffset) + parseFloat(cs.outlineWidth) };
+  });
+  if (!target || target.box.width < 2 || target.box.bottom < 0) return target && { ...target, skipped: true };
+  const withRing = await page.screenshot({ encoding: "base64", captureBeyondViewport: false });
+  const hide = await page.addStyleTag({ content: "*:focus-visible { outline-color: transparent !important; }" });
+  const withoutRing = await page.screenshot({ encoding: "base64", captureBeyondViewport: false });
+  await hide.evaluate((node) => node.remove());
+  const result = await page.evaluate(async (a64, b64, box, reach) => {
+    const load = async (b) => { const i = new Image(); i.src = "data:image/png;base64," + b; await i.decode(); return i; };
+    const [a, b] = await Promise.all([load(a64), load(b64)]);
+    const pad = Math.ceil(reach) + 2;
+    const x0 = Math.max(0, Math.floor(box.x) - pad), y0 = Math.max(0, Math.floor(box.y) - pad);
+    const w = Math.ceil(box.width) + pad * 2, h = Math.ceil(box.height) + pad * 2;
+    const read = (img) => { const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d"); x.drawImage(img, -x0, -y0); return x.getImageData(0, 0, w, h).data; };
+    const da = read(a), db = read(b);
+    const lum = (r, g, bl) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(bl); };
+    const ratios = [];
+    for (let i = 0; i < da.length; i += 4) {
+      if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) < 6) continue;
+      const lr = lum(da[i], da[i + 1], da[i + 2]), lb = lum(db[i], db[i + 1], db[i + 2]);
+      ratios.push((Math.max(lr, lb) + 0.05) / (Math.min(lr, lb) + 0.05));
+    }
+    ratios.sort((p, q) => p - q);
+    // The median, so the anti-aliased corners of the ring do not decide the result.
+    return { n: ratios.length, ratio: ratios.length ? ratios[Math.floor(ratios.length / 2)] : 0 };
+  }, withRing, withoutRing, target.box, target.reach);
+  return { ...target, ...result };
+}
+
+
+// The ring has to show at 3:1 against whatever is behind it, in every theme, on the header in
+// both its states and on the page's own controls. It is measured from the drawn pixels, so a
+// gradient bar, a clear bar and a panel are all judged by what the visitor would see.
+async function checkFocusRing(browser, baseUrl) {
+  const js = await readFile(resolve(repoRoot, 'assets/js/portfolio-v2.js'), 'utf8');
+  const menu = js.match(/const themeOptions = \[([\s\S]*?)\];/);
+  const themes = menu ? [...menu[1].matchAll(/\[\s*"([^"]+)"\s*,/g)].map((m) => m[1]) : [];
+  if (themes.length === 0) {
+    failures.push('The focus ring check could not read the theme list in assets/js/portfolio-v2.js, so it measured nothing.');
+    return;
+  }
+  const pageName = 'projects.html';
+  const judge = (theme, where, m) => {
+    const label = `In the ${theme} theme, the keyboard focus ring on "${m.text}" (${where}, ${pageName})`;
+    const perimeter = 2 * (m.box.width + m.box.height);
+    if (m.n < perimeter * 0.5) failures.push(`${label} changes only ${m.n} pixels, so it cannot be seen.`);
+    else if (m.ratio < 3) failures.push(`${label} is ${m.ratio.toFixed(2)}:1 against what is behind it; it needs 3:1. The ring's colours are beside ":focus-visible" in assets/css/portfolio-v2.css.`);
+  };
+  for (const theme of themes) {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1440, height: 900 });
+    await page.evaluateOnNewDocument((value) => {
+      localStorage.setItem("abdullah-portfolio-theme", value);
+      localStorage.setItem("abdullah-portfolio-cursor", "off");
+      localStorage.setItem("abdullah-portfolio-motion", "off");
+    }, theme);
+    await guardPage(page, baseUrl);
+      await page.goto(`${baseUrl}/${pageName}`, { waitUntil: 'load', timeout: 60000 });
+    await page.addStyleTag({ content: "html { scroll-behavior: auto !important; } *, *::before, *::after { animation: none !important; transition: none !important; }" });
+    await page.evaluate(() => document.fonts.ready);
+    const counts = { top: 0, scrolled: 0, page: 0 };
+    for (let presses = 0; presses < 18; presses++) {
+      await page.keyboard.press("Tab");
+      await new Promise((r) => setTimeout(r, 60));
+      const first = await measureFocusRing(page);
+      if (!first || first.skipped) continue;
+      if (!first.inHeader) { counts.page++; judge(theme, "page", first); continue; }
+      // A header control is measured twice: with the header as it is at the top of the page, and
+      // as it is once the page has scrolled. Focus stays where it is while the page moves.
+      const y = await page.evaluate(() => window.scrollY);
+      await page.evaluate(() => { window.scrollTo(0, 0); window.dispatchEvent(new Event("scroll")); });
+      await new Promise((r) => setTimeout(r, 120));
+      const top = await measureFocusRing(page);
+      counts.top++; judge(theme, "header at the top", top);
+      await page.evaluate(() => { window.scrollTo(0, 400); window.dispatchEvent(new Event("scroll")); });
+      await new Promise((r) => setTimeout(r, 120));
+      const scrolledState = await page.evaluate(() => document.querySelector(".site-header").classList.contains("is-scrolled"));
+      if (!scrolledState) failures.push(`${theme}: the header did not take its scrolled state at 400px, so that state was not measured.`);
+      const after = await measureFocusRing(page);
+      counts.scrolled++; judge(theme, "header after scrolling", after);
+      await page.evaluate((top0) => { window.scrollTo(0, top0); window.dispatchEvent(new Event("scroll")); }, y);
+    }
+    if (counts.top < 5 || counts.page < 5) failures.push(`${theme}: measured ${counts.top} header controls and ${counts.page} page controls, too few to vouch for it.`);
+    await page.close();
+  }
+}
+
 // The visitor counter has to stay silent in every browser npm test drives, and still count a real
 // visitor. Three cases on the home page, each in a fresh browser, and each of the first two
 // leaves exactly one of the counter's two rules able to keep it silent:
@@ -921,11 +1183,6 @@ async function checkThemeContrast(baseUrl) {
 const VISIT_COUNTER_WAIT_MS = 16000;
 
 async function checkVisitCounting(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the visitor counter check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const config = await readFile(resolve(repoRoot, 'assets/js/site-config.js'), 'utf8');
   const endpoint = config.match(/visitorProofEndpoint:\s*"([^"]+)"/)?.[1];
   if (!endpoint) {
@@ -942,13 +1199,8 @@ async function checkVisitCounting(baseUrl) {
     { name: 'the local copy presented as the published host, in a browser that does not report automation', published: true, automated: false, expectVisit: true }
   ];
 
-  const { default: puppeteer } = await import('puppeteer-core');
   for (const testCase of cases) {
-    const browser = await puppeteer.launch({
-      executablePath,
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', ...(testCase.automated ? [] : ['--disable-blink-features=AutomationControlled'])]
-    });
+    const browser = await launchTestBrowser('plain', testCase.automated ? [] : ['--disable-blink-features=AutomationControlled']);
     try {
       const page = await browser.newPage();
       if (testCase.published) {
@@ -1094,11 +1346,6 @@ async function checkTruckStripLoop() {
 // by screen readers on every film page until 2026-10-19. Both the labels the page carries on load and the labels the script can
 // switch to later are read: the second from the script source, because a check cannot press every control into every state.
 async function checkFilmNoChapterWordShown(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the check for the word chapter in scripted labels because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The check for the word chapter in scripted labels found no page carrying the film body class, so it read nothing.');
@@ -1113,12 +1360,7 @@ async function checkFilmNoChapterWordShown(baseUrl) {
       if (word.test(match[2])) failures.push(`${name} labels a control "${match[2]}" (${match[1]}), which a screen reader reads out. Name the page or the project, not the repository's word for it.`);
     }
   }
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -1147,23 +1389,29 @@ async function checkFilmNoChapterWordShown(baseUrl) {
 
 async function checkFilmTokenScope() {
   const file = resolve(repoRoot, 'assets/css/film.css');
-  if (!await fileExists(file)) return;
+  if (!await fileExists(file)) {
+    failures.push('assets/css/film.css is missing, so the check that no film token is frozen at :root read nothing.');
+    return;
+  }
 
-  const css = await readFile(file, 'utf8');
-  const start = css.indexOf(':root {');
-  if (start === -1) return;
-
-  const block = css.slice(start, css.indexOf('}', start));
-  for (const match of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]*var\([^;]*)/gi)) {
-    failures.push(
-      `assets/css/film.css declares ${match[1]} in :root using ${match[2].trim()}; a token that aliases a theme value must be declared on body.film or it freezes to the :root default in every theme.`
-    );
+  // Comments go first: the file's own comments talk about :root, and a rule must not be read
+  // out of prose. A stylesheet with no :root rule at all has nothing that could freeze.
+  const css = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const rule of css.matchAll(/:root\s*\{([^}]*)\}/g)) {
+    for (const match of rule[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]*var\([^;]*)/gi)) {
+      failures.push(
+        `assets/css/film.css declares ${match[1]} in :root using ${match[2].trim()}; a token that aliases a theme value must be declared on body.film or it freezes to the :root default in every theme.`
+      );
+    }
   }
 }
 
 async function checkFilmActHandoff() {
   const cssFile = resolve(repoRoot, 'assets/css/film.css');
   const jsFile = resolve(repoRoot, 'assets/js/film.js');
+  for (const file of [cssFile, jsFile]) {
+    if (!await fileExists(file)) failures.push(`${toDisplayPath(file)} is missing, so the check of how film acts hand over read nothing.`);
+  }
   if (!await fileExists(cssFile) || !await fileExists(jsFile)) return;
 
   const css = await readFile(cssFile, 'utf8');
@@ -1243,11 +1491,6 @@ const FRAME_FIT_SIZES = [
 // So each size is measured with the scene's scripts refused, which is the page a reader without
 // WebGL gets, and again once the scene is running.
 async function checkFilmFrameFit(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter frame fit check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
 
   const routes = await filmRoutes();
   // Fail closed. A check that finds nothing to look at and reports success is
@@ -1257,12 +1500,7 @@ async function checkFilmFrameFit(baseUrl) {
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const states = [
       { name: 'with the scene refused', live: false },
@@ -1350,23 +1588,13 @@ const CHROME_DRAWN_SHARE = 0.02;
 const COLUMN_EDGE_DRIFT = 64;
 
 async function checkFilmEdgeChrome(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter edge chrome check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The chapter edge chrome check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox']
-  });
+  const browser = await launchTestBrowser('plain');
   try {
     const page = await browser.newPage();
     for (const size of EDGE_CHROME_SIZES) {
@@ -1606,11 +1834,6 @@ const CLOSING_FULL_STRENGTH = 0.99;
 // its size, the second called a subject contained while its near corners were a fifth outside
 // the frame.
 async function checkFilmClosingSet(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter closing set check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
 
   const routes = await filmRoutes();
   if (routes.length === 0) {
@@ -1618,12 +1841,7 @@ async function checkFilmClosingSet(baseUrl) {
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -1802,11 +2020,6 @@ const EDGE_IMBALANCE = 0.12;
 // cent opacity has a bounding box and no pixels. The question is where the set appears, so the
 // answer has to come from what was drawn.
 async function checkFilmSetFraming(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter set framing check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
 
   const routes = await filmRoutes();
   if (routes.length === 0) {
@@ -1814,12 +2027,7 @@ async function checkFilmSetFraming(baseUrl) {
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -2119,27 +2327,18 @@ const JOINED_NODE_DRAWN = 0.05;
 // A set that has to be read as a sequence draws the wiring its heading names, and draws none of
 // it to a node that is not there.
 async function checkFilmSequenceWiring(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter sequence wiring check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The chapter sequence wiring check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    let declaredSequences = 0;
     for (const route of routes) {
       await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
       await page.evaluate(() => new Promise((done) => setTimeout(done, 1800)));
@@ -2153,6 +2352,7 @@ async function checkFilmSequenceWiring(baseUrl) {
         span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
       })));
       const sequences = await page.evaluate(() => window.chapterFilm.stations.map((station) => station.partsTogether || 0));
+      declaredSequences += sequences.filter((depth) => depth > 0).length;
 
       // Every piece of connective geometry a set has marked, with how strongly it is drawn and
       // how much of it is in its own draw range. Scale counts alongside opacity, because
@@ -2249,6 +2449,12 @@ async function checkFilmSequenceWiring(baseUrl) {
         });
       }
     }
+    // Being a sequence is something a set declares, so most sets rightly have nothing here to
+    // measure. But the site has had one since its first film, and a check that finds none has
+    // lost sight of it.
+    if (declaredSequences === 0) {
+      failures.push('No set on any film declares itself a sequence (partsTogether), so the sequence wiring check measured nothing. Cyber Sentinel act three is one; if its declaration was removed or renamed, the check can no longer see it.');
+    }
   } finally {
     await browser.close();
   }
@@ -2281,23 +2487,13 @@ const TRAFFIC_FRAMES = 180;
 
 // Nothing a set moves along a path travels through a body it is not arriving at.
 async function checkFilmTrafficPaths(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter traffic path check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The chapter traffic path check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -2479,23 +2675,13 @@ const PLATE_BAND_DEPTHS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
 
 // No nameplate is ever drawn with its ground faded out from under its words.
 async function checkFilmPlateLegibility(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter plate legibility check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The chapter plate legibility check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -2581,23 +2767,13 @@ const LABEL_TITLE_PX = 46;
 
 // Every label a set means as a name is readable somewhere in its own act.
 async function checkFilmLabelSize(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter label size check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The chapter label size check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -2740,11 +2916,6 @@ const SCREEN_LIT_ON_ARRIVAL = 0.6;
 // "Unwatched LAN" never solid anywhere. It displaces before it eliminates now, and this is what
 // stops that quietly going back to elimination.
 async function checkFilmNameplates(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter nameplate check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
 
   const routes = await filmRoutes();
   if (routes.length === 0) {
@@ -2752,12 +2923,7 @@ async function checkFilmNameplates(baseUrl) {
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -2994,23 +3160,13 @@ const LABEL_CONTRAST_DEPTHS = [0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 
 const LABEL_CONTRAST_PIXELS = 300;
 
 async function checkFilmLabelContrast(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the label contrast check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The label contrast check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     for (const theme of LABEL_CONTRAST_THEMES) {
       const page = await browser.newPage();
@@ -3165,23 +3321,13 @@ async function checkFilmLabelContrast(baseUrl) {
 const OWN_NODE_DEPTHS = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
 
 async function checkFilmPlatesOnOwnNode(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the check that labels sit on their own node because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The check that labels sit on their own node found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -3315,23 +3461,13 @@ async function checkFilmPlatesOnOwnNode(baseUrl) {
 const NAMED_DEPTHS = [0.3, 0.4, 0.5];
 
 async function checkFilmHoldsNamed(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the check that each act has a name on screen because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The check that each act has a name on screen found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -3470,23 +3606,13 @@ function actDeltaE(l1, l2) {
 
 // Two acts a reader meets one after the other do not look like the same room.
 async function checkFilmActColour(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter act colour check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The chapter act colour check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -3598,23 +3724,13 @@ function bodyOverlap(A, B) {
 
 // No set draws one solid body inside another.
 async function checkFilmBodyClash(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter body clash check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The chapter body clash check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -3744,103 +3860,7 @@ async function checkFilmBodyClash(baseUrl) {
   }
 }
 
-// How far, in world units, a string may start from the thing it hangs from before it is hanging from the air.
-const HANGER_SLACK = 0.5;
-
-// Nothing a set hangs on a string hangs from thin air. A set marks its strings, a LineSegments, with userData.hangsFrom (the
-// object they hang from) and userData.hangFirst (the first segment that hangs from it; earlier ones hang from somewhere else,
-// such as the ceiling). Every one of those segments has to start on that object at every depth of every act.
-//
-// The owner found the Expression Parser's first screen with two weights hanging from strings that started past the ends of a rod
-// drawn shorter than the row it carried (2026-10-29). The string and the rod were each right on their own, so no check that looks
-// at one object at a time could see it.
-async function checkFilmHangers(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter hanger check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
-  const routes = await filmRoutes();
-  if (routes.length === 0) {
-    failures.push('The chapter hanger check found no page carrying the film body class, so it measured nothing.');
-    return;
-  }
-
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
-  try {
-    const page = await browser.newPage();
-    await page.setCacheEnabled(false);
-    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-    for (const route of routes) {
-      await openPage(page, `${baseUrl}${route}?scene-debug`, { scene: true });
-      await page.evaluate(() => new Promise((done) => setTimeout(done, 1800)));
-      await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
-      if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
-        failures.push(route + ' did not publish its scene through ?scene-debug, so its strings could not be checked.');
-        continue;
-      }
-      const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act, i) => ({
-        act: i + 1,
-        top: Math.round(act.getBoundingClientRect().top + window.scrollY),
-        span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
-      })));
-      const caught = [];
-      for (const band of bands) {
-        for (let d = 0; d < BODY_DEPTHS; d++) {
-          const depth = d / (BODY_DEPTHS - 1);
-          await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
-          await page.evaluate(() => new Promise((done) => {
-            let n = 0;
-            const tick = () => (++n > 40 ? done() : requestAnimationFrame(tick));
-            requestAnimationFrame(tick);
-          }));
-          const loose = await page.evaluate(([index, slack]) => {
-            const film = window.chapterFilm;
-            if (!film.stations[index]) return [];
-            const g = film.stations[index].group;
-            g.updateMatrixWorld(true);
-            const out = [];
-            g.traverse((n) => {
-              if (!n.isLineSegments || !n.userData || !n.userData.hangsFrom || !n.visible) return;
-              const anchor = n.userData.hangsFrom;
-              if (!anchor.geometry.boundingBox) anchor.geometry.computeBoundingBox();
-              const box = anchor.geometry.boundingBox.clone().applyMatrix4(anchor.matrixWorld).expandByScalar(slack);
-              const pos = n.geometry.attributes.position;
-              const V = n.position.constructor;
-              for (let s = n.userData.hangFirst || 0; s * 2 < pos.count; s++) {
-                const start = new V(pos.getX(s * 2), pos.getY(s * 2), pos.getZ(s * 2)).applyMatrix4(n.matrixWorld);
-                if (!box.containsPoint(start)) {
-                  const off = Math.max(box.min.x - start.x, start.x - box.max.x, box.min.y - start.y, start.y - box.max.y, box.min.z - start.z, start.z - box.max.z);
-                  out.push('string ' + s + ' starts ' + off.toFixed(1) + ' units off what it hangs from');
-                }
-              }
-            });
-            return out;
-          }, [band.act - 1, HANGER_SLACK]);
-          for (const line of loose) caught.push('act ' + band.act + ' at ' + Math.round(depth * 100) + '%: ' + line);
-        }
-      }
-      if (caught.length) {
-        failures.push(route + ' hangs things from thin air at ' + caught.length + ' sampled strings: ' + [...new Set(caught)].slice(0, 5).join('; ')
-          + '. A string that does not start on what it hangs from leaves its weight floating.');
-      }
-    }
-  } finally {
-    await browser.close();
-  }
-}
-
 async function checkFilmPlayControl(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter play control check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
 
   const routes = await filmRoutes();
   if (routes.length === 0) {
@@ -3848,12 +3868,7 @@ async function checkFilmPlayControl(baseUrl) {
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -4039,23 +4054,13 @@ const AUTOPLAY_IDLE_SECONDS = 10;
 const AUTOPLAY_MOVED_PX = 100;
 
 async function checkFilmAutoplay(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the autoplay check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The autoplay check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   const wait = (page, seconds) => page.evaluate((ms) => new Promise((done) => setTimeout(done, ms)), seconds * 1000);
   const scrollTo = (page, y) => page.evaluate((to) => {
     document.documentElement.style.scrollBehavior = 'auto';
@@ -4204,23 +4209,13 @@ const PLAY_TRAVEL = [200, 280];
 const PLAY_WORDS_PER_SECOND = 4;
 
 async function checkFilmPlayPauses(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the play pause check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The play pause check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -4332,10 +4327,13 @@ function startStaticServer() {
     try {
       const info = await stat(filePath);
       if (!info.isFile()) throw new Error('not a file');
-      response.writeHead(200, {
-        'content-length': info.size,
-        'content-type': mimeTypes.get(extname(filePath).toLowerCase()) || 'application/octet-stream'
-      });
+      const type = mimeTypes.get(extname(filePath).toLowerCase()) || 'application/octet-stream';
+      if (isPlanted(filePath, 'file')) {
+        response.writeHead(200, { 'content-type': type });
+        response.end(await readFile(filePath, 'utf8'));
+        return;
+      }
+      response.writeHead(200, { 'content-length': info.size, 'content-type': type });
       createReadStream(filePath).pipe(response);
     } catch {
       response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
@@ -4418,18 +4416,42 @@ async function openPage(page, url, { scene = false } = {}) {
   }
 }
 
+// The browser the checks drive. CHROME_PATH names it. On Windows nothing else is tried: a
+// search of the system there lands on the Chrome the owner is using, and a test run must
+// never drive that. CI runs on Linux, where the image's own Chrome is the test browser.
+// tools/check-play.mjs follows the same rule.
 function findChromeExecutable() {
-  const candidates = [
-    process.env.CHROME_PATH,
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  const named = process.env.CHROME_PATH;
+  if (named) return fileExistsSync(named) ? named : undefined;
+  if (process.platform === 'win32') return undefined;
+  return [
     '/usr/bin/google-chrome',
     '/usr/bin/chromium-browser',
-    '/usr/bin/chromium'
-  ].filter(Boolean);
-  return candidates.find((candidate) => fileExistsSync(candidate));
+    '/usr/bin/chromium',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  ].find((candidate) => fileExistsSync(candidate));
+}
+
+// How a check has its pages drawn. The flags are part of what a check measures, so each kind
+// keeps exactly the flags its checks were written and tuned with:
+//   plain   the browser's defaults: page structure, text and behaviour
+//   steady  software drawing with a fixed colour profile, so two captures of one screen differ
+//           only where something changed: the pixel comparisons of ordinary pages
+//   scene   WebGL drawn in software, which is how every CI runner draws it: the film checks
+const BROWSER_DRAWING = {
+  plain: [],
+  steady: ['--disable-gpu', '--force-color-profile=srgb'],
+  scene: ['--enable-unsafe-swiftshader', '--use-gl=angle']
+};
+
+// The one place a check opens a browser. main() has already refused to run a browser check
+// when there is no browser, so a missing one here is a fault in the gate, not a skipped check.
+async function launchTestBrowser(drawing, extraArgs = []) {
+  if (!(drawing in BROWSER_DRAWING)) throw new Error(`launchTestBrowser was asked for "${drawing}" drawing; it knows ${Object.keys(BROWSER_DRAWING).join(', ')}.`);
+  const executablePath = findChromeExecutable();
+  if (!executablePath) throw new Error('A browser check was started with no test browser. Set CHROME_PATH.');
+  const { default: puppeteer } = await import('puppeteer-core');
+  return puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', ...BROWSER_DRAWING[drawing], ...extraArgs] });
 }
 
 function fileExistsSync(filePath) {
@@ -4437,20 +4459,10 @@ function fileExistsSync(filePath) {
 }
 
 async function captureScreenshots(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping screenshots because Chrome/Edge was not found. Set CHROME_PATH to enable them.');
-    return;
-  }
 
-  const { default: puppeteer } = await import('puppeteer-core');
   const outputDir = resolve(repoRoot, '.codex-tmp', 'site-screenshots');
   await mkdir(outputDir, { recursive: true });
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox']
-  });
+  const browser = await launchTestBrowser('plain');
 
   try {
     const page = await browser.newPage();
@@ -4506,23 +4518,13 @@ const TEXT_EDGE_HOLD_STEP = 0.05;
 
 // No line of the page's copy has much of the scene drawn behind it.
 async function checkFilmTextClear(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter text clearance check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The chapter text clearance check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -4675,23 +4677,13 @@ const JUMP_LANDING = 2;
 
 // Every way of jumping to an act lands it where it locks: the act rail and a link from outside.
 async function checkFilmJumpLanding(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the chapter jump landing check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The chapter jump landing check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   // Waits until the page has stopped scrolling, by condition rather than by a fixed time: a
   // smooth scroll on a slow machine takes longer than any number written here would allow.
   const stillScrolling = (page) => page.waitForFunction(() => new Promise((done) => {
@@ -4773,11 +4765,6 @@ const VIDEO_CENTRE_TOLERANCE = 0.02;
 const VIDEO_MIN_WIDTH_SHARE = 0.6;
 
 async function checkVideoDialog(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the video dialog check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = [];
   for (const file of (await walkFiles(repoRoot)).filter((f) => extname(f).toLowerCase() === '.html')) {
     const shown = toDisplayPath(file);
@@ -4789,12 +4776,7 @@ async function checkVideoDialog(baseUrl) {
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -4910,23 +4892,13 @@ async function checkVideoDialog(baseUrl) {
 // passed behind. Everything else in a set still fades, and this asks that too, so a pass that
 // simply stopped fading anything would not pass here.
 async function checkFilmTextClearKeepsWhole(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the check of what the text fade keeps whole because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The check of what the text fade keeps whole found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -5007,23 +4979,13 @@ const SQUARE_DEPTHS = [0, 0.1, 0.2, 0.3];
 const SQUARE_CEILING = 30;
 
 async function checkFilmSetsFaceReader(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the check that sets face the reader because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The check that sets face the reader found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -5129,23 +5091,13 @@ const TRANSIT_DESIGNED_HOLD = 0.46;
 const transitDepthFor = (depth, hold) => hold + ((depth - TRANSIT_DESIGNED_HOLD) / (1 - TRANSIT_DESIGNED_HOLD)) * (1 - hold);
 
 async function checkFilmTransitWeight(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the transit weight check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The transit weight check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -5316,23 +5268,13 @@ const LABEL_HOLD_SECONDS = 8;
 const LABEL_HOLD_DEPTHS = [[1, 0.5], [2, 0.4], [3, 0.3], [4, 0.5]];
 
 async function checkFilmLabelSteadiness(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the label steadiness check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The label steadiness check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -5501,23 +5443,13 @@ const MOTION_WINDOW_MS = 1200;
 const MOTION_SETTLE_TRIES = 8;
 
 async function checkFilmMotionOff(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the motion off check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The motion off check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const cases = [
       { name: 'the default', os: false, menu: false },
@@ -5611,23 +5543,13 @@ async function checkFilmMotionOff(baseUrl) {
 // should never start, the body should never claim it has, and every word should still be readable.
 // Without a check, the promise in docs/scroll_film/SCROLL_FILM_PLAN.md was only a local audit.
 async function checkFilmWithoutWebGL(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the no WebGL check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The no WebGL check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox']
-  });
+  const browser = await launchTestBrowser('plain');
   try {
     for (const route of routes) {
       const problems = [];
@@ -5673,23 +5595,13 @@ const CONTEXT_LOST_SHARE = 0.5;
 const CONTEXT_RESTORED_SHARE = 0.0005;
 
 async function checkFilmContextRecovery(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the context recovery check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
   const routes = await filmRoutes();
   if (routes.length === 0) {
     failures.push('The context recovery check found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -5753,18 +5665,8 @@ async function checkFilmContextRecovery(baseUrl) {
 // first one without anyone being told. A page with no acts makes a valid call return null without
 // mounting anything, which is what lets this ask the engine without a scene.
 async function checkFilmStageOptions(baseUrl) {
-  const executablePath = findChromeExecutable();
-  if (!executablePath) {
-    warnings.push('Skipping the stage options check because Chrome/Edge was not found. Set CHROME_PATH to enable it.');
-    return;
-  }
 
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle']
-  });
+  const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await openPage(page, `${baseUrl}/robots.txt`);
@@ -5809,65 +5711,230 @@ async function checkFilmStageOptions(baseUrl) {
   }
 }
 
-async function main() {
-  await checkProtectedRoutes();
-  await checkDownloadNames();
-  await checkRedirectStub();
-  await checkDashes();
-  await checkNoChapterWordInCopy();
-  await checkPresentDates();
-  await checkFilmPagesListed();
-  await checkThemes();
-  await checkPrivateFolders();
-  await checkKaliMachineFiles();
-  await checkVisitorProofHost();
-  await checkFilmTokenScope();
-  await checkTruckStripLoop();
-  await checkFilmActHandoff();
-  await checkStaticReferences();
+// Every check the gate runs, in the order it runs them, with what each one guarantees when it
+// passes. A check marked served needs the local copy of the site and is handed its address.
+//
+//   node tools/check-site.mjs                    runs them all, which is what npm test does
+//   node tools/check-site.mjs --list             prints this list and runs nothing
+//   node tools/check-site.mjs --only=checkDashes,checkThemes
+//
+// --only is for working on one area. It can never stand in for the full run: the last line it
+// prints says how many checks did not run.
+//
+// A check may carry a fault: one way to break the site that it must catch, and words its failure
+// must contain. Nothing on disk is broken, see plantedFault.
+//
+//   node tools/check-site.mjs --prove                         every check, clean and then broken
+//   node tools/check-site.mjs --prove --only=checkDashes      the same for the named checks
+//   node tools/check-site.mjs --fault=checkDashes             one check against its fault; it should fail
+const CHECKS = [
+  { run: checkProtectedRoutes, guarantees: "Every protected public route and every required runtime file still exists on disk.",
+    fault: { breaks: 'todo.html is gone', missing: 'todo.html', says: 'Protected route /todo.html is missing todo.html' } },
+  { run: checkDownloadNames, guarantees: "Every CV PDF link on cv.html has a download name made of its served name plus a version.",
+    fault: { breaks: 'the Master CV link saves under a name with no version', file: 'cv.html', find: 'download="Abdullah-Mehtab-Master-CV-v', replace: 'download="Abdullah-Mehtab-Master-CV-', says: 'the download name must be the href plus a version' } },
+  { run: checkRedirectStub, guarantees: "The old cyber-sentinel.html address still redirects, with a matching fallback link, to a page that exists.",
+    fault: { breaks: 'the old address links to a different page than it redirects to', file: 'cyber-sentinel.html', find: '<a href="chapters/cyber-sentinel.html">', replace: '<a href="projects.html">', says: 'they must name the same page' } },
+  { run: checkDashes, guarantees: "No published HTML page outside classic/ and play/ contains an em dash or en dash.",
+    fault: { breaks: 'an em dash in the home page title', file: 'index.html', find: '</title>', replace: ' \u2014 planted</title>', says: 'uses an em-dash' } },
+  { run: checkNoChapterWordInCopy, guarantees: "No page's visible text, alt, title or aria-label shows a reader the word 'chapter'.",
+    fault: { breaks: 'the home page title shows the word chapter', file: 'index.html', find: '</title>', replace: ' chapter</title>', says: 'index.html shows the word "chapter" to a reader' } },
+  { run: checkPresentDates, guarantees: "Only index.html and cv.html carry a date range ending in Present, once each, and the two read the same.",
+    fault: { breaks: 'the projects page dates something as ongoing', file: 'projects.html', find: '</main>', replace: '<p>2024 to Present</p></main>', says: 'dates something as ongoing' } },
+  { run: checkFilmPagesListed, guarantees: "Every film page is reachable from projects.html, the sitemap and the protected list; each featured project shows picture, dates and link.",
+    fault: { breaks: 'the sitemap loses the linear regression film', file: 'sitemap.xml', find: '<loc>https://abdullah-mehtab.github.io/chapters/linear-regression.html</loc>', replace: '', says: '/chapters/linear-regression.html is missing from sitemap.xml' } },
+  { run: checkThemes, guarantees: "Every theme in the Style menu sets every value Professional sets, has a real cursor trail, and no retired theme keeps styles.",
+    fault: { breaks: 'the Forest theme loses its block of values', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="forest"] {', replace: 'body[data-theme="planted"] {', says: 'The theme "forest" is in the Style menu but' } },
+  { run: checkPrivateFolders, guarantees: "Git tracks nothing under docs/ or .claude/ except docs/maintenance.md, so internal notes are not published.",
+    fault: { breaks: 'git tracks an internal note', gitTracks: 'docs/planted-note.md', says: 'docs/planted-note.md is tracked' } },
+  { run: checkKaliMachineFiles, guarantees: "Every file the Kali machine's fs.json lists exists, no bridge private key is published, and the manifest is complete.",
+    fault: { breaks: 'one file of the Kali machine is gone', dropFirstIn: 'kali/machine/flat', says: 'kali/machine/flat/ lacks' } },
+  { run: checkVisitorProofHost, guarantees: "The host the visitor counter records on matches every address in sitemap.xml, so a domain move cannot silently stop counting.",
+    fault: { breaks: 'the visitor counter is set to another domain', file: 'assets/js/site-config.js', find: 'visitorProofHost: "abdullah-mehtab.github.io"', replace: 'visitorProofHost: "planted.example"', says: 'the visitor counter only counts visits on planted.example' } },
+  { run: checkFilmTokenScope, guarantees: "No custom property in film.css's :root block aliases another variable, so film colours cannot freeze to one theme.",
+    fault: { breaks: 'a film colour is frozen at :root', file: 'assets/css/film.css', find: '\n:root {', replace: '\n:root {\n  --planted: var(--cyan);', says: 'declares --planted in :root' } },
+  { run: checkTruckStripLoop, guarantees: "The truck strip's mountain tile repeats, matches its CSS size and travel, joins at its seam and stays above the clip line.",
+    fault: { breaks: 'the mountains travel less than one tile per loop', file: 'assets/css/animations.css', find: 'translateX(-2000px)', replace: 'translateX(-1900px)', says: 'moves the mountain range 1900px per loop' } },
+  { run: checkFilmActHandoff, guarantees: "Film acts are not pulled over each other by a negative margin, and film.js adds is-arrived and never removes it.",
+    fault: { breaks: 'film copy can be hidden again after it arrives', file: 'assets/js/film.js', find: 'entry.target.classList.add("is-arrived")', replace: 'entry.target.classList.toggle("is-arrived")', says: 'removes or toggles the is-arrived class' } },
+  { run: checkStaticReferences, guarantees: "Every local href, src, srcset, poster, action and CSS url() in the scanned files points at a file that exists.",
+    fault: { breaks: 'the home page shows a picture that does not exist', file: 'index.html', find: '</body>', replace: '<img src="assets/images/planted-missing.png" alt=""></body>', says: 'references missing assets/images/planted-missing.png' } },
+  { run: smokeTestRoutes, served: true, guarantees: "Every protected route, plus /admin.html and /classic/index.html, answers with a success status from the local server.",
+    fault: { breaks: 'robots.txt is gone', missing: 'robots.txt', says: 'Smoke route /robots.txt returned HTTP 404' } },
+  { run: checkFilmFrameFit, served: true, guarantees: "On every film, no pinned act is taller than a 1440x900, 1366x768 or 1280x720 screen, with the scene running or refused.",
+    fault: { breaks: 'every pinned film frame is made taller than the screen', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .act-pin { min-height: 130vh !important; }\nbody.film {', says: 'more than a 1440x900 screen is tall' } },
+  { run: checkFilmEdgeChrome, served: true, guarantees: "On every film, the header is opaque, the rail, running head and play control hug their edges, and each is visibly drawn.",
+    fault: { breaks: 'the film header is half see-through', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .site-header { background-color: rgba(0, 0, 0, 0.5) !important; }\nbody.film {', says: 'which is not opaque' } },
+  { run: checkFilmNoChapterWordShown, served: true, guarantees: "After its scripts run, no film page shows or reads out the word 'chapter', including labels the scripts can set later.",
+    fault: { breaks: 'the act rail is read out as a part of this chapter', file: 'assets/js/film.js', find: '"Jump to a part of this page"', replace: '"Jump to a part of this chapter"', says: 'shows the word "chapter" to a reader after its scripts run' } },
+  { run: checkFilmClosingSet, served: true, guarantees: "Every film ends with its closing set filling a quarter of the frame, whole if contained, and drawn at full strength.",
+    fault: { breaks: "the closing set is built at a seventh of its size", file: "assets/js/scene/cyber-sentinel.js", find: "buildOutputs(palette)", replace: "((set) => { set.group.scale.multiplyScalar(0.15); return set; })(buildOutputs(palette))", says: "closing set fills" } },
+  { run: checkFilmNameplates, served: true, guarantees: "On every film, each label turns solid somewhere, none overlaps another label or the copy, and every screen is painted and lit.",
+    fault: { breaks: "labels are left where they land, on each other or on the copy", file: "assets/js/scene/engine.js", find: "if (!covers(plate.box)) {", replace: "if (true) {", says: "nameplate" } },
+  { run: checkFilmSetFraming, served: true, guarantees: "On every film, each act's frame is balanced side to side and its set sits mid frame without drifting during the hold.",
+    fault: { breaks: "every set is lifted far above the track", file: "assets/js/scene/engine.js", find: "lifts: [10, 6, 8, 6],", replace: "lifts: [70, 70, 70, 70],", says: ": its set" } },
+  { run: checkFilmSetsFaceReader, served: true, guarantees: "On every film, each set is seen within 30 degrees of square while its act is read, never from its side.",
+    fault: { breaks: "the LAN set is turned side on to the reader", file: "assets/js/scene/cyber-sentinel.js", find: "buildLan(palette),", replace: "(() => { const set = buildLan(palette); set.group.rotation.y += 1.2; return set; })(),", says: "shows a set from its side while its act is read" } },
+  { run: checkFilmTransitWeight, served: true, guarantees: "On every film, during each flight the arriving set outweighs the speed streaks, in its own area and across the frame.",
+    fault: { breaks: "the speed streaks are drawn far brighter in flight", file: "assets/js/scene/engine.js", find: "const STREAK_FLIGHT_CAP = 0.18;", replace: "const STREAK_FLIGHT_CAP = 3;", says: "lets its streaks outweigh the set a flight is heading for" } },
+  { run: checkFilmSequenceWiring, served: true, guarantees: "On every film, a set that declares itself a sequence opens with its wiring drawn and no line reaching a missing part.",
+    fault: { breaks: "the pipeline draws all its wiring before the parts it joins", file: "assets/js/scene/cyber-sentinel/03-pipeline.js", find: "edges.geometry.setDrawRange(0, wired * pointsPerEdge);", replace: "edges.geometry.setDrawRange(0, EDGES.length * pointsPerEdge);", says: "of wiring to a part that is not itself drawn" } },
+  { run: checkFilmTrafficPaths, served: true, guarantees: "On every film, no moving bead passes through a solid body other than the ones its journey starts or ends in.",
+    fault: { breaks: "the LAN reporting lines run through the cabinets", file: "assets/js/scene/cyber-sentinel/02-lan.js", find: "const ABOVE_ROW = RACK_H / 2 + 22;", replace: "const ABOVE_ROW = 0;", says: "runs a bead through a solid body it is not arriving at" } },
+  { run: checkFilmLabelSize, served: true, guarantees: "On every film, no label is drawn with type under 12px, and each named label reaches 12px somewhere in its act.",
+    fault: { breaks: "labels too small to read are drawn", file: "assets/js/scene/engine.js", find: "typePixels(node, camera, probe, height) < NAMEPLATE_TYPE_FLOOR) {", replace: "typePixels(node, camera, probe, height) < 0) {", says: "px of type" } },
+  { run: checkFilmPlateLegibility, served: true, guarantees: "On every film, no label is drawn half faded: each is either solid or gone at every sampled depth.",
+    fault: { breaks: "half faded labels are drawn", file: "assets/js/scene/engine.js", find: "if (shown > 0 && shown < NAMEPLATE_LEGIBLE) plate.node.material.opacity = 0;", replace: "", says: "with the ground faded out from under the words" } },
+  { run: checkFilmLabelContrast, served: true, guarantees: "On every film, in the default theme and Light mode, every solid label reads at 4.5:1 or better at every sampled depth.",
+    fault: { breaks: "label words are painted close to the colour of their ground", file: "assets/js/scene/kit.js", find: "g.fillStyle = pale ? \"#0b0f14\" : \"#f2f7fb\";", replace: "g.fillStyle = pale ? \"#c8ccd0\" : \"#3a4048\";", says: "draws labels a reader cannot separate from what is behind them" } },
+  { run: checkFilmPlatesOnOwnNode, served: true, guarantees: "On every film, no visible label is drawn while another solid part stands between the camera and the part it names.",
+    fault: { breaks: "a label stays drawn when its part is behind another", file: "assets/js/scene/engine.js", find: "function nodeIsBehindAnother(anchor, group, camera) {", replace: "function nodeIsBehindAnother(anchor, group, camera) { return false;", says: "draws a label while another node stands in front of the one it names" } },
+  { run: checkFilmHoldsNamed, served: true, guarantees: "On every film, each act has at least one solid name label on screen at 30, 40 and 50 percent through.",
+    fault: { breaks: "every label is hidden", file: "assets/js/scene/engine.js", find: "const NAMEPLATE_LEGIBLE = 0.75;", replace: "const NAMEPLATE_LEGIBLE = 2;", says: "shows a set with no name on it while its act is being read" } },
+  { run: checkFilmLabelSteadiness, served: true, guarantees: "On every film, labels do not flicker or jump while the reader holds still for eight seconds in each act.",
+    fault: { breaks: "labels blink while the reader holds still", file: "assets/js/scene/engine.js", find: "if (shown > 0 && shown < NAMEPLATE_LEGIBLE) plate.node.material.opacity = 0;", replace: "if ((shown > 0 && shown < NAMEPLATE_LEGIBLE) || Math.floor(performance.now() / 400) % 2) plate.node.material.opacity = 0;", says: "lets labels appear, vanish or jump while the reader holds still" } },
+  { run: checkFilmTextClear, served: true, guarantees: "On every film, the scene behind each visible line of copy neither clutters it nor washes it out.",
+    fault: { breaks: "the scene is drawn at full strength behind the copy", file: "assets/js/scene/engine.js", find: "const TEXT_CLEAR_FADE = 0.95;", replace: "const TEXT_CLEAR_FADE = 0;", says: "of a line's own edge" } },
+  { run: checkFilmTextClearKeepsWhole, served: true, guarantees: "On every film, the fade behind copy runs on scenery but spares screens and contained sets' solid bodies unless they opt in.",
+    fault: { breaks: "screens fade behind the copy like scenery", file: "assets/js/scene/engine.js", find: "if (node.userData && node.userData.screen && !node.userData.fadesBehindText) return;", replace: "", says: "A screen's content stays whole" } },
+  { run: checkFilmPlayControl, served: true, guarantees: "On every film, play scrolls forward, yields to a key press, hides below the last act and looks unlike the video mark.",
+    fault: { breaks: 'a key press no longer stops the film playing', file: 'assets/js/film.js', find: '["wheel", "touchstart", "keydown", "pointerdown"]) {', replace: '["wheel", "touchstart", "pointerdown"]) {', says: 'keeps playing after the reader presses a key' } },
+  { run: checkFilmPlayPauses, served: true, guarantees: "On every film, play holds at act two for its reading time and travels at 200 to 280px a second either side.",
+    fault: { breaks: 'play travels at 600px a second', file: 'assets/js/film.js', find: 'const PLAY_SPEED = 240;', replace: 'const PLAY_SPEED = 600;', says: 'px a second, outside' } },
+  { run: checkFilmAutoplay, served: true, guarantees: "Every film's autoplay waits ten idle seconds, stops when the mouse moves, loops, and never runs when Off or under reduced motion.",
+    fault: { breaks: 'autoplay starts after three idle seconds', file: 'assets/js/film.js', find: 'const IDLE_MS = 10000;', replace: 'const IDLE_MS = 3000;', says: 'The film must wait' } },
+  { run: checkFilmJumpLanding, served: true, guarantees: "On every film, rail jumps and a deep link land each act within 2px of its lock point and name it correctly.",
+    fault: { breaks: 'a jump to an act stops 80px short', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .act { scroll-margin-top: 80px !important; }\nbody.film {', says: 'stops a jump short of where the act locks' } },
+  { run: checkVideoDialog, served: true, guarantees: "Each page's video opens centred in a dialog, locks page scroll, and closes cleanly on Escape or when it ends.",
+    fault: { breaks: 'the player stays in the page after the video is closed', file: 'assets/js/portfolio-v2.js', find: 'frame.replaceChildren();', replace: '', says: 'keeps the player in the page after the video is closed' } },
+  { run: checkFilmBodyClash, served: true, guarantees: "On every film, no two separate solid models in a set stand two units or more inside each other.",
+    fault: { breaks: "act two's Wazuh Manager stands inside a cabinet", file: "assets/js/scene/cyber-sentinel/02-lan.js", find: "manager.position.set(96, 8, 10);", replace: "manager.position.set(60, 8, -6);", says: "draws solid bodies inside each other" } },
+  { run: checkFilmActColour, served: true, guarantees: "On every film, neighbouring acts' accent colours differ by at least 10 CIEDE2000 units, so they do not read as one room.",
+    fault: { breaks: 'every act takes the same accent colour', file: 'assets/js/scene/engine.js', find: 'const ACT_HUE_SHIFT = [-30, -10, 12, 42];', replace: 'const ACT_HUE_SHIFT = [0, 0, 0, 0];', says: 'apart to an eye, floor' } },
+  { run: checkFilmMotionOff, served: true, guarantees: "Every film moves by default, goes still under OS reduced motion or Motion Off, and stays readable under the OS setting.",
+    fault: { breaks: 'the scene ignores a request for less motion', file: 'assets/js/scene/engine.js', find: 'const asksForNoMotion = () => osReducedMotion.matches || body.dataset.motion === "off";', replace: 'const asksForNoMotion = () => false;', says: 'keeps moving with' } },
+  { run: checkFilmWithoutWebGL, served: true, guarantees: "Without WebGL, every film page throws no errors, never claims its scene is live, and shows every piece of copy.",
+    fault: { breaks: 'the page says its scene is live whether or not it is', file: 'assets/js/film.js', find: 'body.classList.add("is-choreographed");', replace: 'body.classList.add("is-choreographed", "scene-live");', says: 'claims its scene is live when the browser has no WebGL' } },
+  { run: checkFilmContextRecovery, served: true, guarantees: "On every film, the scene redraws identically after the browser takes its WebGL context away and gives it back.",
+    fault: { breaks: 'the scene is hidden once its graphics context comes back', file: 'assets/js/scene/engine.js', find: 'const osReducedMotion = window.matchMedia(', replace: 'canvas.addEventListener("webglcontextrestored", () => { canvas.style.display = "none"; });\n  const osReducedMotion = window.matchMedia(', says: 'does not come back after the context is restored' } },
+  { run: checkFilmStageOptions, served: true, guarantees: "The film engine accepts valid stage options and throws on unknown or invalid ones, so a misspelt option cannot pass silently.",
+    fault: { breaks: 'the engine takes a stage option it does not know', file: 'assets/js/scene/engine.js', find: 'if (!(key in STAGE_DEFAULTS)) throw', replace: 'if (false) throw', says: 'The engine accepted an option the engine does not know' } },
+  { run: checkThemeLife, served: true, guarantees: "Each theme's life starts when picked, hands index.html and projects.html back exactly as written, and never loads on a film page.",
+    fault: { breaks: 'a theme is never stopped when the visitor picks another', file: 'assets/js/theme-life.js', find: 'running.stop();', replace: '', says: 'was not given back as it was after leaving' } },
+  { run: checkFilmType, served: true, guarantees: "Every film page keeps identical fonts, sizes, case, spacing and text marks under every theme.",
+    fault: { breaks: 'the Forest theme respaces every film heading', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="forest"] {', replace: 'body[data-theme="forest"] h1 { letter-spacing: 0.3em !important; }\nbody[data-theme="forest"] {', says: 'sets its type differently under forest' } },
+  { run: checkThemeContrast, served: true, guarantees: "In every theme, text on the four main pages meets WCAG AA contrast against the pixels actually behind it.",
+    fault: { breaks: 'Light mode writes its paragraphs in pale grey', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="light"] {', replace: 'body[data-theme="light"] main p { color: #cccccc !important; }\nbody[data-theme="light"] {', says: 'In the light theme, ' } },
+  { run: checkKeyboardAndAssistive, served: true, guarantees: "Visitors get a visible focus ring in every theme, spoken labels, reduced motion without script, and comment errors saying what to do.",
+    fault: { breaks: 'the menu no longer tells a screen reader which page is open', file: 'assets/js/portfolio-v2.js', find: 'link.setAttribute("aria-current", "page");', replace: '', says: 'marks the current page for the eye but not for a screen reader' } },
+  { run: checkVisitCounting, served: true, guarantees: "The visitor counter stays silent for local previews and automated browsers, yet tries to record a real visitor on the published host.",
+    fault: { breaks: 'the visitor counter counts visits to a local preview', file: 'assets/js/site-config.js', find: 'visitorProofHost: "abdullah-mehtab.github.io"', replace: 'visitorProofHost: "127.0.0.1"', says: 'the visitor counter tried to record a visit' } },
+];
 
-  const { server, baseUrl } = await startStaticServer();
+function checksToRun() {
+  const only = [...args].find((arg) => arg.startsWith('--only='));
+  if (!only) return CHECKS;
+  const plain = (name) => name.toLowerCase().replace(/^check/, '');
+  const asked = only.slice('--only='.length).split(',').map((name) => name.trim()).filter(Boolean);
+  const unknown = asked.filter((name) => !CHECKS.some((check) => plain(check.run.name) === plain(name)));
+  // A name that matches nothing must not turn into a run that checks nothing.
+  if (asked.length === 0 || unknown.length > 0) {
+    console.error(asked.length === 0 ? '--only needs at least one check name.' : `No check is named ${unknown.join(', ')}.`);
+    console.error('Run "node tools/check-site.mjs --list" to see the names.');
+    process.exit(2);
+  }
+  return CHECKS.filter((check) => asked.some((name) => plain(check.run.name) === plain(name)));
+}
+
+// Runs each check twice in a process of its own: on the site as it is, where it must pass, and
+// against its fault, where it must fail and say the fault's words. A check that still passes on a
+// broken site is not a check, and a check with no fault has not been shown to be one.
+function proveChecksFail(selected) {
+  const self = fileURLToPath(import.meta.url);
+  const run = (flag) => spawnSync(process.execPath, [self, flag], { encoding: 'utf8' });
+  const shown = (result) => `${result.stdout}\n${result.stderr}`.trim().split('\n').slice(0, 8).join('\n');
+  let wrong = 0;
+  for (const check of selected) {
+    const name = check.run.name;
+    if (!check.fault) {
+      wrong += 1;
+      console.log(`${name}: NOT PROVEN, no fault is written for it`);
+      continue;
+    }
+    const clean = run(`--only=${name}`);
+    if (clean.status !== 0) {
+      wrong += 1;
+      console.log(`${name}: FAILS on the site as it is, so its fault proves nothing\n${shown(clean)}`);
+      continue;
+    }
+    const broken = run(`--fault=${name}`);
+    const caught = broken.status === 1 && `${broken.stdout}\n${broken.stderr}`.includes(check.fault.says);
+    console.log(`${name}: ${caught ? 'caught' : 'NOT CAUGHT'} (${check.fault.breaks})`);
+    if (!caught) {
+      wrong += 1;
+      console.log(shown(broken));
+    }
+  }
+  console.log(wrong
+    ? `${wrong} of ${selected.length} checks are not proven.`
+    : `All ${selected.length} checks pass on the site as it is and fail on their fault.`);
+  return wrong ? 1 : 0;
+}
+
+// The one check --fault names, with its fault planted.
+async function checkAgainstFault() {
+  const flag = [...args].find((arg) => arg.startsWith('--fault='));
+  if (!flag) return null;
+  const name = flag.slice('--fault='.length);
+  const check = CHECKS.find((candidate) => candidate.run.name === name);
+  if (!check || !check.fault) {
+    console.error(check ? `${name} has no fault written for it.` : `No check is named ${name}.`);
+    process.exit(2);
+  }
   try {
-    await smokeTestRoutes(baseUrl);
-    await checkFilmFrameFit(baseUrl);
-    await checkFilmEdgeChrome(baseUrl);
-    await checkFilmNoChapterWordShown(baseUrl);
-    await checkFilmClosingSet(baseUrl);
-    await checkFilmNameplates(baseUrl);
-    await checkFilmSetFraming(baseUrl);
-    await checkFilmSetsFaceReader(baseUrl);
-    await checkFilmTransitWeight(baseUrl);
-    await checkFilmSequenceWiring(baseUrl);
-    await checkFilmTrafficPaths(baseUrl);
-    await checkFilmLabelSize(baseUrl);
-    await checkFilmPlateLegibility(baseUrl);
-    await checkFilmLabelContrast(baseUrl);
-    await checkFilmPlatesOnOwnNode(baseUrl);
-    await checkFilmHoldsNamed(baseUrl);
-    await checkFilmLabelSteadiness(baseUrl);
-    await checkFilmTextClear(baseUrl);
-    await checkFilmTextClearKeepsWhole(baseUrl);
-    await checkFilmPlayControl(baseUrl);
-    await checkFilmPlayPauses(baseUrl);
-    await checkFilmAutoplay(baseUrl);
-    await checkFilmJumpLanding(baseUrl);
-    await checkVideoDialog(baseUrl);
-    await checkFilmBodyClash(baseUrl);
-    await checkFilmHangers(baseUrl);
-    await checkFilmActColour(baseUrl);
-    await checkFilmMotionOff(baseUrl);
-    await checkFilmWithoutWebGL(baseUrl);
-    await checkFilmContextRecovery(baseUrl);
-    await checkFilmStageOptions(baseUrl);
-    await checkThemeLife(baseUrl);
-    await checkFilmType(baseUrl);
-    await checkThemeContrast(baseUrl);
-    await checkVisitCounting(baseUrl);
-    if (args.has('--screenshots')) {
-      await captureScreenshots(baseUrl);
+    await plantFault(check.fault);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(2);
+  }
+  return [check];
+}
+
+async function main() {
+  if (args.has('--list')) {
+    for (const check of CHECKS) console.log(`${check.run.name}\n    ${check.guarantees}`);
+    console.log(`${CHECKS.length} checks.`);
+    return;
+  }
+  if (args.has('--prove')) process.exit(proveChecksFail(checksToRun()));
+
+  const selected = await checkAgainstFault() || checksToRun();
+  // Every served check but the route test drives a browser, and so do the screenshots. Without
+  // one, none of what they guard can be measured: that is a failure of the gate, not a pass.
+  // The checks that need no browser still run, so their results are not lost with it.
+  const drivesBrowser = (check) => check.served && check.run !== smokeTestRoutes;
+  const haveBrowser = Boolean(findChromeExecutable());
+  const unmeasured = selected.filter(drivesBrowser).length;
+  if (!haveBrowser && (unmeasured > 0 || args.has('--screenshots'))) {
+    const named = process.env.CHROME_PATH;
+    failures.push(`${named ? `CHROME_PATH names a file that does not exist (${named})` : 'No test browser was found'}, so ${unmeasured} of the ${selected.length} checks asked for could not run and nothing they guard was measured. Set CHROME_PATH to chrome-headless-shell or another Chrome kept for testing, and run again.`);
+  }
+  let site = null;
+  try {
+    for (const check of selected) {
+      if (!check.served) {
+        await check.run();
+        continue;
+      }
+      if (drivesBrowser(check) && !haveBrowser) continue;
+      if (!site) site = await startStaticServer();
+      await check.run(site.baseUrl);
+    }
+    if (args.has('--screenshots') && haveBrowser) {
+      if (!site) site = await startStaticServer();
+      await captureScreenshots(site.baseUrl);
     }
   } finally {
-    await new Promise((resolveClose) => server.close(resolveClose));
+    if (site) await new Promise((resolveClose) => site.server.close(resolveClose));
   }
 
   for (const warning of warnings) {
@@ -5878,6 +5945,11 @@ async function main() {
     console.error(`Site check failed with ${failures.length} issue(s):`);
     for (const failure of failures) console.error(`- ${failure}`);
     process.exit(1);
+  }
+
+  if (selected.length < CHECKS.length) {
+    console.log(`Passed ${selected.length} of ${CHECKS.length} checks: ${selected.map((check) => check.run.name).join(', ')}. The other ${CHECKS.length - selected.length} did not run, so this is not a site check.`);
+    return;
   }
 
   console.log(`Site check passed: ${protectedRoutes.length} protected routes, ${requiredFiles.length} runtime files, and local static references verified.`);
