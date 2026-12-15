@@ -187,8 +187,9 @@ export class World {
     } else if (road) {
       surface = roadSurfaceForPath(road);
     } else if (court) {
-      // A stop's own ground: its paved court drives like the paved boulevard, its bare earth like the farm track.
-      surface = roadSurfaceForPath({ id: 'forecourt', name: 'forecourt', hierarchy: court === 'dirt' ? 'dirt' : 'plaza' });
+      // A stop's own ground: its paving drives like a street, so the car keeps its speed turning in off the road,
+      // and its bare earth like the farm track.
+      surface = roadSurfaceForPath({ id: 'forecourt', name: 'forecourt', hierarchy: court === 'dirt' ? 'dirt' : 'street' });
     } else if (depth > -0.3) {
       // The strip of beach the sea reaches.
       surface = SURFACES.shore;

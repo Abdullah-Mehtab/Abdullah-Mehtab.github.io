@@ -307,7 +307,8 @@ class Stop:
         self.trees.append((kind, float(x), float(z), float(size)))
 
     def drives_like(self, name, surface):
-        """Says that ground of this colour is not paving. The game reads it for grip: "dirt" drives like the farm track."""
+        """Says that ground of this colour is not paving. The game reads it for grip: "dirt" drives like the farm track,
+        at about a third of the road's top speed, so build_island.py allows it only at a stop on a dirt track."""
         self.surfaces[name] = surface
 
     def _lay(self, name):

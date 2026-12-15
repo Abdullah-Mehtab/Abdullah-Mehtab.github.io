@@ -197,12 +197,8 @@ def grounds(stop):
     apart from the drive and bends to a paved forecourt at the doors, which reaches left to take the bike stands.
     Shrubs and grasses grow in bark beds along three walls and beside the drive. At the back a service path runs from
     the foot of the fire stair, past the back door and the bin store, round to the car park."""
-    # The lawn is laid first, so every other ground is drawn over it, and only ever as an apron. Stops.groundAt gives
-    # the surface of the first ground it finds under a point, and a colour laid only by apron is made after every
-    # colour laid by patch or path, so the asphalt, paving and beds are found before the lawn beneath them. Laid as a
-    # patch or path, the lawn could make the car park drive like dirt.
+    # The lawn is laid first, so every other ground is drawn over it.
     stop.apron("lawn", -15.0, 19.0, -9.8)
-    stop.drives_like("lawn", "dirt")
     car_park(stop)
     entrance(stop)
     beds(stop)
@@ -283,7 +279,6 @@ def beds(stop):
     stop.path("bed", [(-8.65, 1.2), (-8.65, -8.9)], 1.8)
     stop.patch("bed", [(DRIVE[0] - 0.24, 5.42), (DRIVE[0] - 0.24, 12.4), (2.0, 12.9), (1.3, 12.6), (0.75, 10.4), (0.55, 7.8), (0.8, 5.42)])
     stop.path("bed", [(PARKING["x1"] + 1.2, 0.6), (PARKING["x1"] + 1.2, 13.3)], 1.9)
-    stop.drives_like("bed", "dirt")
     for colour, x, z, radius, height in (
             ("shrub", 3.7, 1.95, 0.5, 0.65), ("grasses", 5.1, 2.05, 0.45, 0.9), ("shrub", 6.65, 1.95, 0.55, 0.7),
             ("shrub", -8.6, 0.1, 0.6, 0.8), ("grasses", -8.75, -3.0, 0.5, 0.95), ("shrub", -8.6, -6.4, 0.65, 0.85),

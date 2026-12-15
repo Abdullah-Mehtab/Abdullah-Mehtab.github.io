@@ -93,7 +93,6 @@ def beds(stop):
     """Soil beds against the plinth, along its front either side of the court and down both sides of the building,
     planted with shrubs that stay below the ground-floor windows."""
     inner, front, back = PLINTH["x"] - 0.5, PLINTH["front"] + 1.3, PLINTH["back"] + 0.1
-    stop.drives_like("bed", "dirt")
     for sign in (-1, 1):
         stop.patch("bed", [(sign * 5.0, COURT["back"]), (sign * 5.0, front), (sign * BED_OUT, front),
                            (sign * BED_OUT, back), (sign * inner, back), (sign * inner, COURT["back"])])

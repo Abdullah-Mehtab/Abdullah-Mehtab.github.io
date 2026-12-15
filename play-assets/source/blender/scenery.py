@@ -85,19 +85,28 @@ class Piece:
                 angle = index / sides * math.tau
                 points.append((x + math.cos(angle) * radius, y, z + math.sin(angle) * radius))
         faces = []
+        array = np.array(points)
         for ring in range(len(rings) - 1):
+            # Each side faces away from the bar's own axis where the side is: halfway between the two rings it
+            # joins. A leaning bar's rings are further apart sideways than the bar is thick, so one ring's centre
+            # is no guide to which way a side faces.
+            axis = (np.array(rings[ring][:3]) + np.array(rings[ring + 1][:3])) / 2
             for index in range(sides):
                 a, b = ring * sides + index, ring * sides + (index + 1) % sides
-                faces.append((a, a + sides, b + sides, b))
-        fixed = []
-        array = np.array(points)
-        for face in faces:
-            # Each side faces away from the bar's own axis at its height.
-            centre = array[list(face)].mean(axis=0)
-            ring = min(range(len(rings)), key=lambda i: abs(rings[i][1] - centre[1]))
-            axis = np.array([rings[ring][0], centre[1], rings[ring][2]])
-            fixed += _outward(array, [face], axis)
-        self.add(points, fixed, colour)
+                faces += _outward(array, [(a, a + sides, b + sides, b)], axis)
+        check_one_skin(faces)
+        self.add(points, faces, colour)
+
+
+def check_one_skin(faces):
+    """Stops the build if two neighbouring faces of a shape face opposite ways: one of them would be drawn inside out,
+    and a shape drawn one-sided then shows as hollow or not at all from some directions."""
+    seen = set()
+    for face in faces:
+        for a, b in zip(face, face[1:] + face[:1]):
+            if (a, b) in seen:
+                raise SystemExit(f"The scenery has a shape with a face turned inside out: the edge {a} to {b} is walked the same way by two faces.")
+            seen.add((a, b))
 
 
 def round_tree(rng, size):

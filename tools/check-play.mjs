@@ -62,6 +62,7 @@ const FAULTS = {
   'dead-link': 'does not exist',
   'ghost-building': 'FAULT_ghost',
   'grass-forecourt': 'drives as grass',
+  'slow-forecourt': 'holds the car to',
   'dead-headlight-switch': 'The headlight switch does not switch',
   'ctrl-drives': 'Ctrl+W drove the car forward',
   'lamp-never-breaks': 'it is still standing',
@@ -319,6 +320,7 @@ function judge(result) {
   for (const court of car.forecourts) {
     if (!court.found) failures.push(`No ground laid by the stop ${court.id} was found in front of it, so its forecourt could not be checked.`);
     else if (/grass/.test(court.surface)) failures.push(`The forecourt of the stop ${court.id} drives as ${court.surface}; ground a stop has laid is paving or earth.`);
+    else if (!court.earth && court.topSpeed < 1) failures.push(`The paved forecourt of the stop ${court.id} holds the car to ${court.topSpeed} of a street's top speed; turning in off the road must not slow the car.`);
   }
   if (!car.lights.atStart || car.lights.afterOneSwitch || !car.lights.afterTwoSwitches) {
     failures.push(`The headlight switch does not switch: beam on at start ${car.lights.atStart}, after one press ${car.lights.afterOneSwitch}, after two ${car.lights.afterTwoSwitches}.`);
@@ -627,7 +629,10 @@ function installProbe() {
         const from = new Vector3(x, 30, z);
         const down = new Vector3(0, -1, 0);
         const hit = laid.some((mesh) => { const hits = []; mesh.raycast({ ray: { origin: from, direction: down }, near: 0, far: 100, layers: mesh.layers }, hits); return hits.length > 0; });
-        if (hit) return { id, found: true, surface: world.getSurfaceInfo({ x, z }).label };
+        if (hit) {
+          const surface = world.getSurfaceInfo({ x, z });
+          return { id, found: true, surface: surface.label, earth: surface.roadHierarchy === 'dirt', topSpeed: surface.topSpeedFactor };
+        }
       }
       return { id, found: false, surface: null };
     });
@@ -1285,6 +1290,10 @@ function installProbe() {
       scene.add(ghost);
     }
     if (name === 'grass-forecourt') world.stops.groundAt = () => null;
+    if (name === 'slow-forecourt') {
+      const real = world.getSurfaceInfo.bind(world);
+      world.getSurfaceInfo = (position) => { const surface = real(position); return surface.roadId === 'forecourt' ? { ...surface, topSpeedFactor: 0.9 } : surface; };
+    }
     if (name === 'dead-headlight-switch') vehicle.toggleHeadlights = () => {};
     if (name === 'ctrl-drives') window.addEventListener('keydown', (event) => { if (event.ctrlKey && event.code === 'KeyW') game.input.actions.forward = true; });
     if (name === 'lamp-never-breaks') game.physics.setPostLoose = () => {};

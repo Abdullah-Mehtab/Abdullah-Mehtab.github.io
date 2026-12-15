@@ -261,8 +261,7 @@ def grounds(stop):
     for strip in ((x0 - out, x1 + out, z1 - inside, z1 + out), (x0 - out, x1 + out, z0 - out, z0 + inside),
                   (x0 - out, x0 + inside, z0 - out, z1 + out), (x1 - inside, x1 + out, z0 - out, z1 + out)):
         stop.patch("gravel", rectangle(*strip))
-    # Gravel is loose under a tyre, as the farm track is. Grass and the island's trees keep off it.
-    stop.drives_like("gravel", "dirt")
+    # Grass and the island's trees keep off the gravel.
     stop.keep_clear(x0 - out, x1 + out, z0 - out, z1 + out)
 
     # The yard, from a metre inside the fence to under the building's plinth, and out through the gate to meet the

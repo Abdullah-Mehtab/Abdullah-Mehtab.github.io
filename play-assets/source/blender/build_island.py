@@ -647,6 +647,11 @@ def plan_stops(zones, roads, island_radius):
         nearest = road["center"][int(np.linalg.norm(road["center"] - origin, axis=1).argmin())]
         front = unit(nearest - origin)
         stop = entry["build"]()
+        # Dirt holds the car to about a third of its speed on a road. That belongs at the end of a dirt track; in
+        # the grounds of a stop on a paved road it reads as the car failing whenever it nears a building.
+        if stop.surfaces and road["hierarchy"] != "dirt":
+            raise SystemExit(f"The stop {zone['id']} stands on a paved road and marks ground as {sorted(set(stop.surfaces.values()))}: "
+                             f"{sorted(stop.surfaces)}. Only a stop on a dirt track lays ground that slows the car.")
         # No grass grows through an apron: its whole run, out to the road's verge, is kept clear.
         to_verge = np.linalg.norm(nearest - origin) - road["width"] / 2 - road["shoulder"]
         for _, x0, x1, z_near, _ in stop.aprons:

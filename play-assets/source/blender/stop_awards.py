@@ -171,7 +171,6 @@ def grounds(stop):
     # Beds of earth: a crescent round the court, open where the walk comes in, and beds at the foot of the
     # platform. The left bed turns the back corner; on the right the service path takes the corner.
     wreath = COURT_RADIUS + 1.2
-    stop.drives_like("bed", "dirt")
     for side in (-1, 1):
         stop.path("bed", around_court(wreath, side * 26, side * 90, 5), 1.8)
     stop.patch("bed", [(-8.0, 2.75), (-9.7, 2.75), (-9.7, -7.6), (3.0, -7.6), (3.0, -6.0), (-8.0, -6.0)])

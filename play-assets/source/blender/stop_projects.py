@@ -195,7 +195,6 @@ def grounds(stop):
     stop.patch("gravel", [(left, front + 0.1), (left, 5.8), (-8.6, 5.6), (-9.8, 5.3), (-11.0, 5.0), (-12.1, 4.9),
                           (-12.9, 4.4), (-13.1, 3.0), (-13.0, 1.2), (-12.9, -0.6), (-12.4, -1.5), (-11.0, -1.55),
                           (-8.3, -1.55), (-8.3, front + 0.1)])
-    stop.drives_like("gravel", "dirt")
     # Stone to the right: the way a truck swings from the drive to the crane, worn into a curve.
     stop.patch("gravel", [(right, front + 1.6), (corner, front + 1.6), (corner, gantry_z + 1.9), (5.0, 5.4), (3.6, 5.9),
                           (2.0, 6.3), (0.5, 6.6), (right, 6.8)])
@@ -249,7 +248,6 @@ def raised_bed(stop, x0, x1, front):
     """A bed against the front wall under the office window, edged with old sleepers and planted with low shrubs that
     stay below the sill."""
     stop.patch("soil", [(x0, front + 0.1), (x1, front + 0.1), (x1, front + 1.6), (x0, front + 1.6)])
-    stop.drives_like("soil", "dirt")
     top = 0.22
     for x, z, width, depth in (((x0 + x1) / 2, front + 1.5, x1 - x0, 0.2), (x0 + 0.1, front + 0.82, 0.2, 1.16),
                                (x1 - 0.1, front + 0.82, 0.2, 1.16)):
