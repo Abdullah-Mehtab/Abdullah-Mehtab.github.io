@@ -84,6 +84,8 @@ const FAULTS = {
   // and its message names the file. The judgments made after loading are never reached.
   'missing-model': { rule: 'page-loads', words: 'runtime-props.glb' },
   'missing-car': { rule: 'page-loads', words: 'sabre-turbo.glb' },
+  'car-wheel-renamed': { rule: 'page-loads', words: 'WheelSpinWheelFrontLeft' },
+  'car-lamp-renamed': { rule: 'page-loads', words: 'flush_red_tail_lamp' },
   'no-fcc': { rule: 'kept-part-present', words: 'VIS_Landmark_education' },
   // Hiding the material leaves the ground object visible to the scene traversal but removes it from the picture.
   'hidden-ground': { rule: 'kept-part-drawn', words: 'ground (' },
@@ -151,6 +153,7 @@ const UNPROVED = [
 ];
 
 const faultRules = new Set(Object.values(FAULTS).map(({ rule }) => rule));
+const carPartList = fault === 'car-wheel-renamed' ? 'nodes' : fault === 'car-lamp-renamed' ? 'materials' : null;
 
 // Blender records which zones have a built stop. A zone on its own need not have anything to draw.
 let keptStops;
@@ -360,7 +363,14 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
     page.on('console', (message) => {
       // A stopped request to another site prints its own console error; it is counted as an outside request.
       if (message.type() === 'error' && !/net::ERR_FAILED|net::ERR_BLOCKED_BY_CLIENT/.test(message.text())) {
-        result.consoleErrors.push(message.text().slice(0, 300));
+        let text = message.text();
+        // Puppeteer can print the Error passed to console.error as JSHandle@error.
+        // Keep the boot error's first line so the missing part is named on the page-loads failure line.
+        if (text.startsWith('Portfolio Drive failed to boot:')) {
+          const description = message.args()[1]?.remoteObject().description;
+          if (description) text = text.replace('JSHandle@error', description.split('\n')[0]);
+        }
+        result.consoleErrors.push(text.slice(0, 300));
       }
     });
     page.on('pageerror', (error) => result.pageErrors.push(String(error.message).slice(0, 300)));
@@ -1856,6 +1866,30 @@ function localFileForLink(href) {
   return file.startsWith(repoRoot + sep) ? file : null;
 }
 
+function renameCarPart(data, list, name) {
+  // A GLB starts with a 12 byte file header and an 8 byte chunk header.
+  // The first chunk holds the JSON. Its length excludes both headers.
+  if (data.length < 20 || data.toString('utf8', 16, 20) !== 'JSON') {
+    throw new Error('The first GLB chunk is not JSON');
+  }
+  const end = 20 + data.readUInt32LE(12);
+  if (end > data.length) throw new Error('The GLB JSON chunk runs past the end of the file');
+  const json = data.subarray(20, end);
+  const parts = JSON.parse(json.toString('utf8'))[list];
+  const quotedName = JSON.stringify(name);
+  const offset = json.indexOf(quotedName);
+  if (offset === -1 || !parts?.some((part) => part.name === name)) {
+    throw new Error(`Could not find the name ${name} in the GLB ${list}`);
+  }
+  if (json.lastIndexOf(quotedName) !== offset) {
+    throw new Error(`The name ${name} occurs more than once in the GLB JSON`);
+  }
+
+  // Both target names start with an ASCII letter other than X. Replacing that one byte after the
+  // opening quote keeps every length and offset intact, including the start of the binary chunk.
+  json.write('X', offset + 1);
+}
+
 async function startServer() {
   const types = new Map([
     ['.html', 'text/html; charset=utf-8'], ['.js', 'text/javascript; charset=utf-8'], ['.css', 'text/css; charset=utf-8'],
@@ -1877,11 +1911,20 @@ async function startServer() {
       response.end('not found');
       return;
     }
+    const renamePart = carPartList && file.endsWith(`${sep}sabre-turbo.glb`);
     try {
       const data = await readFile(file);
+      if (renamePart) renameCarPart(data, carPartList, FAULTS[fault].words);
       response.writeHead(200, { 'content-type': types.get(extname(file).toLowerCase()) || 'application/octet-stream' });
       response.end(data);
-    } catch {
+    } catch (error) {
+      if (renamePart) {
+        // Keep the server's diagnosis out of the browser error that must prove the game caught the fault.
+        console.error(`Could not apply ${fault} to sabre-turbo.glb: ${error.message}. Check the exported model and the part name in tools/check-play.mjs.`);
+        response.writeHead(500);
+        response.end('Could not rename the car part. Check the test server log.');
+        return;
+      }
       response.writeHead(404);
       response.end('not found');
     }

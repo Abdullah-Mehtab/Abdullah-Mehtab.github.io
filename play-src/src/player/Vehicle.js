@@ -355,6 +355,7 @@ export class Vehicle {
   }
 
   installVehicleModel(model) {
+    checkVehicleModelParts(model);
     this.modelRoot.clear();
     this.lampMaterials = {};
     model.name = 'VehicleModel_SabreTurboGLB';
@@ -1016,6 +1017,27 @@ export class Vehicle {
     const quaternion = new THREE.Quaternion(q.x, q.y, q.z, q.w);
     const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion);
     return Math.atan2(forward.x, forward.z);
+  }
+}
+
+// Check exact names on the exported model before preparing materials or merging meshes.
+// The prefix matches used to animate the wheels can include more objects than the required pivots.
+function checkVehicleModelParts(model) {
+  const missingPivots = new Set(WHEEL_VISUAL_SPECS.flatMap(({ rootName }) => [rootName, `WheelSpin${rootName}`]));
+  const missingLamps = new Set(Object.keys(LAMP_MATERIALS));
+  model.traverse((object) => {
+    // The scene itself is renamed during installation, so its name cannot identify a wheel pivot.
+    if (object !== model) missingPivots.delete(object.name);
+    if (!object.isMesh) return;
+    for (const material of [object.material].flat()) {
+      missingLamps.delete(material?.name);
+    }
+  });
+
+  const missing = [...missingPivots, ...missingLamps];
+  if (missing.length) {
+    throw new Error(`The car model sabre-turbo.glb is missing ${missing.join(', ')}. ` +
+      'The model must be exported again from play-assets/source/blender/export_sabre_turbo.py with the names Vehicle.js expects.');
   }
 }
 
