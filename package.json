@@ -16,7 +16,8 @@
     "play:preview": "vite preview --config play-src/vite.config.mjs --host 127.0.0.1",
     "test": "npm run play:validate-map && node kali-src/test-mux-page.mjs && node kali-src/test-carry.mjs && node kali-src/test-network.mjs && node tools/check-play.mjs --source && npm run check:site",
     "test:kali": "node kali-src/test-page.mjs",
-    "test:play": "npm run play:validate-map && node tools/check-play.mjs --source"
+    "test:play": "npm run play:validate-map && node tools/check-play.mjs --source",
+    "prove:play": "node tools/check-play.mjs --source --prove"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.17.3",

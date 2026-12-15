@@ -6,8 +6,13 @@
 //   node tools/check-play.mjs --source           build play-src/ into a scratch folder first and check that
 //   node tools/check-play.mjs --snapshot <name>  also save what was measured under .claude-tools/<name>/
 //   node tools/check-play.mjs --pictures         with --snapshot: also save a picture from each camera pose
-//   node tools/check-play.mjs --prove            break the page one way at a time and require each check to fail
+//   node tools/check-play.mjs --fault <name>     break the page in one named way and run the checks
+//   node tools/check-play.mjs --prove            check the clean page and require each fault to trip its named rule
 //
+// Every failure starts with its rule id in square brackets. Before building or looking for a browser, the
+// script checks that every rule belongs to FAULTS or UNPROVED, never both. A bookkeeping error exits 2.
+// Proof requires the rule id and the expected words on the same failure line. It reports the unproved
+// rules without failing the run for them.
 // An empty result is a failure here, never a pass: a check that finds nothing to measure says so.
 // The page is served from this repository by this script. Every request to anywhere else is stopped and
 // counted, so a run can never write to the live Supabase data or raise the shared potato counter.
@@ -31,6 +36,9 @@ const fault = readFlagValue('--fault');
 const fromSource = args.includes('--source');
 const sourceBuildDir = resolve(toolsRoot, 'play-check-build');
 const failures = [];
+const fail = (rule, message) => {
+  failures.push(`[${rule}] ${message}`);
+};
 const notes = [];
 // A collider may reach this far past what is seen before it counts as a wall the player cannot see.
 const COLLIDER_OVERHANG_LIMIT = 0.5;
@@ -47,30 +55,75 @@ const MOST_DRAW_CALLS_IN_A_VIEW = 382;
 // Anything lower than this over a road is in the way of the car, which is about 1.5 m tall.
 const ROAD_CLEAR_HEIGHT = 2.5;
 
-// One way to break the page per name, and words the failure it must cause has to contain. Used by --prove.
+// Each fault must trip the named rule with these words in its message.
 const FAULTS = {
-  'missing-model': 'runtime-props.glb',
-  'missing-car': 'sabre-turbo.glb',
-  'no-fcc': 'VIS_Landmark_education',
-  'hidden-ground': 'ground (',
-  'ghost-wall': 'FAULT_wall has no visible shape',
-  'oversized-collider': 'FAULT_wide reaches',
-  'road-block': 'FAULT_block',
-  'outside-request': 'POST https://example.com/collect',
-  'no-wheelie': 'wheelie',
-  'no-jump': 'jump',
-  'dead-link': 'does not exist',
-  'ghost-building': 'FAULT_ghost',
-  'grass-forecourt': 'drives as grass',
-  'slow-forecourt': 'holds the car to',
-  'dead-headlight-switch': 'The headlight switch does not switch',
-  'ctrl-drives': 'Ctrl+W drove the car forward',
-  'lamp-never-breaks': 'it is still standing',
-  'no-wake': 'Driving through shallow water laid 0 pieces of wake',
-  'spin-on-handbrake': 'it has spun, not drifted',
-  'no-trees': 'scenery (the trees',
-  'no-climb': 'the car must be able to climb it'
+  // A model the page cannot fetch stops it booting, so the rule that fires is the one that waits for the page,
+  // and its message names the file. The judgments made after loading are never reached.
+  'missing-model': { rule: 'page-loads', words: 'runtime-props.glb' },
+  'missing-car': { rule: 'page-loads', words: 'sabre-turbo.glb' },
+  'no-fcc': { rule: 'kept-part-present', words: 'VIS_Landmark_education' },
+  // Hiding the material leaves the ground object visible to the scene traversal but removes it from the picture.
+  'hidden-ground': { rule: 'kept-part-drawn', words: 'ground (' },
+  'ghost-wall': { rule: 'collider-has-visible-shape', words: 'FAULT_wall has no visible shape' },
+  'oversized-collider': { rule: 'collider-overhang', words: 'FAULT_wide reaches' },
+  'road-block': { rule: 'road-clearance', words: 'FAULT_block' },
+  'outside-request': { rule: 'test-requests-stay-local', words: 'POST https://example.com/collect' },
+  'no-wheelie': { rule: 'car-wheelie', words: 'wheelie' },
+  'no-jump': { rule: 'car-jump', words: 'jump' },
+  'dead-link': { rule: 'local-link-exists', words: 'does not exist' },
+  'ghost-building': { rule: 'scenery-has-collider', words: 'FAULT_ghost' },
+  'grass-forecourt': { rule: 'forecourt-surface', words: 'drives as grass' },
+  'slow-forecourt': { rule: 'paved-forecourt-speed', words: 'holds the car to' },
+  'dead-headlight-switch': { rule: 'headlight-switch', words: 'The headlight switch does not switch' },
+  'ctrl-drives': { rule: 'ctrl-shortcut', words: 'Ctrl+W drove the car forward' },
+  'lamp-never-breaks': { rule: 'lamp-breaks-at-speed', words: 'it is still standing' },
+  'no-wake': { rule: 'shallow-water-wake', words: 'Driving through shallow water laid 0 pieces of wake' },
+  'spin-on-handbrake': { rule: 'handbrake-drift', words: 'it has spun, not drifted' },
+  'no-trees': { rule: 'kept-part-visible', words: 'scenery (the trees' },
+  'no-climb': { rule: 'car-hill-climb', words: 'the car must be able to climb it' }
 };
+
+// Each entry is a rule never seen to fail. This list is a debt: an id leaves it only when a fault is written for it.
+const UNPROVED = [
+  'analytics-requests-stay-local',
+  'car-model-loads',
+  'page-no-errors',
+  'console-no-errors',
+  'requested-file-served',
+  'model-names-found',
+  'model-request-succeeds',
+  'scene-has-objects',
+  'spawn-view-colours',
+  'world-has-colliders',
+  'road-surface-found',
+  'view-triangle-budget',
+  'view-draw-call-budget',
+  'car-steering',
+  'car-launch-speed',
+  'car-boost-speed',
+  'car-braking',
+  'car-burnout',
+  'handbrake-turn',
+  'hill-height',
+  'car-hill-contact',
+  'built-stops-found',
+  'forecourt-ground-found',
+  'forward-key',
+  'keys-released-on-blur',
+  'lamp-count',
+  'lamp-stops-slow-car',
+  'car-speed-after-lamp',
+  'fallen-lamp-settles',
+  'no-wake-on-land',
+  'shallow-water-found',
+  'circuit-completion',
+  'zones-found',
+  'stop-panel-opens',
+  'stop-panel-content',
+  'link-opens-separate-tab'
+];
+
+const faultRules = new Set(Object.values(FAULTS).map(({ rule }) => rule));
 
 // The kept parts of the world, by the name the page gives them. Each must exist, be visible, hold triangles,
 // and change the picture when it is hidden.
@@ -93,12 +146,19 @@ const KEPT_PARTS = [
   { name: 'scenery', what: 'the trees, palms and rocks', pose: 'overview' }
 ];
 
+try {
+  checkRules(await readFile(fileURLToPath(import.meta.url), 'utf8'));
+} catch (error) {
+  console.error(`The rule lists in tools/check-play.mjs do not match its fail calls, so nothing was checked:\n${error.message}`);
+  process.exit(2);
+}
+
+if (args.includes('--fault') && (!fault || !Object.hasOwn(FAULTS, fault))) {
+  console.error(`Unknown fault "${fault || ''}". Choose one of: ${Object.keys(FAULTS).join(', ')}`);
+  process.exit(2);
+}
 if (args.includes('--prove')) {
   process.exit(proveChecksFail());
-}
-if (fault && !(fault in FAULTS)) {
-  console.error(`Unknown fault "${fault}". Known: ${Object.keys(FAULTS).join(', ')}`);
-  process.exit(2);
 }
 
 const chromePath = findTestBrowser();
@@ -123,7 +183,7 @@ try {
     const open = await measurePage({ analyticsOff: false, loadOnly: true });
     measured.withoutAnalyticsSwitch = { outsideRequests: open.outsideRequests };
     for (const request of open.outsideRequests) {
-      failures.push(`A local copy of the page, with its analytics left on, tried to reach a server outside this repository: ${request}`);
+      fail('analytics-requests-stay-local', `A local copy of the page, with its analytics left on, tried to reach a server outside this repository: ${request}`);
     }
   }
 } finally {
@@ -142,6 +202,42 @@ if (failures.length) {
 console.log(`check-play passed: ${measured.summary}`);
 
 // ---------------------------------------------------------------------------------------------------------
+
+function checkRules(source) {
+  const used = new Set();
+  const problems = [];
+
+  // Skip comments and quoted text. Find the start of each call before reading its argument, so a
+  // computed id cannot disappear from the count just because it does not match the literal pattern.
+  const calls = /\/\/.*|\/\*[\s\S]*?\*\/|(['"`])(?:\\.|(?!\1)[^\\\r\n])*\1|(\bfail\s*\()/g;
+  for (const match of source.matchAll(calls)) {
+    if (!match[2]) continue;
+    const argument = source.slice(match.index + match[0].length);
+    const literal = /^\s*'([a-z][a-z0-9]*(?:-[a-z0-9]+)*)'\s*,/.exec(argument);
+    if (!literal) {
+      const line = source.slice(0, match.index).split('\n').length;
+      problems.push(`Line ${line}: use a plain single-quoted lower-case kebab-case rule id as the first argument to fail.`);
+    } else {
+      used.add(literal[1]);
+    }
+  }
+
+  if (!used.size) problems.push('No rule ids were found in fail calls. Check the calls and the source scan.');
+  for (const rule of used) {
+    if (!faultRules.has(rule) && !UNPROVED.includes(rule)) {
+      problems.push(`${rule}: write a fault for this rule or list it in UNPROVED.`);
+    }
+  }
+  for (const rule of new Set([...faultRules, ...UNPROVED])) {
+    if (!used.has(rule)) {
+      problems.push(`${rule}: no fail call uses this id. Correct the id or remove it from the rule lists.`);
+    }
+    if (faultRules.has(rule) && UNPROVED.includes(rule)) {
+      problems.push(`${rule}: this rule has a fault. Remove it from UNPROVED.`);
+    }
+  }
+  if (problems.length) throw new Error(problems.join('\n'));
+}
 
 async function measurePage({ analyticsOff, loadOnly = false }) {
   const result = { ready: false, outsideRequests: [], consoleErrors: [], pageErrors: [], badResponses: [], modelResponses: {} };
@@ -190,7 +286,7 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
       result.ready = true;
     } catch {
       if (record) {
-        failures.push(`The page did not finish loading in 120 s, so nothing else could be measured. Page errors: ${result.pageErrors.join(' | ') || 'none'}. Console errors: ${result.consoleErrors.join(' | ') || 'none'}. Files not served: ${result.badResponses.join(' | ') || 'none'}.`);
+        fail('page-loads', `The page did not finish loading in 120 s, so nothing else could be measured. Page errors: ${result.pageErrors.join(' | ') || 'none'}. Console errors: ${result.consoleErrors.join(' | ') || 'none'}. Files not served: ${result.badResponses.join(' | ') || 'none'}.`);
       }
       return result;
     }
@@ -205,7 +301,7 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
       { timeout: 60000 }
     ).then((handle) => handle.jsonValue()).catch(() => null);
     if (carModel !== 'VehicleModel_SabreTurboGLB') {
-      failures.push(`The car model did not load: the page shows ${carModel ? `"${carModel}"` : 'nothing'} where VehicleModel_SabreTurboGLB belongs.`);
+      fail('car-model-loads', `The car model did not load: the page shows ${carModel ? `"${carModel}"` : 'nothing'} where VehicleModel_SabreTurboGLB belongs.`);
     }
 
     await page.evaluate(installProbe);
@@ -235,141 +331,141 @@ async function measurePage({ analyticsOff, loadOnly = false }) {
 
 function judge(result) {
   // Loading.
-  for (const error of result.pageErrors) failures.push(`The page threw an error: ${error}`);
-  for (const error of result.consoleErrors) failures.push(`The page logged an error: ${error}`);
-  for (const bad of result.badResponses) failures.push(`A file the page asked for was not served: ${bad}`);
-  if (!modelFiles.length) failures.push('No model file names were found in the built game-assets/index.js, so model loading could not be checked.');
+  for (const error of result.pageErrors) fail('page-no-errors', `The page threw an error: ${error}`);
+  for (const error of result.consoleErrors) fail('console-no-errors', `The page logged an error: ${error}`);
+  for (const bad of result.badResponses) fail('requested-file-served', `A file the page asked for was not served: ${bad}`);
+  if (!modelFiles.length) fail('model-names-found', 'No model file names were found in the built game-assets/index.js, so model loading could not be checked.');
   for (const file of modelFiles) {
     const status = result.modelResponses[file];
-    if (status !== 200) failures.push(`The model ${file} ${status ? `was answered with ${status}` : 'was never requested'}; the page needs it.`);
+    if (status !== 200) fail('model-request-succeeds', `The model ${file} ${status ? `was answered with ${status}` : 'was never requested'}; the page needs it.`);
   }
   for (const request of result.outsideRequests) {
-    failures.push(`The page tried to reach a server outside this repository during a test: ${request}`);
+    fail('test-requests-stay-local', `The page tried to reach a server outside this repository during a test: ${request}`);
   }
 
   // The kept parts exist and draw.
-  if (result.scene.objects.length < 20) failures.push(`The scene holds only ${result.scene.objects.length} objects, so there was no world to measure.`);
+  if (result.scene.objects.length < 20) fail('scene-has-objects', `The scene holds only ${result.scene.objects.length} objects, so there was no world to measure.`);
   if (result.frames.spawn.colours < 64) {
-    failures.push(`The first view shows only ${result.frames.spawn.colours} different colours across the screen; a world is not being drawn.`);
+    fail('spawn-view-colours', `The first view shows only ${result.frames.spawn.colours} different colours across the screen; a world is not being drawn.`);
   }
   for (const part of result.parts) {
     if (!part.found) {
-      failures.push(`${part.name} (${part.what}) is not in the scene.`);
+      fail('kept-part-present', `${part.name} (${part.what}) is not in the scene.`);
     } else if (!part.visible || part.triangles < 1) {
-      failures.push(`${part.name} (${part.what}) is in the scene but ${part.visible ? 'holds no triangles' : 'is hidden'}.`);
+      fail('kept-part-visible', `${part.name} (${part.what}) is in the scene but ${part.visible ? 'holds no triangles' : 'is hidden'}.`);
     } else if (part.changed < 0.005) {
-      failures.push(`Hiding ${part.name} (${part.what}) changes ${(part.changed * 100).toFixed(2)}% of the picture taken looking at it, so it is not being drawn.`);
+      fail('kept-part-drawn', `Hiding ${part.name} (${part.what}) changes ${(part.changed * 100).toFixed(2)}% of the picture taken looking at it, so it is not being drawn.`);
     }
   }
 
   // Colliders match what is visible.
-  if (!result.colliders.length) failures.push('The physics world holds no colliders, so the car has nothing to drive on.');
+  if (!result.colliders.length) fail('world-has-colliders', 'The physics world holds no colliders, so the car has nothing to drive on.');
   for (const collider of result.colliders) {
     if (collider.sensor) continue;
     if (!collider.visual) {
-      failures.push(`The collider ${collider.name} has no visible shape: it ${collider.visualName ? `names ${collider.visualName}, which is ${collider.visualFound ? 'hidden' : 'not in the scene'}` : 'names none'}.`);
+      fail('collider-has-visible-shape', `The collider ${collider.name} has no visible shape: it ${collider.visualName ? `names ${collider.visualName}, which is ${collider.visualFound ? 'hidden' : 'not in the scene'}` : 'names none'}.`);
     } else if (collider.overhang > COLLIDER_OVERHANG_LIMIT) {
-      failures.push(`The collider ${collider.name} reaches ${collider.overhang.toFixed(2)} m past the visible shape ${collider.visualName}; anything over ${COLLIDER_OVERHANG_LIMIT} m is a wall the player cannot see.`);
+      fail('collider-overhang', `The collider ${collider.name} reaches ${collider.overhang.toFixed(2)} m past the visible shape ${collider.visualName}; anything over ${COLLIDER_OVERHANG_LIMIT} m is a wall the player cannot see.`);
     }
   }
 
   // Nothing on a road.
   if (result.onRoads.roadTriangles < 1) {
-    failures.push('No road surface was found in the scene, so whether anything sits on a road could not be checked.');
+    fail('road-surface-found', 'No road surface was found in the scene, so whether anything sits on a road could not be checked.');
   }
   for (const item of result.onRoads.items) {
-    failures.push(`${item.path} sits on a road or its shoulder: ${item.triangles} of its triangles overlap the road surface below ${ROAD_CLEAR_HEIGHT} m, lowest at ${item.lowest} m.`);
+    fail('road-clearance', `${item.path} sits on a road or its shoulder: ${item.triangles} of its triangles overlap the road surface below ${ROAD_CLEAR_HEIGHT} m, lowest at ${item.lowest} m.`);
   }
 
   // No view over budget.
   for (const [name, frame] of Object.entries(result.frames)) {
-    if (frame.triangles > MOST_TRIANGLES_IN_A_VIEW) failures.push(`The view "${name}" draws ${frame.triangles} triangles; the ceiling is ${MOST_TRIANGLES_IN_A_VIEW}.`);
-    if (frame.calls > MOST_DRAW_CALLS_IN_A_VIEW) failures.push(`The view "${name}" takes ${frame.calls} draw calls; the ceiling is ${MOST_DRAW_CALLS_IN_A_VIEW}.`);
+    if (frame.triangles > MOST_TRIANGLES_IN_A_VIEW) fail('view-triangle-budget', `The view "${name}" draws ${frame.triangles} triangles; the ceiling is ${MOST_TRIANGLES_IN_A_VIEW}.`);
+    if (frame.calls > MOST_DRAW_CALLS_IN_A_VIEW) fail('view-draw-call-budget', `The view "${name}" takes ${frame.calls} draw calls; the ceiling is ${MOST_DRAW_CALLS_IN_A_VIEW}.`);
   }
 
   // The car.
   const car = result.car;
-  if (car.steer.turned < 0.05) failures.push(`Steering left for half a second turned the car ${car.steer.turned.toFixed(3)} rad; steering does nothing.`);
-  if (car.launch.speedAt3s < 15) failures.push(`From rest the car reached ${car.launch.speedAt3s} m/s in 3 s; it should pass 15.`);
-  if (car.boost.speedAt3s < car.launch.speedAt3s * 1.1) failures.push(`With boost the car reached ${car.boost.speedAt3s} m/s in 3 s against ${car.launch.speedAt3s} without; boost adds nothing.`);
-  if (car.brake.stoppedAfterFrames === null) failures.push(`The brake did not stop the car within 5 s from ${car.brake.fromSpeed} m/s.`);
+  if (car.steer.turned < 0.05) fail('car-steering', `Steering left for half a second turned the car ${car.steer.turned.toFixed(3)} rad; steering does nothing.`);
+  if (car.launch.speedAt3s < 15) fail('car-launch-speed', `From rest the car reached ${car.launch.speedAt3s} m/s in 3 s; it should pass 15.`);
+  if (car.boost.speedAt3s < car.launch.speedAt3s * 1.1) fail('car-boost-speed', `With boost the car reached ${car.boost.speedAt3s} m/s in 3 s against ${car.launch.speedAt3s} without; boost adds nothing.`);
+  if (car.brake.stoppedAfterFrames === null) fail('car-braking', `The brake did not stop the car within 5 s from ${car.brake.fromSpeed} m/s.`);
   if (car.burnout.burnoutFrames < 30 || car.burnout.maxSpeedWhileHeld > 4.5) {
-    failures.push(`Holding forward and reverse from rest gave ${car.burnout.burnoutFrames} of 72 frames of burnout with the car reaching ${car.burnout.maxSpeedWhileHeld} m/s; a burnout holds the car near still.`);
+    fail('car-burnout', `Holding forward and reverse from rest gave ${car.burnout.burnoutFrames} of 72 frames of burnout with the car reaching ${car.burnout.maxSpeedWhileHeld} m/s; a burnout holds the car near still.`);
   }
   if (!car.burnout.wheelieSeen || car.burnout.maxNoseLift < 0.05) {
-    failures.push(`Releasing reverse after a burnout gave no wheelie: wheelie state ${car.burnout.wheelieSeen ? 'seen' : 'never seen'}, nose lifted ${car.burnout.maxNoseLift} (0.05 is about 3 degrees).`);
+    fail('car-wheelie', `Releasing reverse after a burnout gave no wheelie: wheelie state ${car.burnout.wheelieSeen ? 'seen' : 'never seen'}, nose lifted ${car.burnout.maxNoseLift} (0.05 is about 3 degrees).`);
   }
   if (car.jump.rise < 0.3 || car.jump.landedAfterFrames === null) {
-    failures.push(`The jump lifted the car ${car.jump.rise} m and it ${car.jump.landedAfterFrames === null ? 'did not land on its wheels within 3 s' : 'landed'}; a jump clears 0.3 m and lands.`);
+    fail('car-jump', `The jump lifted the car ${car.jump.rise} m and it ${car.jump.landedAfterFrames === null ? 'did not land on its wheels within 3 s' : 'landed'}; a jump clears 0.3 m and lands.`);
   }
   if (car.handbrake.withHandbrake.turned <= car.handbrake.steering.turned) {
-    failures.push(`Holding the handbrake while steering turned the car ${car.handbrake.withHandbrake.turned} rad in 40 frames against ${car.handbrake.steering.turned} by steering alone; the handbrake must swing the car round further, not hold it straight.`);
+    fail('handbrake-turn', `Holding the handbrake while steering turned the car ${car.handbrake.withHandbrake.turned} rad in 40 frames against ${car.handbrake.steering.turned} by steering alone; the handbrake must swing the car round further, not hold it straight.`);
   }
   if (car.handbrake.withHandbrake.widestSlide > 1.2) {
-    failures.push(`Holding the handbrake while steering slid the car ${car.handbrake.withHandbrake.widestSlide} rad off its direction of travel; past 1.2 it has spun, not drifted.`);
+    fail('handbrake-drift', `Holding the handbrake while steering slid the car ${car.handbrake.withHandbrake.widestSlide} rad off its direction of travel; past 1.2 it has spun, not drifted.`);
   }
   if (car.hill.top[2] < 3) {
-    failures.push(`The island's highest ground is ${car.hill.top[2]} m; the land inside the loop is meant to rise, and the hill trial needs a hill.`);
+    fail('hill-height', `The island's highest ground is ${car.hill.top[2]} m; the land inside the loop is meant to rise, and the hill trial needs a hill.`);
   } else if (car.hill.highestGroundReached < car.hill.top[2] - 1) {
     // The very top holds a tree and rocks, so the measure is the ground the car stood on, not the point itself.
-    failures.push(`Driving up the island's highest ground (${car.hill.top[2]} m) from 60 m away, the car got no higher than ground at ${car.hill.highestGroundReached} m; the car must be able to climb it.`);
+    fail('car-hill-climb', `Driving up the island's highest ground (${car.hill.top[2]} m) from 60 m away, the car got no higher than ground at ${car.hill.highestGroundReached} m; the car must be able to climb it.`);
   } else if (car.hill.framesOffTheGround > car.hill.frames * 0.1) {
-    failures.push(`Driving over the island's highest ground the car had fewer than two wheels down for ${car.hill.framesOffTheGround} of ${car.hill.frames} frames; the land must not throw the car.`);
+    fail('car-hill-contact', `Driving over the island's highest ground the car had fewer than two wheels down for ${car.hill.framesOffTheGround} of ${car.hill.frames} frames; the land must not throw the car.`);
   }
-  if (!car.forecourts.length) failures.push('No built stop was found, so whether a forecourt drives as grass could not be checked.');
+  if (!car.forecourts.length) fail('built-stops-found', 'No built stop was found, so whether a forecourt drives as grass could not be checked.');
   for (const court of car.forecourts) {
-    if (!court.found) failures.push(`No ground laid by the stop ${court.id} was found in front of it, so its forecourt could not be checked.`);
-    else if (/grass/.test(court.surface)) failures.push(`The forecourt of the stop ${court.id} drives as ${court.surface}; ground a stop has laid is paving or earth.`);
-    else if (!court.earth && court.topSpeed < 1) failures.push(`The paved forecourt of the stop ${court.id} holds the car to ${court.topSpeed} of a street's top speed; turning in off the road must not slow the car.`);
+    if (!court.found) fail('forecourt-ground-found', `No ground laid by the stop ${court.id} was found in front of it, so its forecourt could not be checked.`);
+    else if (/grass/.test(court.surface)) fail('forecourt-surface', `The forecourt of the stop ${court.id} drives as ${court.surface}; ground a stop has laid is paving or earth.`);
+    else if (!court.earth && court.topSpeed < 1) fail('paved-forecourt-speed', `The paved forecourt of the stop ${court.id} holds the car to ${court.topSpeed} of a street's top speed; turning in off the road must not slow the car.`);
   }
   if (!car.lights.atStart || car.lights.afterOneSwitch || !car.lights.afterTwoSwitches) {
-    failures.push(`The headlight switch does not switch: beam on at start ${car.lights.atStart}, after one press ${car.lights.afterOneSwitch}, after two ${car.lights.afterTwoSwitches}.`);
+    fail('headlight-switch', `The headlight switch does not switch: beam on at start ${car.lights.atStart}, after one press ${car.lights.afterOneSwitch}, after two ${car.lights.afterTwoSwitches}.`);
   }
-  if (car.keys.forwardWithCtrl) failures.push('Ctrl+W drove the car forward; a key pressed with Ctrl belongs to the browser.');
-  if (!car.keys.forwardAlone) failures.push('W alone did not drive the car forward.');
-  if (car.keys.forwardAfterBlur) failures.push('W stayed held after the window lost focus.');
-  if (car.lamps.count < 2) failures.push(`The world has ${car.lamps.count} lamp(s); the lamp trials need two.`);
+  if (car.keys.forwardWithCtrl) fail('ctrl-shortcut', 'Ctrl+W drove the car forward; a key pressed with Ctrl belongs to the browser.');
+  if (!car.keys.forwardAlone) fail('forward-key', 'W alone did not drive the car forward.');
+  if (car.keys.forwardAfterBlur) fail('keys-released-on-blur', 'W stayed held after the window lost focus.');
+  if (car.lamps.count < 2) fail('lamp-count', `The world has ${car.lamps.count} lamp(s); the lamp trials need two.`);
   if (!car.lamps.slow.standing || car.lamps.slow.carSpeedAtEnd > 1) {
-    failures.push(`A car at ${car.lamps.slow.carSpeedBefore} m/s met a lamp and ${car.lamps.slow.standing ? 'left it standing' : 'knocked it over'}, ending at ${car.lamps.slow.carSpeedAtEnd} m/s; below its breakaway speed a lamp stands and stops the car.`);
+    fail('lamp-stops-slow-car', `A car at ${car.lamps.slow.carSpeedBefore} m/s met a lamp and ${car.lamps.slow.standing ? 'left it standing' : 'knocked it over'}, ending at ${car.lamps.slow.carSpeedAtEnd} m/s; below its breakaway speed a lamp stands and stops the car.`);
   }
   if (car.lamps.fast.standing) {
-    failures.push(`A car at ${car.lamps.fast.carSpeedBefore} m/s drove at a lamp and it is still standing.`);
+    fail('lamp-breaks-at-speed', `A car at ${car.lamps.fast.carSpeedBefore} m/s drove at a lamp and it is still standing.`);
   } else {
     if (car.lamps.fast.carSpeedAfter < car.lamps.fast.carSpeedBefore * 0.8) {
-      failures.push(`Hitting a lamp took the car from ${car.lamps.fast.carSpeedBefore} to ${car.lamps.fast.carSpeedAfter} m/s; a lamp gives way and costs the car under a fifth of its speed.`);
+      fail('car-speed-after-lamp', `Hitting a lamp took the car from ${car.lamps.fast.carSpeedBefore} to ${car.lamps.fast.carSpeedAfter} m/s; a lamp gives way and costs the car under a fifth of its speed.`);
     }
     if (car.lamps.fast.lampSpeedAtEnd > 0.5 || car.lamps.fast.lampHeightAtEnd > 1 || car.lamps.fast.lampMoved > 40) {
-      failures.push(`Four seconds after being hit a lamp was moving at ${car.lamps.fast.lampSpeedAtEnd} m/s, ${car.lamps.fast.lampHeightAtEnd} m above the ground and ${car.lamps.fast.lampMoved} m from its foot; it should be lying still nearby.`);
+      fail('fallen-lamp-settles', `Four seconds after being hit a lamp was moving at ${car.lamps.fast.lampSpeedAtEnd} m/s, ${car.lamps.fast.lampHeightAtEnd} m above the ground and ${car.lamps.fast.lampMoved} m from its foot; it should be lying still nearby.`);
     }
   }
   if (car.wake.onLand.pieces !== 0 || car.wake.onLand.drops !== 0) {
-    failures.push(`Driving on dry land laid ${car.wake.onLand.pieces} pieces of wake and threw ${car.wake.onLand.drops} drops of spray.`);
+    fail('no-wake-on-land', `Driving on dry land laid ${car.wake.onLand.pieces} pieces of wake and threw ${car.wake.onLand.drops} drops of spray.`);
   }
-  if (!car.wake.inWater.found) failures.push('No shallow water was found along the east side of the island, so the wake could not be checked.');
+  if (!car.wake.inWater.found) fail('shallow-water-found', 'No shallow water was found along the east side of the island, so the wake could not be checked.');
   else if (car.wake.inWater.pieces < 1 || car.wake.inWater.drops < 1) {
-    failures.push(`Driving through shallow water laid ${car.wake.inWater.pieces} pieces of wake and threw ${car.wake.inWater.drops} drops of spray; it should do both.`);
+    fail('shallow-water-wake', `Driving through shallow water laid ${car.wake.inWater.pieces} pieces of wake and threw ${car.wake.inWater.drops} drops of spray; it should do both.`);
   }
   if (!car.loop.finished || car.loop.respawns > 0) {
-    failures.push(`Driving the circuit ${car.loop.finished ? 'finished' : `stopped at checkpoint ${car.loop.checkpoint} of ${car.loop.checkpoints}`} with ${car.loop.respawns} respawn(s) in ${car.loop.frames} frames; the car must be able to drive the whole loop.`);
+    fail('circuit-completion', `Driving the circuit ${car.loop.finished ? 'finished' : `stopped at checkpoint ${car.loop.checkpoint} of ${car.loop.checkpoints}`} with ${car.loop.respawns} respawn(s) in ${car.loop.frames} frames; the car must be able to drive the whole loop.`);
   }
 
   // Every stop opens, says something, and its links lead somewhere.
-  if (!result.zones.length) failures.push('The world holds no zones, so no stop could be opened.');
+  if (!result.zones.length) fail('zones-found', 'The world holds no zones, so no stop could be opened.');
   for (const zone of result.zones) {
-    if (!zone.opened) failures.push(`The stop ${zone.id} did not open a panel.`);
-    else if (zone.lines + zone.links.length < 1) failures.push(`The stop ${zone.id} opened an empty panel.`);
+    if (!zone.opened) fail('stop-panel-opens', `The stop ${zone.id} did not open a panel.`);
+    else if (zone.lines + zone.links.length < 1) fail('stop-panel-content', `The stop ${zone.id} opened an empty panel.`);
     for (const link of zone.links) {
-      if (link.target !== '_blank') failures.push(`The link "${link.label}" at ${zone.id} does not open in a new tab.`);
+      if (link.target !== '_blank') fail('link-opens-separate-tab', `The link "${link.label}" at ${zone.id} does not open in a new tab.`);
       if (/^(https?:|mailto:)/.test(link.href)) continue;
       const file = localFileForLink(link.href);
-      if (!file || !existsSync(file)) failures.push(`The link "${link.label}" at ${zone.id} points at ${link.href}, which does not exist in this repository.`);
+      if (!file || !existsSync(file)) fail('local-link-exists', `The link "${link.label}" at ${zone.id} points at ${link.href}, which does not exist in this repository.`);
     }
   }
 
   const solid = result.colliders.filter((collider) => !collider.sensor).length;
   result.summary = `${result.scene.objects.length} objects, ${result.scene.triangles} triangles in the scene, ${solid} solid colliders, ${result.zones.length} stops, circuit driven in ${(result.car.loop.frames / 60).toFixed(1)} s of game time`;
   for (const item of result.notSolid.items) {
-    failures.push(`${item.path} stands ${item.tall} m tall on the island with no collider anywhere under it, so the car drives through it.`);
+    fail('scenery-has-collider', `${item.path} stands ${item.tall} m tall on the island with no collider anywhere under it, so the car drives through it.`);
   }
 }
 
@@ -1414,8 +1510,9 @@ async function saveSnapshot(dir, result) {
   console.log(`Snapshot saved to ${dir}${sameMotion === false ? ' (the car did not move the same way on a second run)' : ''}`);
 }
 
-// Runs this script once clean and once per fault. The clean run must pass; each broken run must fail and
-// name what was broken. A check that still passes on a broken page is not a check.
+// Runs this script once clean and once per fault. The clean run must pass. Each broken run must fail for the
+// named rule, not just for another consequence of the same fault. Several faults can prove one rule.
+// A check that still passes on a broken page is not a check.
 function proveChecksFail() {
   const page = args.includes('--source') ? ['--source'] : [];
   let env = process.env;
@@ -1432,16 +1529,34 @@ function proveChecksFail() {
     wrong += 1;
     console.log(clean.stderr || clean.stdout);
   }
-  for (const [name, words] of Object.entries(FAULTS)) {
+  const proved = new Set();
+  for (const [name, { rule, words }] of Object.entries(FAULTS)) {
     const broken = run(['--fault', name]);
     const output = `${broken.stdout}\n${broken.stderr}`;
-    const caught = broken.status === 1 && output.includes(words);
+    const prefix = `- [${rule}] `;
+    // Look for the words in the message only. A word such as "jump" can also occur in the rule id.
+    const caught = broken.status === 1 && output.split(/[\r\n]/).some((line) =>
+      line.startsWith(prefix) && line.slice(prefix.length).includes(words)
+    );
     console.log(`${name}: ${caught ? 'caught' : 'NOT CAUGHT'}`);
-    if (!caught) {
+    if (caught) {
+      proved.add(rule);
+    } else {
       wrong += 1;
+      console.log(`Expected exit 1 and [${rule}] with "${words}" on one failure line. Check the fault and its rule.`);
       console.log(output.trim().split('\n').slice(0, 12).join('\n'));
     }
   }
-  console.log(wrong ? `${wrong} case(s) wrong.` : `All ${Object.keys(FAULTS).length} broken pages were caught and the clean page passes.`);
+  // A missed fault still fails the run, even if another fault proved the same rule.
+  const unproved = [...UNPROVED];
+  for (const rule of faultRules) {
+    if (!proved.has(rule)) unproved.push(rule);
+  }
+  if (unproved.length) {
+    console.log('Rules not proved in this run:');
+    for (const rule of unproved) console.log(`  ${rule}`);
+  }
+  const verdict = wrong ? `${wrong} case(s) wrong.` : `All ${Object.keys(FAULTS).length} broken pages were caught and the clean page passes.`;
+  console.log(`${verdict} ${proved.size} rules proved, ${unproved.length} unproved.`);
   return wrong ? 1 : 0;
 }
