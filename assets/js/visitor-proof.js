@@ -4,7 +4,6 @@
   const visitorKey = storageKey + "visitor-id";
   const sessionKey = storageKey + "session-id";
   const fingerprintVersion = "browser-v1";
-  let supabaseClientPromise = null;
 
   function clean(value, maxLength) {
     return String(value || "")
@@ -76,16 +75,6 @@
     return Math.abs(hash >>> 0).toString(16);
   }
 
-  async function getSupabase() {
-    if (!config.visitorProofEnabled || !config.supabaseUrl || !config.supabaseAnonKey) return null;
-    if (!supabaseClientPromise) {
-      supabaseClientPromise = import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm")
-        .then(({ createClient }) => createClient(config.supabaseUrl, config.supabaseAnonKey))
-        .catch(() => null);
-    }
-    return supabaseClientPromise;
-  }
-
   function getPageSlug() {
     const file = (window.location.pathname.split("/").pop() || "index.html").replace(/\.html$/i, "");
     return clean(file || "home", 120);
@@ -153,25 +142,17 @@
     };
   }
 
-  function legacyPayload(payload) {
-    return {
-      page_slug: payload.page_slug,
-      event_type: payload.event_type,
-      theme: payload.theme,
-      cursor: payload.cursor,
-      motion: payload.motion,
-      referrer: payload.referrer,
-      source_token: payload.source_token
-    };
-  }
-
+  // The edge function is the only way a visit is recorded. When it refuses or cannot be reached the
+  // visit is not recorded at all: the function is where the rate limit and the hashing live, so a
+  // second route straight into the table would be a way round both, for this page and for anyone
+  // who copied what it does. The table accepts no direct insert for the same reason.
   async function recordViaEdge(payload) {
     const endpoint = config.visitorProofEndpoint
       || (config.supabaseUrl ? `${config.supabaseUrl.replace(/\/$/, "")}/functions/v1/visitor-proof` : "");
-    if (!endpoint || !config.supabaseAnonKey) return false;
+    if (!endpoint || !config.supabaseAnonKey) return;
 
     try {
-      const response = await fetch(endpoint, {
+      await fetch(endpoint, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -181,20 +162,9 @@
         body: JSON.stringify(payload),
         keepalive: true
       });
-      return response.ok;
     } catch (_) {
-      return false;
+      // Analytics should never break the page.
     }
-  }
-
-  async function recordViaSupabase(payload) {
-    const supabase = await getSupabase();
-    if (!supabase) return;
-
-    const { error } = await supabase.from("visitor_events").insert(payload);
-    if (!error) return;
-
-    await supabase.from("visitor_events").insert(legacyPayload(payload));
   }
 
   async function recordVisit() {
@@ -207,9 +177,7 @@
       // Storage can fail in strict privacy modes; analytics should never break the page.
     }
 
-    const payload = await buildPayload();
-    const edgeRecorded = await recordViaEdge(payload);
-    if (!edgeRecorded) await recordViaSupabase(payload);
+    await recordViaEdge(await buildPayload());
   }
 
   // Only a visit to the published site counts, and never one from a browser driven by automation.

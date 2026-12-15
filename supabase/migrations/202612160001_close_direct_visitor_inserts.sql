@@ -1,0 +1,13 @@
+-- Rows reach visitor_events through the visitor-proof edge function and no other way.
+--
+-- The policy removed here let anyone holding the site's public key insert rows straight into the
+-- table, with only the event type checked. The edge function's rate limit, duplicate window and
+-- salted hashes bound nobody who chose to skip it. The function writes with the service role, which
+-- row level security does not apply to, so it is unaffected by this.
+--
+-- Rejected: keeping the policy and tightening its check. A policy cannot count rows per caller or
+-- see the caller's address, so no check written here can do what the function does.
+--
+-- To undo, run the "Anyone can submit visitor proof" create policy statement from
+-- 202605130002_moderation_and_visitor_proof.sql again.
+drop policy if exists "Anyone can submit visitor proof" on public.visitor_events;

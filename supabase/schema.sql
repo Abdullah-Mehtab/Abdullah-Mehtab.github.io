@@ -190,11 +190,10 @@ create policy "Admins can read comment admins"
   to authenticated
   using (public.is_comment_admin());
 
+-- No insert policy on visitor_events, on purpose. Rows are written by the visitor-proof edge
+-- function with the service role, which is where the rate limit and the hashing live. A policy
+-- letting the public insert directly would let any caller skip both.
 drop policy if exists "Anyone can submit visitor proof" on public.visitor_events;
-create policy "Anyone can submit visitor proof"
-  on public.visitor_events for insert
-  to anon, authenticated
-  with check (event_type in ('page_view', 'play_zone_visit', 'potato_summon', 'play_data_shard', 'play_boost_pad'));
 
 drop policy if exists "Admins can read visitor proof" on public.visitor_events;
 create policy "Admins can read visitor proof"

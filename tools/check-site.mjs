@@ -670,6 +670,57 @@ async function checkVisitorProofHost() {
   }
 }
 
+// Rows reach the visitor table through the visitor-proof edge function and no other way. The function
+// is where the rate limit, the duplicate window and the salted hashes live, so anything that writes
+// the table directly is a way round all three. Until 2026-12-16 there were two such ways: the
+// database let anyone holding the public key insert rows, and the page did exactly that whenever
+// the function refused it, the rate limit included.
+//
+// Read from the files, so it holds the repository and not the live database: a migration that was
+// never applied passes here. Nothing in the repository can see the live database.
+async function checkVisitorTableOneDoor() {
+  // Scripts a browser runs. Reading the table (the admin page does) is fine; writing it is not.
+  const scripts = [];
+  for (const folder of ['assets/js', 'play-src/src/core']) {
+    for (const entry of await readdir(resolve(repoRoot, folder), { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.js')) scripts.push(`${folder}/${entry.name}`);
+    }
+  }
+  if (!scripts.includes('assets/js/visitor-proof.js')) {
+    failures.push('The visitor table check did not find assets/js/visitor-proof.js among the scripts it reads, so it could not vouch for how a visit is recorded.');
+  }
+  for (const script of scripts) {
+    const source = await readFile(resolve(repoRoot, script), 'utf8');
+    if (/visitor_events["'`]\s*\)\s*\.\s*(insert|upsert|update|delete)\s*\(/.test(source) || /rest\/v1\/visitor_events/.test(source)) {
+      failures.push(`${script} writes to visitor_events directly. Every row has to go through the visitor-proof edge function, which is where the rate limit and the hashing live.`);
+    }
+  }
+
+  // The policies as the files leave them: each create adds one, each drop removes it, in order.
+  const insertPoliciesLeftBy = (sql) => {
+    const open = new Set();
+    for (const [, dropped, created, target] of sql.matchAll(/drop\s+policy\s+(?:if\s+exists\s+)?"([^"]+)"\s+on\s+public\.visitor_events|create\s+policy\s+"([^"]+)"\s+on\s+public\.visitor_events\s+(?:as\s+\w+\s+)?for\s+(\w+)/gi)) {
+      if (dropped) open.delete(dropped);
+      else if (/^(insert|all|update|delete)$/i.test(target)) open.add(created);
+    }
+    return [...open];
+  };
+  const migrationFolder = resolve(repoRoot, 'supabase/migrations');
+  const migrations = (await readdir(migrationFolder)).filter((name) => name.endsWith('.sql')).sort();
+  let applied = '';
+  for (const name of migrations) applied += await readFile(resolve(migrationFolder, name), 'utf8') + '\n';
+  const schema = await readFile(resolve(repoRoot, 'supabase/schema.sql'), 'utf8');
+  if (!/create\s+table[^;]*public\.visitor_events/i.test(applied) || !/create\s+table[^;]*public\.visitor_events/i.test(schema)) {
+    failures.push('The visitor table check found no visitor_events table in supabase/migrations or supabase/schema.sql, so it read no policies and vouches for nothing.');
+    return;
+  }
+  for (const [where, sql] of [['supabase/migrations, applied in order,', applied], ['supabase/schema.sql', schema]]) {
+    for (const policy of insertPoliciesLeftBy(sql)) {
+      failures.push(`${where} leaves the policy "${policy}" letting a caller write to visitor_events directly. Only the visitor-proof edge function may write that table.`);
+    }
+  }
+}
+
 // A theme's life rewrites the page while it is picked: headings split into words, marks and cats added, text nudged
 // onto ruled lines. It must load only for themes that have one, never on a film page, and must give the page back
 // exactly as it found it when the visitor picks another theme, or every theme after it inherits stray classes,
@@ -1189,7 +1240,8 @@ async function checkVisitCounting(baseUrl) {
     failures.push('assets/js/site-config.js sets no visitorProofEndpoint, so the visitor counter check cannot tell whether a visit was sent.');
     return;
   }
-  // The counter's own two routes: its edge function, and the table it falls back to writing.
+  // The counter's one route, its edge function, and the table itself, which it must never write to
+  // directly (checkVisitorTableOneDoor) but which would still be a visit recorded if it did.
   // Not the Supabase library itself, which the comments load from the same CDN.
   const isVisitRecord = (url) => url.startsWith(endpoint) || url.includes('/rest/v1/visitor_events');
 
@@ -5748,6 +5800,8 @@ const CHECKS = [
     fault: { breaks: 'git tracks an internal note', gitTracks: 'docs/planted-note.md', says: 'docs/planted-note.md is tracked' } },
   { run: checkKaliMachineFiles, guarantees: "Every file the Kali machine's fs.json lists exists, no bridge private key is published, and the manifest is complete.",
     fault: { breaks: 'one file of the Kali machine is gone', dropFirstIn: 'kali/machine/flat', says: 'kali/machine/flat/ lacks' } },
+  { run: checkVisitorTableOneDoor, guarantees: "Visits reach the visitor table only through the edge function: no page script writes the table and no policy lets the public insert into it.",
+    fault: { breaks: 'the page writes a visit straight into the table', file: 'assets/js/visitor-proof.js', find: 'await recordViaEdge(await buildPayload());', replace: 'await recordViaEdge(await buildPayload()); await client.from("visitor_events").insert({});', says: 'writes to visitor_events directly' } },
   { run: checkVisitorProofHost, guarantees: "The host the visitor counter records on matches every address in sitemap.xml, so a domain move cannot silently stop counting.",
     fault: { breaks: 'the visitor counter is set to another domain', file: 'assets/js/site-config.js', find: 'visitorProofHost: "abdullah-mehtab.github.io"', replace: 'visitorProofHost: "planted.example"', says: 'the visitor counter only counts visits on planted.example' } },
   { run: checkFilmTokenScope, guarantees: "No custom property in film.css's :root block aliases another variable, so film colours cannot freeze to one theme.",
