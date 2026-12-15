@@ -39,6 +39,27 @@ npm test
 npm run play:build
 ```
 
+`npm test` drives a browser for most of its checks. On Windows it uses only the browser named in the `CHROME_PATH` environment variable and never searches the system, so it cannot take over the Chrome you are using. Point `CHROME_PATH` at a Chrome kept for testing, such as chrome-headless-shell. Without it the run fails and says so, because a run that measured none of the browser checks is not a pass.
+
+To see every check and what it guarantees, or to run a few by name while working on one area:
+
+```powershell
+node tools/check-site.mjs --list
+node tools/check-site.mjs --only=checkDashes,checkThemes
+```
+
+A run with `--only` ends by saying how many checks did not run. It is never a substitute for `npm test`.
+
+Every check carries a fault: one deliberate break of the thing it guards, served to the check in place of the real file, which is never edited. To see that a check can still fail, or after adding one:
+
+```powershell
+node tools/check-site.mjs --prove --only=checkPageChrome
+```
+
+It passes the check on the site as it is, then on its fault, and prints `caught` or `NOT CAUGHT`. A check added without a fault prints `NOT PROVEN` and fails the run. `--prove` with no `--only` does this for every check and takes far longer than `npm test`.
+
+The header, footer and truck strip are copied into every page. Change one on every page in the same edit; `checkPageChrome` fails on a page left behind.
+
 For visual spot checks, run:
 
 ```powershell

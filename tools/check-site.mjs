@@ -670,6 +670,94 @@ async function checkVisitorProofHost() {
   }
 }
 
+// The header, the footer and the truck strip are written out in full on every page, because the site
+// has no build step and a menu built by script vanishes when script fails. Nothing held the copies
+// together: a link added to one page's menu was simply missing from the others until someone
+// happened to look. So every page that carries the site header is compared with the home page,
+// whitespace and the ../ of a page in a folder aside, and has to match it apart from three things
+// each page is meant to own:
+//   its footer's headline and the line under it, which are that page's own words;
+//   a film page's Autoplay choice in the Style panel, which only a film has a use for;
+//   admin.html, which has a shorter menu (no Portfolio Drive, no Kali Box) and no footer. It is
+//   the moderation page, not one a visitor is sent to, and the owner ruled on 2026-12-16 that it
+//   does not carry those links. Any other difference on that page fails like anywhere else.
+//
+// Rejected: building the header in portfolio-v2.js, one place to edit, at the cost of a menu that
+// is absent without script and a page that shifts when it arrives.
+const PAGE_CHROME_PARTS = [
+  { name: 'header', pattern: /<header class="site-header">[\s\S]*?<\/header>/ },
+  { name: 'truck strip', pattern: /<div class="loop-wrapper"[\s\S]*?<div class="wheels"><\/div>\s*<\/div>/ },
+  { name: 'footer', pattern: /<footer class="site-footer">[\s\S]*?<\/footer>/ }
+];
+const AUTOPLAY_CHOICE = '<label><span>Autoplay</span><select data-autoplay-select aria-label="Play the film when idle"></select></label>';
+const FOOTER_OWN_WORDS = /<h2>[^<]+<\/h2><p class="footer-note">[^<]+<\/p>/;
+const ADMIN_MENU_LEAVES_OUT = '<a href="play/">Portfolio Drive</a><a href="kali/">Kali Box</a>';
+
+async function checkPageChrome() {
+  const homeFile = resolve(repoRoot, 'index.html');
+  const pages = [];
+  for (const htmlFile of (await walkFiles(repoRoot)).filter((entry) => extname(entry) === '.html')) {
+    const html = await readFile(htmlFile, 'utf8');
+    if (html.includes('<header class="site-header">')) pages.push({ path: toDisplayPath(htmlFile), html });
+  }
+  const home = pages.find((page) => page.path === toDisplayPath(homeFile));
+  if (!home || pages.length < 2) {
+    failures.push(`The header and footer check found ${pages.length} page(s) carrying the site header${home ? '' : ' and index.html is not one of them'}, so it compared nothing.`);
+    return;
+  }
+
+  // One part of one page, as text that only differs when the markup does.
+  const partOf = (page, part) => {
+    const found = page.html.match(part.pattern);
+    if (!found) return null;
+    const up = '../'.repeat(page.path.split('/').length - 1);
+    let markup = found[0].replace(/\s+/g, ' ').replace(/> </g, '><').trim();
+    if (up) markup = markup.split(`="${up}`).join('="');
+    return markup;
+  };
+
+  for (const part of PAGE_CHROME_PARTS) {
+    const homeMarkup = partOf(home, part);
+    if (!homeMarkup) {
+      failures.push(`index.html has no ${part.name} the header and footer check can read, so no page's ${part.name} was compared.`);
+      continue;
+    }
+    if (part.name === 'footer' && !FOOTER_OWN_WORDS.test(homeMarkup)) {
+      failures.push("index.html's footer no longer opens with a headline and a line under it, so the check cannot tell a page's own words from the shared footer.");
+      continue;
+    }
+    for (const page of pages) {
+      if (page === home) continue;
+      const isAdmin = page.path === 'admin.html';
+      const isFilm = /<body[^>]*class="[^"]*\bfilm\b/.test(page.html);
+      let markup = partOf(page, part);
+      let expected = homeMarkup;
+      if (!markup) {
+        if (part.name === 'footer' && isAdmin) continue;
+        failures.push(`${page.path} has no ${part.name}. Every page with the site header carries the same ${part.name} as index.html.`);
+        continue;
+      }
+      if (part.name === 'header') {
+        if (isFilm) markup = markup.replace(AUTOPLAY_CHOICE, '');
+        if (isAdmin) expected = expected.split(ADMIN_MENU_LEAVES_OUT).join('');
+      }
+      if (part.name === 'footer') {
+        if (!FOOTER_OWN_WORDS.test(markup)) {
+          failures.push(`${page.path}'s footer does not open with a headline and a line under it, as every other page's does.`);
+          continue;
+        }
+        markup = markup.replace(FOOTER_OWN_WORDS, '');
+        expected = expected.replace(FOOTER_OWN_WORDS, '');
+      }
+      if (markup === expected) continue;
+      let at = 0;
+      while (at < markup.length && markup[at] === expected[at]) at++;
+      const from = Math.max(0, at - 40);
+      failures.push(`${page.path}'s ${part.name} differs from index.html's. Where index.html has "${expected.slice(from, at + 80) || 'nothing more'}", it has "${markup.slice(from, at + 80) || 'nothing more'}". A change to the ${part.name} has to be made on every page.`);
+    }
+  }
+}
+
 // Rows reach the visitor table through the visitor-proof edge function and no other way. The function
 // is where the rate limit, the duplicate window and the salted hashes live, so anything that writes
 // the table directly is a way round all three. Until 2026-12-16 there were two such ways: the
@@ -5800,6 +5888,8 @@ const CHECKS = [
     fault: { breaks: 'git tracks an internal note', gitTracks: 'docs/planted-note.md', says: 'docs/planted-note.md is tracked' } },
   { run: checkKaliMachineFiles, guarantees: "Every file the Kali machine's fs.json lists exists, no bridge private key is published, and the manifest is complete.",
     fault: { breaks: 'one file of the Kali machine is gone', dropFirstIn: 'kali/machine/flat', says: 'kali/machine/flat/ lacks' } },
+  { run: checkPageChrome, guarantees: "Every page's header, footer and truck strip match the home page's, apart from each page's own footer headline, a film page's Autoplay choice and the admin page's short menu.",
+    fault: { breaks: "the projects page's menu names the list differently", file: 'projects.html', find: '<a href="todo.html">Never-Ending List</a>', replace: '<a href="todo.html">The List</a>', says: "projects.html's header differs from index.html's" } },
   { run: checkVisitorTableOneDoor, guarantees: "Visits reach the visitor table only through the edge function: no page script writes the table and no policy lets the public insert into it.",
     fault: { breaks: 'the page writes a visit straight into the table', file: 'assets/js/visitor-proof.js', find: 'await recordViaEdge(await buildPayload());', replace: 'await recordViaEdge(await buildPayload()); await client.from("visitor_events").insert({});', says: 'writes to visitor_events directly' } },
   { run: checkVisitorProofHost, guarantees: "The host the visitor counter records on matches every address in sitemap.xml, so a domain move cannot silently stop counting.",
