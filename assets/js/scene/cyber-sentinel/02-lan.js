@@ -456,8 +456,14 @@ export function buildLan(palette) {
     group.add(label);
 
     // Its own point on the manager's front face, spread down it so seven streams do not land on
-    // one spot. The manager is 38 tall and its front face stands at z 25.
-    const target = new THREE.Vector3(manager.position.x + 4, manager.position.y + (3 - i) * 4, manager.position.z + 16);
+    // one spot.
+    //
+    // 20 in front of the manager's centre, not on its face. The body is 26 square and turns, so
+    // its corners reach 18.4 from the centre where its flat face reaches 13. At 16 a corner swept
+    // through every landing point on each quarter turn and hid the stream that had just been
+    // caught there: checkFilmTrafficPaths measured 3 to 6% of the streams' travel inside the body
+    // against a ceiling of 0.5%.
+    const target = new THREE.Vector3(manager.position.x + 4, manager.position.y + (3 - i) * 4, manager.position.z + 20);
     return { head, label, y, z, at: random(), target, pass: null, seenAt: null, caught: false };
   });
   // Traffic is the one thing in this chapter with no manufactured shape, so it is the one
@@ -637,7 +643,9 @@ export function buildLan(palette) {
         lane.head.material.opacity = stopped ? 0.9 * (1 - burst) : 0.9;
 
         // The swarm trails its own head along the same path while the stream is running, and
-        // scatters outward from the manager's face once the stream is caught there.
+        // scatters outward from the manager's face once the stream is caught there. Outward in
+        // depth means toward the reader only: scattered both ways, half the burst went back into
+        // the body and was hidden by it.
         for (let s = 0; s < SWARM; s++) {
           const at = (i * SWARM + s) * 3;
           const back = s * 3.4;
@@ -646,7 +654,7 @@ export function buildLan(palette) {
             const spread = burst * (6 + s * 1.4);
             swarmPositions[at] = headX + Math.cos(s * 2.4 + t) * spread;
             swarmPositions[at + 1] = headY + Math.sin(s * 1.9 + t) * spread;
-            swarmPositions[at + 2] = headZ + Math.cos(s * 3.1) * spread * 0.6;
+            swarmPositions[at + 2] = headZ + Math.abs(Math.cos(s * 3.1)) * spread * 0.6;
           } else {
             const [sy, sz] = along(headX + back);
             swarmPositions[at] = headX + back;
