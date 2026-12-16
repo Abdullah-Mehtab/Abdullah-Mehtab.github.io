@@ -69,6 +69,12 @@ const CAR_RELATIVE_TOLERANCE = 0.03;
 const CAR_ABSOLUTE_TOLERANCE = 0.03;
 const CAR_FRAME_TOLERANCE = 3;
 
+// In a sixth of a second the brakes and repeated damping take most of a held car's speed away.
+const ARRIVAL_DRIVE_FRAMES = 10;
+// With forward held on a clear approach the car must keep at least its entry speed.
+const ARRIVAL_MIN_SPEED_SHARE = 1;
+const ARRIVAL_UI_FRAMES = 3;
+
 // Both sides must supply every reading. Two equally incomplete sets of readings are not a match.
 const CAR_MEASUREMENTS = [
   'steer.turned',
@@ -112,6 +118,10 @@ const FAULTS = {
   'cv-link-removed': { rule: 'protected-link-offered', words: 'The stop panels are missing protected links', when: 'before-stops' },
   'achievement-renamed': { rule: 'protected-achievement-defined', words: 'The game is missing protected achievement definitions', when: 'before-stops' },
   'achievements-not-saved': { rule: 'achievements-survive-reload', words: 'The game did not save', when: 'before-driving' },
+  'card-never-shows': { rule: 'arrival-card-shown', words: 'The arrival card did not show the stop and its links', when: 'before-arrivals' },
+  'arrival-halts-car': { rule: 'arrival-keeps-driving', words: 'The car lost speed on arrival', when: 'before-arrivals' },
+  'e-does-nothing': { rule: 'arrival-e-opens-panel', words: 'E did not match the arrival card', when: 'before-arrivals' },
+  'panel-stays-open': { rule: 'arrival-leaving-closes', words: 'Leaving the stop did not clear the screen', when: 'before-arrivals' },
   'ghost-building': { rule: 'scenery-has-collider', words: 'FAULT_ghost' },
   'grass-forecourt': { rule: 'forecourt-surface', words: 'drives as grass' },
   'slow-forecourt': { rule: 'paved-forecourt-speed', words: 'holds the car to' },
@@ -152,6 +162,7 @@ const UNPROVED = [
   'no-wake-on-land',
   'shallow-water-found',
   'circuit-completion',
+  'arrival-route-found',
   'zones-found',
   'stop-panel-opens',
   'stop-panel-content',
@@ -239,6 +250,16 @@ try {
     for (const request of open.outsideRequests) {
       fail('analytics-requests-stay-local', `A local copy of the page, with its analytics left on, tried to reach a server outside this repository: ${request}`);
     }
+
+    // Visiting stops earns achievements. Give this drive its own page after both readings of the save
+    // and every other drive, including the second drive for a snapshot.
+    const visit = await measurePage({ analyticsOff: true, arrivalsOnly: true });
+    judgeLocalRequests(visit.outsideRequests);
+    // This visit is judged here, not by judge(), so its own errors are reported here too.
+    for (const error of visit.pageErrors) fail('page-no-errors', `During the stop arrivals the page threw an error: ${error}`);
+    for (const error of visit.consoleErrors) fail('console-no-errors', `During the stop arrivals the page logged an error: ${error}`);
+    measured.arrivals = visit.arrivals || [];
+    judgeArrivals(measured.arrivals, visit.arrivalError);
   }
 } finally {
   await browser.close();
@@ -395,7 +416,7 @@ async function writeCarReference(values) {
   console.log('Review and commit tools/play-car-reference.json.');
 }
 
-async function measurePage({ analyticsOff, loadOnly = false, readProgress = false }) {
+async function measurePage({ analyticsOff, loadOnly = false, readProgress = false, arrivalsOnly = false }) {
   const result = { ready: false, outsideRequests: [], consoleErrors: [], pageErrors: [], badResponses: [], modelResponses: {} };
   const page = await browser.newPage();
   const record = !loadOnly && !readProgress;
@@ -479,6 +500,20 @@ async function measurePage({ analyticsOff, loadOnly = false, readProgress = fals
         await page.evaluate((name) => window.__playCheck.breakPage(name), fault);
       }
     };
+    if (arrivalsOnly) {
+      await page.evaluate(() => window.__playCheck.freeze());
+      await breakPage('before-arrivals');
+      try {
+        result.arrivals = await page.evaluate(
+          (driveFrames, uiFrames) => window.__playCheck.arrivals(driveFrames, uiFrames),
+          ARRIVAL_DRIVE_FRAMES, ARRIVAL_UI_FRAMES
+        );
+      } catch (error) {
+        result.arrivalError = error.message;
+      }
+      return result;
+    }
+
     await breakPage('before-driving');
     result.graphics = await page.evaluate(() => window.__playCheck.graphics());
     if (snapshotDir) result.frameTimes = await page.evaluate(() => window.__playCheck.frameTimes(5000));
@@ -623,6 +658,73 @@ function judgeProtected(result, reload) {
   const added = [...restored].filter((id) => !stored.has(id));
   if (lost.length || added.length) {
     fail('achievements-survive-reload', `The unlocked achievements after reload differ from the save. Missing: ${lost.join(', ') || 'none'}. Unexpected: ${added.join(', ') || 'none'}. Restore exactly the ids saved under ${achievementStorageKey}. ${ownerDecision}`);
+  }
+}
+
+function judgeArrivals(arrivals, error) {
+  if (!arrivals.length) {
+    const detail = error ? ` The page reported: ${error}.` : '';
+    fail('arrival-route-found', `No stops were approached, 0 arrival records.${detail} Check the running zones and the arrival test controls.`);
+    return;
+  }
+
+  for (const stop of arrivals) {
+    const { frames, hrefs, press } = stop;
+    const name = stop.name ? `${stop.name} (${stop.id})` : stop.id;
+    const entry = frames.findIndex((frame) => frame.active);
+    const through = entry + ARRIVAL_DRIVE_FRAMES;
+    const inside = frames.slice(entry, through + 1);
+    // The first reading is at rest outside. The entry reading counts as frame zero of the speed check.
+    if (stop.error || entry < 1 || frames[0].active || !stop.entered
+      || inside.length !== ARRIVAL_DRIVE_FRAMES + 1 || !inside.every((frame) => frame.active)
+      || press !== through + 1) {
+      const detail = stop.error || 'No clear line gave a continuous drive into the stop';
+      fail('arrival-route-found', `${name}: ${detail}. Tried ${stop.attempts} of ${stop.lines} clear lines, recorded ${frames.length} frames, first active index ${entry}, needed ${ARRIVAL_DRIVE_FRAMES} further active frames. Check the road, forecourt and obstacles in front of the stop.`);
+      continue;
+    }
+
+    const first = inside.slice(0, ARRIVAL_UI_FRAMES);
+    const correctCard = (frame) => frame.card && frame.title === stop.name
+      && frame.linksVisible && frame.hrefs.length === hrefs.length
+      && frame.hrefs.every((href, index) => href === hrefs[index]);
+    if (!first.some(correctCard)) {
+      const seen = first.map((frame) => ({
+        visible: frame.card, title: frame.title, linksVisible: frame.linksVisible, hrefs: frame.hrefs
+      }));
+      fail('arrival-card-shown', `${name}: The arrival card did not show the stop and its links within ${ARRIVAL_UI_FRAMES} frames. Expected "${stop.name}" and ${JSON.stringify(hrefs)}, saw ${JSON.stringify(seen)}. Show the card on entry with the stop's links in order.`);
+    }
+
+    const from = frames[entry].speed;
+    const to = frames[through].speed;
+    if (!Number.isFinite(from) || from <= 0 || !Number.isFinite(to) || to < from * ARRIVAL_MIN_SPEED_SHARE) {
+      fail('arrival-keeps-driving', `${name}: The car lost speed on arrival or gave no moving entry reading. With forward held it went from ${from} m/s to ${to} m/s in ${ARRIVAL_DRIVE_FRAMES} frames. Keep driving input live at a stop and leave the approach clear.`);
+    }
+
+    const before = frames[press - 1];
+    const after = frames.slice(press);
+    const left = after.findIndex((frame) => !frame.active);
+    const atStop = left < 0 ? after : after.slice(0, left);
+    const response = atStop.slice(0, ARRIVAL_UI_FRAMES);
+    const opened = response.findIndex((frame) => frame.panel && frame.panelTitle === stop.name && !frame.card);
+    const panelBeforeE = inside.some((frame) => frame.panel);
+    // Check every frame of an open panel, not just the frame on which its title first appeared.
+    const matches = before.action
+      ? opened >= 0 && atStop.slice(opened).every((frame) => frame.panel && frame.panelTitle === stop.name)
+        && !after.some((frame) => frame.panel && frame.card)
+      : !after.some((frame) => frame.panel);
+    if (panelBeforeE || response.length !== ARRIVAL_UI_FRAMES || !matches) {
+      const seen = response.map((frame) => ({ panel: frame.panel, title: frame.panelTitle, card: frame.card }));
+      const panelFrames = atStop.filter((frame) => frame.panel).length;
+      const together = after.filter((frame) => frame.panel && frame.card).length;
+      fail('arrival-e-opens-panel', `${name}: E did not match the arrival card. Action visible ${before.action}, panel before E ${panelBeforeE}, first ${ARRIVAL_UI_FRAMES} frames ${JSON.stringify(seen)}, panel open for ${panelFrames} of ${atStop.length} frames at the stop, card and panel together for ${together} frames. Open the named panel only where the card offers E and hide the card while it is open.`);
+    }
+
+    const outside = left < 0 ? [] : after.slice(left, left + ARRIVAL_UI_FRAMES);
+    const cleared = outside.some((frame) => !frame.active && !frame.panel && !frame.card);
+    if (stop.respawns || outside.length !== ARRIVAL_UI_FRAMES || !cleared) {
+      const seen = outside.map((frame) => ({ active: frame.active, panel: frame.panel, card: frame.card }));
+      fail('arrival-leaving-closes', `${name}: Leaving the stop did not clear the screen. After E the car spent ${atStop.length} frames at the stop, with ${stop.respawns} respawn(s), and the first ${ARRIVAL_UI_FRAMES} frames away showed ${JSON.stringify(seen)}. Let the car drive out and hide both the panel and the card on departure.`);
+    }
   }
 }
 
@@ -1791,6 +1893,168 @@ function installProbe() {
     });
   };
 
+  // The ground a solid box stands on, as the arrival scan tests it. A box turned only about the vertical is tested
+  // against its true footprint, in its own frame: the world-aligned bounding box of a turned box covers ground the
+  // box does not, and turned the Circuit's pit wall, 21 m long and a few centimetres thick, into a 16 by 14 m block
+  // over the whole frontage. Other shapes, and boxes tilted about a horizontal axis, keep the bounding box, which
+  // can only reject more ground, never less.
+  const solidFootprint = (collider) => {
+    const box = boxOfCollider(collider);
+    const [rx, ry, rz] = collider.rotation || [0, 0, 0];
+    const footprint = { bottom: box[1], top: box[4] };
+    if (collider.type !== 'box' || rx !== 0 || rz !== 0) {
+      footprint.covers = (px, pz, margin) => px >= box[0] - margin && px <= box[3] + margin
+        && pz >= box[2] - margin && pz <= box[5] + margin;
+      return footprint;
+    }
+    // The inverse of the turn boxOfCollider applies for a rotation about y alone.
+    const [cx, , cz] = collider.position;
+    const halfX = collider.size[0] / 2;
+    const halfZ = collider.size[2] / 2;
+    const cos = Math.cos(ry);
+    const sin = Math.sin(ry);
+    footprint.covers = (px, pz, margin) => {
+      const wx = px - cx;
+      const wz = pz - cz;
+      return Math.abs(cos * wx - sin * wz) <= halfX + margin && Math.abs(sin * wx + cos * wz) <= halfZ + margin;
+    };
+    return footprint;
+  };
+
+  // Run parallel to the road through the respawn pose, moving the line towards the stop if the road
+  // passes outside its range. Try both directions. A chord of at least 12 m leaves room to brake.
+  const arrivalLines = (zone, place, respawn, solids, lamps) => {
+    const { x, z } = zone.position;
+    const reach = zone.radius + 4;
+    const run = 2;
+    const lines = [];
+    const add = (heading, offset = 0) => {
+      const dx = Math.sin(heading), dz = Math.cos(heading);
+      const half = Math.sqrt(reach * reach - offset * offset);
+      const startX = x + dz * offset - dx * (half + run);
+      const startZ = z - dx * offset - dz * (half + run);
+      let road = 0;
+
+      // Allow for the ends and width of the car. Look past the speed reading and the turn into reverse.
+      // Ground under the wheels and objects above the roof do not block an approach.
+      for (let along = -2; along <= run + 8; along += 1) {
+        const px = startX + dx * along, pz = startZ + dz * along;
+        const ground = test.heightAt(px, pz);
+        if (!Number.isFinite(ground) || test.depthAt(px, pz) > 0.12) return;
+        if (solids.some((solid) => solid.top > ground + 0.35 && solid.bottom < ground + ROAD_CLEAR_HEIGHT
+          && solid.covers(px, pz, 1.25))) return;
+        if (lamps.some((lamp) => lamp.standing && Math.hypot(px - lamp.x, pz - lamp.z) < 1.5)) return;
+        test.surfaceAt(px, pz);
+        if (test.onRoad) road += 1;
+      }
+      lines.push({ x: startX, z: startZ, heading, road });
+    };
+
+    const { heading } = respawn;
+    const side = (respawn.x - x) * Math.cos(heading) - (respawn.z - z) * Math.sin(heading);
+    const widest = Math.sqrt(reach * reach - 6 * 6);
+    for (let distance = Math.min(Math.abs(side), widest); distance > 0; distance -= 2) {
+      const offset = Math.sign(side) * distance;
+      add(heading, offset);
+      add(heading + Math.PI, -offset);
+    }
+    add(heading);
+    add(heading + Math.PI);
+
+    // Some forecourts lie between the road and the range. Approach those from the stop's own front.
+    // A stop without a building has its written respawn instead.
+    const front = place
+      ? { x: place.middle.x + place.front.x * 14, z: place.middle.z + place.front.z * 14 }
+      : respawn;
+    const towards = Math.atan2(x - front.x, z - front.z);
+    for (const turn of [0, 1, -1, 2, -2, 3, -3]) add(towards + turn * Math.PI / 6);
+    return lines.sort((a, b) => b.road - a.road);
+  };
+
+  const arrivalFrame = (id) => {
+    const visible = (element) => Boolean(element && !element.hidden && element.checkVisibility({ checkVisibilityCSS: true }));
+    const read = (name) => document.getElementById(name);
+    const links = [...document.querySelectorAll('#prompt-links a')];
+    return {
+      speed: state().speed,
+      active: test.activeStopId === id,
+      card: visible(read('interaction-prompt')),
+      title: read('prompt-title')?.textContent,
+      hrefs: links.map((link) => link.getAttribute('href')),
+      linksVisible: links.every(visible),
+      action: visible(read('prompt-action')),
+      panel: visible(read('panel')),
+      panelTitle: read('panel-title')?.textContent
+    };
+  };
+
+  probe.arrivals = (driveFrames, uiFrames) => {
+    const places = test.stopPlaces();
+    const solids = test.colliders().filter((item) => !item.sensor && item.type !== 'trimesh').map(solidFootprint);
+    const lamps = test.lamps();
+
+    return test.zones().map((zone, index) => {
+      const stop = { id: zone.id, lines: 0, attempts: 0, frames: [], entered: false, press: null, respawns: 0 };
+      try {
+        const { name, hrefs, respawn } = test.stopForArrival(index);
+        stop.name = name;
+        stop.hrefs = hrefs;
+        const place = places.find((item) => item.id === zone.id);
+        const lines = arrivalLines(zone, place, respawn, solids, lamps);
+        stop.lines = lines.length;
+
+        for (const line of lines) {
+          stop.attempts += 1;
+          startTrial(() => placeOnLand(line.x, line.z, line.heading), { clearPresses: true });
+          const atRest = state();
+          const distance = Math.hypot(atRest.x - zone.position.x, atRest.z - zone.position.z);
+          const frames = [];
+          stop.frames = frames;
+          const sample = () => {
+            const frame = arrivalFrame(zone.id);
+            frames.push(frame);
+            return frame.active;
+          };
+
+          // Settling must not carry the car into range. The horizontal distance alone proves it is outside.
+          sample();
+          if (test.activeStopId !== null || distance <= zone.radius + 4 || atRest.speed >= 0.5 || atRest.wheels < 2) continue;
+          const respawns = test.circuitState().respawns;
+          hold(['forward']);
+          probe.step(120, () => !sample());
+          if (!frames[frames.length - 1].active) continue;
+
+          // Use the active stop the loop chose before physics, not the position after the car moved.
+          // A route is chosen on room and continuity alone, never on the speed comparison or what the UI did.
+          probe.step(driveFrames, sample);
+          if (!frames[frames.length - 1].active || test.circuitState().respawns !== respawns) continue;
+          stop.entered = true;
+
+          // The press is consumed on the next frame. Forward stays down for the whole response.
+          stop.press = frames.length;
+          test.press('interact');
+          probe.step(uiFrames, sample);
+          hold(['backward']);
+          if (frames[frames.length - 1].active) probe.step(300, sample);
+
+          // Count the first inactive frame as the first chance to close. Do not close anything ourselves yet.
+          if (!frames[frames.length - 1].active) {
+            probe.step(uiFrames - 1, () => { sample(); });
+          }
+          stop.respawns = test.circuitState().respawns - respawns;
+          break;
+        }
+      } catch (error) {
+        stop.error = error.message;
+      } finally {
+        hold([], { clearPresses: true });
+        test.closePanel();
+        test.setCircuitActive(false);
+      }
+      return stop;
+    });
+  };
+
   // Read the save independently of the achievements the UI awarded.
   probe.achievements = (key) => {
     return {
@@ -1881,6 +2145,15 @@ function installProbe() {
       definition.id = 'FAULT_renamed';
     }
     if (name === 'achievements-not-saved') game.ui.achievements.save = () => {};
+    if (name === 'card-never-shows') game.ui.showPrompt = () => game.ui.hidePrompt();
+    if (name === 'arrival-halts-car') {
+      // Let the loop give the car its parked input and damp its motion on every frame at a stop.
+      const blocking = game.ui.isBlocking.bind(game.ui);
+      game.ui.isBlocking = () => Boolean(game.activeZone) || blocking();
+    }
+    // The card still offers E, but the input handler is told there is nothing more to open.
+    if (name === 'e-does-nothing') game.ui.hasMore = () => false;
+    if (name === 'panel-stays-open') game.ui.closePanelAwayFrom = () => {};
     if (name === 'ghost-building') {
       const ghost = scene.getObjectByName('VIS_Landmark_education').clone(true);
       ghost.name = 'FAULT_ghost';

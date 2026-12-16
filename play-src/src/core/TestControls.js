@@ -263,6 +263,21 @@ export class TestControls {
     }));
   }
 
+  stopForArrival(index) {
+    const { world } = this.#game;
+    const zone = world.zones[index];
+    const { position, heading } = world.getRespawnPose(zone.id);
+    return {
+      name: zone.name,
+      hrefs: (zone.actions || []).map((action) => action.href),
+      respawn: { x: position.x, z: position.z, heading }
+    };
+  }
+
+  get activeStopId() {
+    return this.#game.activeZone?.id ?? null;
+  }
+
   openStop(index) {
     const { world, ui } = this.#game;
     ui.openZone(world.zones[index]);
