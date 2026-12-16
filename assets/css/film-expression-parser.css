@@ -30,3 +30,17 @@ body.film [data-frame="coda"] > .last-line {
   grid-column: 1 / -1;
   margin: 0 0 var(--s5);
 }
+
+/* The four stat cards end where the paragraph above them ends. The shared layout lets them run a column wider than the copy, and on
+   this page that column is where the train's first wagon stands. The copy starts to scroll away at 58% of the act and the train stays
+   parked until 75%, so the fourth card crossed the first wagon on its way up: the wagon was faded behind "Assembly" at about 72%, and
+   the "The tokens" plate was pushed off its train at 76%. Seven camera settings were tried on 2026-11-01 and each traded this for
+   another overlap, because the card was in the train's place wherever the train went. Still four cards in one row (owner ruling,
+   2026-11-01: not two rows of two). Rejected: 400vh of scroll for the act, so the copy holds as long as the camera does. It cleared
+   the train and put act two's arriving set behind the same cards instead. */
+@media (min-width: 901px) {
+  body.film.scene-live [data-frame="title"] > .case-metrics {
+    grid-column: 1 / span 7;
+    max-width: 40.25rem;
+  }
+}

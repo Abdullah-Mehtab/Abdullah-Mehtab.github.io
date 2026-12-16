@@ -670,6 +670,210 @@ async function checkVisitorProofHost() {
   }
 }
 
+// An act's copy is pinned for part of the act and then scrolls away, and its camera is parked on the
+// set for a share of the act the set chooses (its hold). When the hold outlasts the pin, the copy
+// travels up the screen past a set that has not moved, and any block of it that reaches into the
+// set's place is drawn across the set. The engine then fades the set behind the words, so the text
+// check passes while the reader sees a heading sitting on a half-vanished object.
+//
+// The fault: the Expression Parser's act one holds its train for 75% of the act and its copy lets go
+// at 58%. The row of stat cards ran a column wider than the copy, into the train's place, and the
+// fourth card crossed the first wagon at about 72%. Seven camera settings were tried on 2026-11-01
+// and none could work, because the card was where the train was wherever the train went.
+//
+// So, for every act whose hold outlasts its pin, the act's own set is photographed alone and against
+// an empty room at each depth in between, and no line of that act's copy may have the set drawn
+// behind its words. Only the act's own set while the camera is parked on it: the next act's set
+// arriving behind the last of the copy is a move, it dims, and checkFilmTextClear holds that.
+const HELD_SET_STEP = 0.02;
+// A line of words is crossed when this share of its box shows the set, and at least this many
+// pixels of it. Below that is a rail's end touching the space after a full stop.
+const HELD_SET_SHARE = 0.004;
+const HELD_SET_PIXELS = 40;
+// Acts the owner has looked at and accepted with their set behind a little of the copy. Not a lowered floor: each keeps a ceiling of
+// its own, set a little above what was measured when the ruling was made, so it still fails if the act gets worse than what was
+// accepted, and every run prints what it measured as a warning.
+const HELD_SET_ACCEPTED = {
+  // Act two, measured on 2026-12-16: the faded far end of the entry track behind 7.0% of one line of the first paragraph at 64%, and
+  // 1.4% of the line "Three levels, one meaning." at 70%. Three shorter entry tracks were tried that day and reverted: the engine
+  // re-centres the yard as the track shortens, so the last left almost no entry track and still touched a line. Owner ruling that
+  // day: accepted as it is for now, to be looked at again if it bothers them.
+  '/chapters/expression-parser.html': {
+    2: { ruling: 'a faded end of track behind the copy, owner ruling 2026-12-16', share: 0.09 }
+  }
+};
+
+async function checkFilmCopyClearOfHeldSet(baseUrl) {
+  const routes = await filmRoutes();
+  if (routes.length === 0) {
+    failures.push('The held set check found no page carrying the film body class, so it measured nothing.');
+    return;
+  }
+  const engine = await readFile(resolve(repoRoot, 'assets/js/scene/engine.js'), 'utf8');
+  const usualHold = Number(engine.match(/^const HOLD = ([\d.]+);/m)?.[1]);
+  if (!(usualHold > 0 && usualHold < 1)) {
+    failures.push('assets/js/scene/engine.js no longer states the usual hold as "const HOLD = <share>;", so the held set check cannot tell how long a camera is parked.');
+    return;
+  }
+
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    // Each depth is held for a second or more, and an idle film plays itself after ten.
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('abdullah-portfolio-autoplay', 'off'); } catch (error) { /* no storage: autoplay stays on */ } });
+    let measured = 0;
+    for (const route of routes) {
+      await openPage(page, `${baseUrl}${route}?scene-debug`, { scene: true });
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 1800)));
+      await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
+      const seam = await page.evaluate(() => Boolean(window.chapterFilm)
+        && typeof window.chapterFilm.pause === 'function'
+        && typeof window.chapterFilm.render === 'function'
+        && typeof window.chapterFilm.resume === 'function');
+      if (!seam) {
+        failures.push(`${route} did not publish a scene that can be held still through ?scene-debug, so its copy could not be checked against a parked set.`);
+        continue;
+      }
+      const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act, i) => ({
+        act: i + 1,
+        top: Math.round(act.getBoundingClientRect().top + window.scrollY),
+        span: Math.round(act.getBoundingClientRect().height),
+        hold: window.chapterFilm.stations[i] ? window.chapterFilm.stations[i].hold : undefined,
+        screen: window.innerHeight
+      })));
+
+      for (const band of bands) {
+        const hold = band.hold === undefined ? usualHold : band.hold;
+        // The pin is one screen tall, so it lets go one screen before the act ends.
+        const release = (band.span - band.screen) / band.span;
+        const crossed = new Map();
+        for (let depth = release + HELD_SET_STEP; depth < hold - 0.005; depth += HELD_SET_STEP) {
+          await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
+          await page.evaluate(() => new Promise((done) => {
+            let n = 0;
+            const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
+            requestAnimationFrame(tick);
+          }));
+          // Where this act's copy is, read before anything is hidden.
+          const blocks = await page.evaluate((index) => {
+            const act = document.querySelectorAll('main > .act')[index];
+            const header = document.querySelector('.site-header');
+            const top = header ? header.getBoundingClientRect().bottom : 0;
+            // Each line of words as it is set, not the block's box: a heading's box runs the width of its column, and a
+            // set behind the empty end of a short line is behind nothing a reader is reading.
+            const lines = [];
+            for (const el of act.querySelectorAll('h1, h2, h3, p, li, .stat-card strong, .stat-card span, .button')) {
+              if (Number(getComputedStyle(el).opacity) <= 0.05) continue;
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              const words = el.textContent.trim().replace(/\s+/g, ' ').slice(0, 40);
+              for (const box of range.getClientRects()) {
+                if (box.width <= 4 || box.height <= 4 || box.bottom <= top || box.top >= window.innerHeight) continue;
+                lines.push({
+                  words,
+                  x: Math.max(0, Math.floor(box.left)), y: Math.max(Math.ceil(top), Math.floor(box.top)),
+                  right: Math.min(window.innerWidth, Math.ceil(box.right)), bottom: Math.min(window.innerHeight, Math.ceil(box.bottom))
+                });
+              }
+            }
+            return lines.filter((line) => line.right > line.x && line.bottom > line.y);
+          }, band.act - 1);
+          if (blocks.length === 0) continue;
+
+          await page.evaluate(() => window.chapterFilm.pause());
+          // The set alone, then the same camera in an empty room. Dust, drift and labels are left
+          // out of both: they spread across the frame by design and labels have their own checks.
+          const draw = (mode) => page.evaluate(([index, what]) => {
+            window.chapterFilm.stations.forEach((station, si) => {
+              station.group.traverse((node) => {
+                if (node.userData.heldWasVisible === undefined) node.userData.heldWasVisible = node.visible;
+                if (what === 'restore') {
+                  node.visible = node.userData.heldWasVisible;
+                  delete node.userData.heldWasVisible;
+                  return;
+                }
+                if (node === station.group) {
+                  node.visible = what === 'set' && si === index;
+                  return;
+                }
+                node.visible = node.userData.heldWasVisible && !(node.userData.ambient || node.userData.caption);
+              });
+            });
+            for (const el of document.body.children) {
+              if (el.tagName === 'SCRIPT') continue;
+              const isCanvas = el.tagName === 'CANVAS' || el.querySelector('canvas');
+              if (what === 'restore') el.style.visibility = el.dataset.heldVisibility || '';
+              else {
+                if (el.dataset.heldVisibility === undefined) el.dataset.heldVisibility = el.style.visibility;
+                el.style.visibility = isCanvas ? '' : 'hidden';
+              }
+              if (what === 'restore') delete el.dataset.heldVisibility;
+            }
+            if (what !== 'restore') window.chapterFilm.render();
+          }, [band.act - 1, mode]);
+          await draw('empty');
+          const empty = await page.screenshot({ encoding: 'base64' });
+          await draw('set');
+          const withSet = await page.screenshot({ encoding: 'base64' });
+          await draw('restore');
+          await page.evaluate(() => window.chapterFilm.resume());
+
+          const shares = await page.evaluate(async ([one, two, boxes]) => {
+            const read = async (data) => {
+              const img = new Image();
+              img.src = 'data:image/png;base64,' + data;
+              await img.decode();
+              const canvas = document.createElement('canvas');
+              canvas.width = img.width;
+              canvas.height = img.height;
+              const ctx = canvas.getContext('2d', { willReadFrequently: true });
+              ctx.drawImage(img, 0, 0);
+              return { px: ctx.getImageData(0, 0, canvas.width, canvas.height).data, w: canvas.width };
+            };
+            const first = await read(one);
+            const second = await read(two);
+            const luma = (px, i) => px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+            return boxes.map((box) => {
+              let drawn = 0;
+              for (let y = box.y; y < box.bottom; y++) {
+                for (let x = box.x; x < box.right; x++) {
+                  const i = (y * first.w + x) * 4;
+                  // Above the room's own dither, as in the framing check.
+                  if (Math.abs(luma(first.px, i) - luma(second.px, i)) > 3) drawn++;
+                }
+              }
+              return { drawn, area: Math.max(1, (box.right - box.x) * (box.bottom - box.y)) };
+            });
+          }, [empty, withSet, blocks]);
+          measured++;
+          shares.forEach((share, i) => {
+            if (share.drawn < HELD_SET_PIXELS || share.drawn / share.area < HELD_SET_SHARE) return;
+            const worst = crossed.get(blocks[i].words);
+            if (!worst || share.drawn > worst.drawn) crossed.set(blocks[i].words, { drawn: share.drawn, share: share.drawn / share.area, depth });
+          });
+        }
+        const accepted = (HELD_SET_ACCEPTED[route] || {})[band.act];
+        for (const [words, worst] of crossed) {
+          if (accepted && worst.share <= accepted.share) {
+            warnings.push(`${route} act ${band.act} at ${Math.round(worst.depth * 100)}% through it: its own set is drawn behind ${(worst.share * 100).toFixed(1)}% of a line of "${words}" while the camera is parked, accepted up to ${accepted.share * 100}% (${accepted.ruling}).`);
+            continue;
+          }
+          failures.push(`${route} act ${band.act} draws its own set behind "${words}" at ${Math.round(worst.depth * 100)}% through the act (${worst.drawn} pixels, ${(worst.share * 100).toFixed(1)}% of one of its lines), while the camera is still parked on the set until ${Math.round(hold * 100)}%. The copy has let go and is scrolling past a set that has not moved, so the words have to stay out of the set's place: narrow the block or move the set.`);
+        }
+      }
+    }
+    // A film can be built with no hold that outlasts its pin. The site has had one that does since
+    // the Expression Parser, and a check that finds none has stopped seeing it.
+    if (measured === 0) {
+      failures.push('No act on any film holds its camera after its copy lets go, so the held set check measured nothing. The Expression Parser act one does (hold 0.75); if that changed, or acts changed length, this check no longer sees the case it exists for.');
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 // The header, the footer and the truck strip are written out in full on every page, because the site
 // has no build step and a menu built by script vanishes when script fails. Nothing held the copies
 // together: a link added to one page's menu was simply missing from the others until someone
@@ -5888,6 +6092,8 @@ const CHECKS = [
     fault: { breaks: 'git tracks an internal note', gitTracks: 'docs/planted-note.md', says: 'docs/planted-note.md is tracked' } },
   { run: checkKaliMachineFiles, guarantees: "Every file the Kali machine's fs.json lists exists, no bridge private key is published, and the manifest is complete.",
     fault: { breaks: 'one file of the Kali machine is gone', dropFirstIn: 'kali/machine/flat', says: 'kali/machine/flat/ lacks' } },
+  { run: checkFilmCopyClearOfHeldSet, served: true, guarantees: "On every film, while a camera is still parked on a set and the act's copy is scrolling away, no block of that copy has the set drawn behind it.",
+    fault: { breaks: "the Expression Parser's stat cards run a column wider than its copy", file: 'assets/css/film-expression-parser.css', find: 'grid-column: 1 / span 7;', replace: 'grid-column: 1 / span 8; max-width: none !important;', says: 'draws its own set behind "Assembly' } },
   { run: checkPageChrome, guarantees: "Every page's header, footer and truck strip match the home page's, apart from each page's own footer headline, a film page's Autoplay choice and the admin page's short menu.",
     fault: { breaks: "the projects page's menu names the list differently", file: 'projects.html', find: '<a href="todo.html">Never-Ending List</a>', replace: '<a href="todo.html">The List</a>', says: "projects.html's header differs from index.html's" } },
   { run: checkVisitorTableOneDoor, guarantees: "Visits reach the visitor table only through the edge function: no page script writes the table and no policy lets the public insert into it.",
