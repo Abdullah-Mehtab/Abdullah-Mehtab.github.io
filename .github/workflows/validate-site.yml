@@ -56,6 +56,20 @@ jobs:
 
       - run: npm ci
 
+      # The same test browser the checks are run with locally, not the Chrome that ships in the runner image. Several film checks
+      # measure pixels, and two builds of Chrome draw the same scene differently enough to land on either side of a limit: on
+      # 2026-12-17 the image's Chrome measured 0.022 where the local build measured 0.010, against a ceiling of 0.02. The image's
+      # Chrome also changes whenever GitHub updates the image. Chrome for Testing publishes this build for every platform, and
+      # @puppeteer/browsers is the Chrome team's own installer for it. To move to a newer build, change the number here and in
+      # docs/maintenance.md together, and install the same build locally.
+      - name: Install the test browser
+        run: |
+          installed=$(npx --yes @puppeteer/browsers@3.3.3 install chrome-headless-shell@156.0.8078.80 --path "$RUNNER_TEMP/browsers" | tail -n 1)
+          binary="${installed#* }"
+          test -x "$binary"
+          "$binary" --version
+          echo "CHROME_PATH=$binary" >> "$GITHUB_ENV"
+
       - run: npm run test
 
       - run: npm run play:build

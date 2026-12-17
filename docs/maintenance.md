@@ -39,7 +39,7 @@ npm test
 npm run play:build
 ```
 
-`npm test` drives a browser for most of its checks. On Windows it uses only the browser named in the `CHROME_PATH` environment variable and never searches the system, so it cannot take over the Chrome you are using. Point `CHROME_PATH` at a Chrome kept for testing, such as chrome-headless-shell. Without it the run fails and says so, because a run that measured none of the browser checks is not a pass.
+`npm test` drives a browser for most of its checks. On Windows it uses only the browser named in the `CHROME_PATH` environment variable and never searches the system, so it cannot take over the Chrome you are using. Point `CHROME_PATH` at a Chrome kept for testing, such as chrome-headless-shell. CI installs chrome-headless-shell build 156.0.8078.80 (see `.github/workflows/validate-site.yml`); use the same build locally, because several film checks measure pixels and two builds of Chrome draw the same scene differently. Without it the run fails and says so, because a run that measured none of the browser checks is not a pass.
 
 To see every check and what it guarantees, or to run a few by name while working on one area:
 
