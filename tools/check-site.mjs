@@ -5618,6 +5618,10 @@ async function checkFilmTransitWeight(baseUrl) {
 // covers it. Live, not frozen, because the fault only exists in motion.
 const LABEL_CHANGES_PER_SECOND = 0.05;
 const LABEL_HOLD_SECONDS = 8;
+// How long the camera is given to come to rest at a held position before the check says it never did.
+const LABEL_REST_LIMIT_MS = 120000;
+// At rest means the camera's place, turn and lens unchanged for this many frames in a row.
+const LABEL_REST_FRAMES = 30;
 const LABEL_HOLD_DEPTHS = [[1, 0.5], [2, 0.4], [3, 0.3], [4, 0.5]];
 
 async function checkFilmLabelSteadiness(baseUrl) {
@@ -5653,9 +5657,33 @@ async function checkFilmLabelSteadiness(baseUrl) {
           return true;
         }, [act - 1, depth]);
         if (!ok) continue;
-        // Long enough for the damped camera to arrive and stop, so what is left is the sets'
-        // own motion and nothing the reader did.
-        await page.evaluate(() => new Promise((done) => setTimeout(done, 3000)));
+        // Until the damped camera has arrived and stopped, so what is left is the sets' own motion
+        // and nothing the reader did. By the camera itself, not by the clock: it arrives over a
+        // number of frames, and this used to wait three seconds, which is plenty of frames here and
+        // too few on GitHub's machine. There the count began with the camera still gliding in, and
+        // every label that came up as it arrived was counted as one that flickered: "Kali" and
+        // "Metasploitable" once each on 2026-12-17, the same two a 250ms wait produces here.
+        const rested = await page.evaluate(([minimum, limit, restFrames]) => new Promise((done) => {
+          const camera = window.chapterFilm.camera;
+          const read = () => [...camera.position.toArray(), ...camera.quaternion.toArray(), camera.fov];
+          const start = performance.now();
+          let last = read();
+          let still = 0;
+          const tick = () => {
+            const now = read();
+            still = now.every((value, i) => Math.abs(value - last[i]) < 1e-4) ? still + 1 : 0;
+            last = now;
+            const waited = performance.now() - start;
+            if (still >= restFrames && waited >= minimum) done(true);
+            else if (waited > limit) done(false);
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }), [3000, LABEL_REST_LIMIT_MS, LABEL_REST_FRAMES]);
+        if (!rested) {
+          failures.push(`${route} act ${act} at ${Math.round(depth * 100)}%: the camera was still moving ${LABEL_REST_LIMIT_MS / 1000} seconds after the page was scrolled there, so whether its labels hold still could not be measured.`);
+          continue;
+        }
         const changes = await page.evaluate((seconds) => new Promise((done) => {
           const film = window.chapterFilm;
           const last = new Map();
