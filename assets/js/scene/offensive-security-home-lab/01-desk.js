@@ -336,7 +336,9 @@ export function buildDesk(palette, models) {
   // plate's parent's own position. So each named model's holder is moved to the middle of its model (the model moved back to match),
   // and the plate hangs from it, scaled out of the model's metre units. `pos` is in the set's units, from that middle.
   const labels = [
-    { text: "Home PC", sub: "runs it all", from: tower, pos: [72, 44, 10], width: 70, primary: true, until: PC_SHOWN_UNTIL, fit: true },
+    // Its second line at full strength. This plate is read from the wide view, the furthest any plate on the page is read from, and at
+    // the usual 0.9 "runs it all" measured 4.57:1 on the frame the act opens on, against a floor of 4.5, and 4.34:1 on GitHub's machine.
+    { text: "Home PC", sub: "runs it all", from: tower, pos: [72, 44, 10], width: 70, primary: true, until: PC_SHOWN_UNTIL, fit: true, subStrength: 1 },
     { text: "Metasploitable", sub: "the vulnerable targets", from: monitorTargets, pos: [4, 26, 0], width: 40 },
     { text: "Kali", sub: "the attacking machine", from: monitorKali, pos: [-4, 26, 0], width: 34 },
     { text: "Windows 10", sub: "spare laptop, a target", from: laptop, pos: [0, 24, 8], width: 34 }
@@ -345,7 +347,7 @@ export function buildDesk(palette, models) {
     h.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(l.from.root), middle = (box.min.y + box.max.y) / 2 - h.position.y;
     h.position.y += middle; l.from.root.position.y -= middle / SCALE; h.updateMatrixWorld(true);
-    const plate = nameplate(l.text, l.sub, ACCENT, palette.deep, l.width, l.fit, 40);
+    const plate = nameplate(l.text, l.sub, ACCENT, palette.deep, l.width, l.fit, 40, l.subStrength);
     plate.scale.setScalar(1 / SCALE);
     plate.rotation.y = -h.rotation.y; // square to the desk's front until update turns it to the camera
     plate.position.set(l.pos[0] / SCALE, l.pos[1] / SCALE, l.pos[2] / SCALE);

@@ -221,7 +221,10 @@ export function repeated(geometry, placements, faceColor, lineColor, lineOpacity
 // `subPx`, optional, 30 by default: the size the second line is painted at against the title's 46. At 30 a plate whose title is
 // drawn at the 12px floor has a second line of 8px; a page that needs that line readable without making the whole plate larger
 // paints it bigger.
-export function nameplate(text, sub, accent, deep, worldWidth, fit, subPx = 30) {
+//
+// `subStrength`, optional, 0.9 by default: how strongly the second line is painted on a dark ground, against the title's 1. A plate
+// that is read small and far off can ask for the full 1.
+export function nameplate(text, sub, accent, deep, worldWidth, fit, subPx = 30, subStrength = 0.9) {
   const measure = document.createElement("canvas").getContext("2d");
   measure.font = "600 46px Archivo, 'Segoe UI', sans-serif";
   const titleWidth = measure.measureText(text).width;
@@ -290,7 +293,7 @@ export function nameplate(text, sub, accent, deep, worldWidth, fit, subPx = 30) 
     if (sub) {
       // A little quieter than the title on a dark ground. At 0.78 the home lab's "Home PC" second line read 4.15:1 there. On a pale
       // ground the line is drawn at full strength, because any less and its thin strokes came out grey on screen.
-      g.globalAlpha = pale ? 1 : 0.9;
+      g.globalAlpha = pale ? 1 : subStrength;
       g.font = `400 ${subPx}px 'IBM Plex Mono', ui-monospace, monospace`;
       g.fillText(sub, w / 2, 81 + subPx / 2);
       // Thin dark strokes on a pale ground are lost when the plate is drawn small: the line measured 3:1 at full strength. Traced
