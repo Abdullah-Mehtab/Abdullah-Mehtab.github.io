@@ -721,8 +721,6 @@ async function checkFilmCopyClearOfHeldSet(baseUrl) {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-    // Each depth is held for a second or more, and an idle film plays itself after ten.
-    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('abdullah-portfolio-autoplay', 'off'); } catch (error) { /* no storage: autoplay stays on */ } });
     let measured = 0;
     for (const route of routes) {
       await openPage(page, `${baseUrl}${route}?scene-debug`, { scene: true });
@@ -4218,7 +4216,7 @@ async function checkFilmPlayControl(baseUrl) {
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
     for (const route of routes) {
-      await openPage(page, `${baseUrl}${route}`);
+      await openPage(page, `${baseUrl}${route}`, { autoplay: true });
       await page.evaluate(() => new Promise((done) => setTimeout(done, 1500)));
       const has = await page.evaluate(() => Boolean(document.querySelector('.film-play')));
       if (!has) {
@@ -4437,7 +4435,7 @@ async function checkFilmAutoplay(baseUrl) {
     const page = await context.newPage();
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-    await openPage(page, url);
+    await openPage(page, url, { autoplay: true });
     await page.mouse.move(700, 450);
     return page;
   }
@@ -4517,7 +4515,7 @@ async function checkFilmAutoplay(baseUrl) {
         await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
         await page.setCacheEnabled(false);
         await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-        await openPage(page, url);
+        await openPage(page, url, { autoplay: true });
         await scrollTo(page, (await actTops(page))[0] + 200);
         await settle(page);
         const from = await page.evaluate(() => window.scrollY);
@@ -4565,7 +4563,7 @@ async function checkFilmPlayPauses(baseUrl) {
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
     for (const route of routes) {
-      await openPage(page, `${baseUrl}${route}`);
+      await openPage(page, `${baseUrl}${route}`, { autoplay: true });
       await page.evaluate(() => new Promise((done) => setTimeout(done, 1500)));
       const act = await page.evaluate(() => {
         const second = document.querySelectorAll('main > .act')[1];
@@ -4748,8 +4746,19 @@ function refusedRequests(page) {
 //
 // A scene that never publishes is not swallowed here: the wait ends, and each check's own test
 // of window.chapterFilm reports the failure in its own words.
-async function openPage(page, url, { scene = false } = {}) {
+// A film page plays itself after ten idle seconds, and a check holding one for a measurement is idle. On a fast machine most
+// measurements end inside the ten seconds; on GitHub's they do not, the page starts scrolling under the check, and it measures a
+// moving page or waits for a stillness that never comes. Seen there on 2026-12-17 in checkFilmJumpLanding, and reproduced here by
+// making that check wait eleven seconds before its first jump. So a page opened here has Autoplay set to Off, the way a reader sets
+// it in the settings panel, unless the check is about the film playing and asks for it with autoplay: true.
+const pagesWithAutoplayOff = new WeakSet();
+
+async function openPage(page, url, { scene = false, autoplay = false } = {}) {
   await guardPage(page, new URL(url).origin);
+  if (!autoplay && !pagesWithAutoplayOff.has(page)) {
+    pagesWithAutoplayOff.add(page);
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('abdullah-portfolio-autoplay', 'off'); } catch (error) { /* no storage: autoplay stays on */ } });
+  }
   await page.goto(url, { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready.then(() => true));
   if (!scene) return;
@@ -5623,9 +5632,8 @@ async function checkFilmLabelSteadiness(baseUrl) {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-    // Held still for eleven seconds a depth, longer than the ten idle seconds after which the film plays itself. That is the autoplay
-    // check's business, not this one's, so autoplay is turned off here the way a reader turns it off in the settings panel.
-    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('abdullah-portfolio-autoplay', 'off'); } catch (error) { /* no storage: autoplay stays on and the check says so */ } });
+    // Held still for eleven seconds a depth, longer than the ten idle seconds after which the film plays itself. openPage turns
+    // autoplay off for that.
     for (const route of routes) {
       await openPage(page, `${baseUrl}${route}?scene-debug`, { scene: true });
       if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
@@ -5813,7 +5821,7 @@ async function checkFilmMotionOff(baseUrl) {
           await page.setCacheEnabled(false);
           await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
           if (one.os) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
-          await openPage(page, `${baseUrl}${route}`);
+          await openPage(page, `${baseUrl}${route}`, { autoplay: true });
           try {
             await page.waitForFunction(() => document.body.classList.contains('scene-live'), { timeout: 30000 });
           } catch (error) {
@@ -5852,7 +5860,7 @@ async function checkFilmMotionOff(baseUrl) {
           }
           if (one.os) {
             // The motion measurement hid everything but the canvas; read the copy on a fresh load.
-            await openPage(page, `${baseUrl}${route}`);
+            await openPage(page, `${baseUrl}${route}`, { autoplay: true });
             const unread = await copyNobodyCanRead(page);
             if (unread.length) {
               problems.push(`shows no readable copy for ${unread.length} pieces with the operating system's reduced motion setting on, first "${unread[0]}"`);
@@ -6271,13 +6279,17 @@ async function main() {
   let site = null;
   try {
     for (const check of selected) {
-      if (!check.served) {
-        await check.run();
-        continue;
+      if (check.served && drivesBrowser(check) && !haveBrowser) continue;
+      if (check.served && !site) site = await startStaticServer();
+      // A check that stops with an error has measured nothing, which is a failure of that check and
+      // is said as one. It used to end the whole run: on GitHub's machine on 2026-12-17 one wait in
+      // checkFilmJumpLanding timed out after 87 minutes, and everything the checks before it had
+      // found was thrown away with the stack trace.
+      try {
+        await (check.served ? check.run(site.baseUrl) : check.run());
+      } catch (error) {
+        failures.push(`${check.run.name} stopped with an error before it finished, so what it guards was not measured: ${String(error && error.stack || error).split('\n').slice(0, 6).join(' | ')}`);
       }
-      if (drivesBrowser(check) && !haveBrowser) continue;
-      if (!site) site = await startStaticServer();
-      await check.run(site.baseUrl);
     }
     if (args.has('--screenshots') && haveBrowser) {
       if (!site) site = await startStaticServer();
