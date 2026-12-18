@@ -136,7 +136,10 @@ export function buildTesting(palette) {
   anchor.add(consolePlate);
   const actualPlate = nameplate("Actual 98", "the row it never saw", accent, palette.deep, 38, true);
   // Left of its ring, the answer's name to the right: both to the right stacked the real value's name against the top of the frame.
-  actualPlate.position.copy(atXY(9, 98)).add(new THREE.Vector3(-17, 4, 8));
+  // Level with the ring, not above it. Four units higher its top stood seven pixels under the page header, and the set bobs: each
+  // time it rose the plate crossed the header's edge, where the engine takes a plate away, so the name blinked off and on every few
+  // seconds for as long as the reader stayed (13 times in 150 seconds, watched on 2026-12-17).
+  actualPlate.position.copy(atXY(9, 98)).add(new THREE.Vector3(-19, 0, 8));
   group.add(actualPlate);
   const answerPlate = nameplate("Predicted 97.48", "the line's answer", accent, palette.deep, 38, true);
   answerPlate.position.copy(atXY(9, ANSWER)).add(new THREE.Vector3(18, -6, 8));
