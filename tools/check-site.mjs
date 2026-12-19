@@ -4760,12 +4760,17 @@ async function openPage(page, url, { scene = false, autoplay = false } = {}) {
     await page.evaluateOnNewDocument(() => { try { localStorage.setItem('abdullah-portfolio-autoplay', 'off'); } catch (error) { /* no storage: autoplay stays on */ } });
   }
   await page.goto(url, { waitUntil: 'load' });
-  await page.evaluate(() => document.fonts.ready.then(() => true));
-  if (!scene) return;
+  const loaded = Date.now();
   try {
-    await page.waitForFunction(() => Boolean(window.chapterFilm), { timeout: 30000 });
-  } catch (error) {
-    if (error?.name !== 'TimeoutError') throw error;
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    if (!scene) return;
+    try {
+      await page.waitForFunction(() => Boolean(window.chapterFilm), { timeout: 30000 });
+    } catch (error) {
+      if (error?.name !== 'TimeoutError') throw error;
+    }
+  } finally {
+    spent.sceneWaitMs += Date.now() - loaded;
   }
 }
 
@@ -4799,12 +4804,43 @@ const BROWSER_DRAWING = {
 
 // The one place a check opens a browser. main() has already refused to run a browser check
 // when there is no browser, so a missing one here is a fault in the gate, not a skipped check.
+// What the run has spent so far on the three things every browser check does, counted only under --timings. The run is long, and
+// which checks make it long cannot be read off the code: it depends on how many browsers a check starts, how many pages it loads
+// and how many pictures it takes, and those are counted here at the one place each of them happens.
+const spent = { launches: 0, launchMs: 0, loads: 0, loadMs: 0, sceneWaitMs: 0, shots: 0, shotMs: 0 };
+
+// Counts and times every page load and every picture taken in this browser, by wrapping the two calls on each page it opens.
+function timeBrowserWork(browser) {
+  const newPage = browser.newPage.bind(browser);
+  browser.newPage = async (...given) => {
+    const page = await newPage(...given);
+    for (const [method, count, ms] of [['goto', 'loads', 'loadMs'], ['screenshot', 'shots', 'shotMs']]) {
+      const original = page[method].bind(page);
+      page[method] = async (...passed) => {
+        const started = Date.now();
+        try {
+          return await original(...passed);
+        } finally {
+          spent[count]++;
+          spent[ms] += Date.now() - started;
+        }
+      };
+    }
+    return page;
+  };
+}
+
 async function launchTestBrowser(drawing, extraArgs = []) {
   if (!(drawing in BROWSER_DRAWING)) throw new Error(`launchTestBrowser was asked for "${drawing}" drawing; it knows ${Object.keys(BROWSER_DRAWING).join(', ')}.`);
   const executablePath = findChromeExecutable();
   if (!executablePath) throw new Error('A browser check was started with no test browser. Set CHROME_PATH.');
   const { default: puppeteer } = await import('puppeteer-core');
-  return puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', ...BROWSER_DRAWING[drawing], ...extraArgs] });
+  const started = Date.now();
+  const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', ...BROWSER_DRAWING[drawing], ...extraArgs] });
+  spent.launches++;
+  spent.launchMs += Date.now() - started;
+  if (args.has('--timings')) timeBrowserWork(browser);
+  return browser;
 }
 
 function fileExistsSync(filePath) {
@@ -6097,6 +6133,7 @@ async function checkFilmStageOptions(baseUrl) {
 //   node tools/check-site.mjs                    runs them all, which is what npm test does
 //   node tools/check-site.mjs --list             prints this list and runs nothing
 //   node tools/check-site.mjs --only=checkDashes,checkThemes
+//   node tools/check-site.mjs --timings                       also prints how long each check took and on what
 //
 // --only is for working on one area. It can never stand in for the full run: the last line it
 // prints says how many checks did not run.
@@ -6305,6 +6342,7 @@ async function main() {
     failures.push(`${named ? `CHROME_PATH names a file that does not exist (${named})` : 'No test browser was found'}, so ${unmeasured} of the ${selected.length} checks asked for could not run and nothing they guard was measured. Set CHROME_PATH to chrome-headless-shell or another Chrome kept for testing, and run again.`);
   }
   let site = null;
+  const timings = [];
   try {
     for (const check of selected) {
       if (check.served && drivesBrowser(check) && !haveBrowser) continue;
@@ -6313,11 +6351,14 @@ async function main() {
       // is said as one. It used to end the whole run: on GitHub's machine on 2026-12-17 one wait in
       // checkFilmJumpLanding timed out after 87 minutes, and everything the checks before it had
       // found was thrown away with the stack trace.
+      const before = { ...spent };
+      const started = Date.now();
       try {
         await (check.served ? check.run(site.baseUrl) : check.run());
       } catch (error) {
         failures.push(`${check.run.name} stopped with an error before it finished, so what it guards was not measured: ${String(error && error.stack || error).split('\n').slice(0, 6).join(' | ')}`);
       }
+      timings.push({ name: check.run.name, ms: Date.now() - started, ...Object.fromEntries(Object.keys(spent).map((key) => [key, spent[key] - before[key]])) });
     }
     if (args.has('--screenshots') && haveBrowser) {
       if (!site) site = await startStaticServer();
@@ -6329,6 +6370,19 @@ async function main() {
 
   for (const warning of warnings) {
     console.warn(`Warning: ${warning}`);
+  }
+
+  if (args.has('--timings')) {
+    const seconds = (ms) => (ms / 1000).toFixed(1).padStart(7);
+    const total = timings.reduce((sum, row) => sum + row.ms, 0);
+    console.log('Time by check, longest first. Seconds, and how many: browsers started, pages loaded, pictures taken.');
+    console.log('The rest column is what is left: scrolling, waiting for frames, waits the check asks for, and measuring.');
+    console.log(`${'check'.padEnd(34)}${'total'.padStart(8)}${'share'.padStart(7)}${'browsers'.padStart(10)}${'start s'.padStart(8)}${'pages'.padStart(7)}${'load s'.padStart(8)}${'scene s'.padStart(8)}${'shots'.padStart(7)}${'shot s'.padStart(8)}${'rest s'.padStart(8)}`);
+    for (const row of [...timings].sort((a, b) => b.ms - a.ms)) {
+      const rest = row.ms - row.launchMs - row.loadMs - row.sceneWaitMs - row.shotMs;
+      console.log(`${row.name.padEnd(34)}${seconds(row.ms).padStart(8)}${((row.ms / Math.max(1, total)) * 100).toFixed(1).padStart(6)}%${String(row.launches).padStart(10)}${seconds(row.launchMs).padStart(8)}${String(row.loads).padStart(7)}${seconds(row.loadMs).padStart(8)}${seconds(row.sceneWaitMs).padStart(8)}${String(row.shots).padStart(7)}${seconds(row.shotMs).padStart(8)}${seconds(rest).padStart(8)}`);
+    }
+    console.log(`${'all checks'.padEnd(34)}${seconds(total).padStart(8)}`);
   }
 
   if (failures.length > 0) {
