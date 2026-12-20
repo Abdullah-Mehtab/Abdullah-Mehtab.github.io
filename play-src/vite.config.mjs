@@ -9,7 +9,7 @@ const sharedSiteConfigPath = fileURLToPath(new URL('../assets/js/site-config.js'
 // The game reads the stops' text from these two pages one folder above /play/. The dev server serves play-src/ as
 // its root, where ../cv.html is /cv.html, so it hands both over from the repository root.
 const livePages = ['cv.html', 'projects.html'];
-const playAssetCacheKey = process.env.PLAY_ASSET_CACHE_KEY || 'launch-marker-cleanup-20260607';
+const playAssetCacheKey = process.env.PLAY_ASSET_CACHE_KEY || 'island-revamp-20261220';
 
 function serveSharedSiteConfig() {
   return {

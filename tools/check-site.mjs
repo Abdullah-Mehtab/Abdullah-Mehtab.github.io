@@ -45,7 +45,6 @@ const requiredFiles = [
   'assets/js/theme-life.js',
   'assets/js/comments.js',
   'assets/js/visitor-proof.js',
-  'play/resume_data.json',
   'play/game-assets/index.js',
   'play/game-assets/index.css',
   'kali/kali.js',

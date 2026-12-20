@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <meta name="description" content="Drive through Abdullah Mehtab's portfolio as an interactive 3D mythic island with security labs, project spaces, CV archive, achievements, ramps, coastal roads, and portfolio links.">
+    <meta name="description" content="Drive a car round an island at dusk. Each building opens a part of Abdullah Mehtab's portfolio: education, career, security work, projects, awards and contact.">
     <meta name="theme-color" content="#07111c">
     <meta property="og:title" content="Portfolio Drive - Abdullah Mehtab">
     <meta property="og:description" content="A driveable 3D portfolio island for Abdullah Mehtab's security, engineering, projects, education, CV, and contact details.">
@@ -23,8 +23,8 @@
       }
     </script>
     <title>Portfolio Drive - Abdullah Mehtab</title>
-    <script type="module" crossorigin src="./game-assets/index.js?v=launch-marker-cleanup-20260607"></script>
-    <link rel="stylesheet" crossorigin href="./game-assets/index.css?v=launch-marker-cleanup-20260607">
+    <script type="module" crossorigin src="./game-assets/index.js?v=island-revamp-20261220"></script>
+    <link rel="stylesheet" crossorigin href="./game-assets/index.css?v=island-revamp-20261220">
   </head>
   <body>
     <canvas id="play-canvas" aria-label="Interactive 3D portfolio drive"></canvas>
@@ -39,7 +39,7 @@
         <strong>Abdullah Mehtab</strong>
       </div>
       <div class="hud-readouts">
-        <span id="zone-readout">Start Hub</span>
+        <span id="zone-readout">Road</span>
         <span id="speed-readout">0 km/h</span>
         <button id="sound-button" class="hud-pill" type="button">Sound</button>
         <button id="map-button" class="hud-pill" type="button">Map</button>
@@ -52,7 +52,8 @@
       <div class="title-card">
         <span>Abdullah Mehtab</span>
         <h1>Portfolio Drive</h1>
-        <p>FCCU Grove, Security Lab, projects, and the CV archive are staged across the island.</p>
+        <p>Drive round the island. Each building opens a part of the portfolio.</p>
+        <p class="title-keys">W A S D or the arrow keys drive. Space is the handbrake, Shift the boost, M the map.</p>
         <div class="title-actions">
           <button id="start-button" type="button">Drive</button>
           <a href="../projects.html" target="_blank" rel="noopener noreferrer">Projects</a>
@@ -62,15 +63,10 @@
     </section>
 
     <section id="interaction-prompt" class="interaction-prompt" hidden>
-      <span id="prompt-kind">Area</span>
-      <strong id="prompt-title">Start Hub</strong>
-      <p id="prompt-action">Press E to interact</p>
+      <strong id="prompt-title"></strong>
+      <div id="prompt-links" class="panel-actions prompt-links" hidden></div>
+      <p id="prompt-action" hidden></p>
     </section>
-
-    <aside id="whisper-feed" class="whisper-feed" hidden aria-live="polite">
-      <span>Island Signal</span>
-      <strong id="whisper-text"></strong>
-    </aside>
 
     <aside id="circuit-status" class="circuit-status" hidden aria-live="polite">
       <span id="circuit-label">Circuit</span>
@@ -89,12 +85,10 @@
       <div class="panel-card">
         <div class="panel-top">
           <div>
-            <span id="panel-kind">Area</span>
             <h2 id="panel-title">Title</h2>
           </div>
           <button id="panel-close" type="button">Close</button>
         </div>
-        <div id="panel-meta" class="panel-meta"></div>
         <div id="panel-body" class="panel-body"></div>
         <div id="panel-actions" class="panel-actions"></div>
       </div>
@@ -110,7 +104,7 @@
           <button data-tab="options" type="button">Options</button>
           <button data-tab="controls" type="button">Controls</button>
           <button data-tab="achievements" type="button">Achievements</button>
-          <button data-tab="about" type="button">World</button>
+          <button data-tab="about" type="button">About</button>
         </nav>
         <div id="menu-content" class="menu-content"></div>
       </div>
@@ -126,7 +120,7 @@
           <button id="map-zoom-out" type="button">-</button>
           <button id="map-reset" type="button">Reset</button>
           <button id="map-zoom-in" type="button">+</button>
-          <span id="map-status">Drag map. Click pins to jump.</span>
+          <span id="map-status">Drag the map. Click a stop to go there.</span>
         </div>
         <div id="world-map" class="world-map" aria-label="Portfolio island map">
           <div id="world-map-layer" class="world-map-layer"></div>

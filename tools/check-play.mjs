@@ -2455,7 +2455,7 @@ async function startServer() {
     let pathname = decodeURIComponent(new URL(request.url, 'http://local').pathname);
     if (pathname.endsWith('/')) pathname += 'index.html';
     let file = resolve(repoRoot, `.${pathname}`);
-    // A build of the source holds everything but resume_data.json, which exists only in play/.
+    // With --source the game is served from a fresh build of the source, not from the committed play/.
     if (fromSource && pathname.startsWith('/play/')) {
       const built = resolve(sourceBuildDir, pathname.slice('/play/'.length));
       if (built.startsWith(sourceBuildDir + sep) && existsSync(built)) file = built;
