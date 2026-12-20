@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { circuitCheckpoints, zonePresentation } from './worldData.js';
 import { Atmosphere } from './Atmosphere.js';
+import { PotatoFarm } from './PotatoFarm.js';
 import { CircuitMarkers } from './CircuitMarkers.js';
 import { Grass } from './Grass.js';
 import { Island } from './Island.js';
@@ -70,6 +71,7 @@ export class World {
     this.zonesSystem = new Zones(this);
     this.circuitMarkers = new CircuitMarkers(this);
     this.atmosphere = new Atmosphere(this);
+    this.potatoFarm = new PotatoFarm(this);
 
     this.island.build();
     this.sea.build();
@@ -81,6 +83,7 @@ export class World {
     this.zonesSystem.build();
     this.circuitMarkers.build();
     this.atmosphere.build();
+    this.potatoFarm.build();
   }
 
   cloneEnvironmentAsset(name) {
@@ -257,6 +260,7 @@ export class World {
     this.updateCircuitFeedback(dt);
     this.circuitMarkers.update(elapsed);
     this.atmosphere.update(dt, elapsed);
+    this.potatoFarm.update(dt);
   }
 
   updateCircuitFeedback(dt) {

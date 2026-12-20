@@ -195,6 +195,7 @@ class Stop:
         self.surfaces = {}   # colour name -> how that ground drives, where it is not paving: "dirt"
         self.aprons = []     # ground of another surface running out to the road: (colour name, x0, x1, z_near)
         self.solids = []     # boxes the car cannot pass: (centre, size, yaw)
+        self.marks = {}      # named places the game puts something of its own: name -> (centre, size, yaw)
         self.clear = []      # rectangles where no grass grows: (x0, x1, z0, z1)
         self.trees = []      # trees planted as part of the stop: (kind, x, z, size); drawn with the island's own
 
@@ -220,6 +221,13 @@ class Stop:
             if pitch or roll:
                 raise ValueError("Only an upright block can be solid.")
             self.solid(centre, size, yaw)
+
+    def mark(self, name, centre, size=(0.0, 0.0), yaw=0.0):
+        """A named place where the game puts something it makes itself, such as a number it draws. The centre, a width
+        and height where that means something, and the turn about y of the way it faces: +z before turning."""
+        if name in self.marks:
+            raise ValueError(f"The stop {self.id} marks {name} twice.")
+        self.marks[name] = (tuple(float(v) for v in centre), tuple(float(v) for v in size), float(yaw))
 
     def solid(self, centre, size, yaw=0.0):
         self.solids.append((tuple(float(v) for v in centre), tuple(float(v) for v in size), float(yaw)))

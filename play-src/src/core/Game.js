@@ -73,7 +73,7 @@ export class Game {
     this.cameraRig = new CameraRig(this.camera, this.vehicle, this.input, this.physics);
     this.analytics = new Analytics();
     this.ui = new UI({ game: this, achievements: this.achievements, audio: this.audio });
-    this.analytics.init().catch(() => {});
+    this.analytics.init().then(() => this.world.potatoFarm.showShared(this.analytics.potatoCount)).catch(() => {});
     this.setupEvents();
     this.setupDebug();
     this.ui.markLoaded();
@@ -250,11 +250,10 @@ export class Game {
     }
     this.achievements.unlock('potato_summon');
     this.audio.click(190);
-    this.ui?.notify?.('Potato summoned');
-    const count = await this.analytics?.recordPotatoSummon?.();
-    if (Number.isFinite(count)) {
-      this.ui.notify(`Potato counter: ${count}`);
-    }
+    // The potato pops at once. The site's counter answers a moment later, and the sign then shows everyone's total.
+    this.world.potatoFarm.pop();
+    const count = await this.analytics.recordPotatoSummon();
+    if (Number.isFinite(count)) this.world.potatoFarm.showShared(count);
   }
 
   updateZoneStinger(zone) {

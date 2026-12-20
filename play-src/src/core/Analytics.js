@@ -13,10 +13,6 @@ export class Analytics {
     this.zoneVisits = new Set();
   }
 
-  get potatoCountLabel() {
-    return Number.isFinite(this.potatoCount) ? String(this.potatoCount) : '--';
-  }
-
   async init() {
     if (!this.isEnabled) return;
     this.fingerprintHash = await fingerprint();

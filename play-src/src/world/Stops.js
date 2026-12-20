@@ -11,6 +11,7 @@ export class Stops {
     this.world = world;
     this.groups = new Map();
     this.places = new Map();
+    this.marks = new Map();
     this.grounds = [];
   }
 
@@ -50,6 +51,14 @@ export class Stops {
       ground.maxZ = Math.max(ground.maxZ, point.z);
     }
     this.grounds.push(ground);
+  }
+
+  // A place a stop's model names for the game to put something of its own: where its middle is, the turn about y
+  // of the way it faces, and its width and height. A stop that does not name it stops the page.
+  markOf(id, name) {
+    const mark = this.marks.get(`${id}:${name}`);
+    if (!mark) throw new Error(`The stop "${id}" in the island model marks no place called "${name}".`);
+    return mark;
   }
 
   // Where a built stop stands: its middle, and the directions to its front (towards its road) and its right.
@@ -136,6 +145,11 @@ export class Stops {
       front: new THREE.Vector3(Math.sin(place[3]), 0, Math.cos(place[3])),
       right: new THREE.Vector3(Math.cos(place[3]), 0, -Math.sin(place[3]))
     });
+    for (const [key, value] of Object.entries(holder.userData)) {
+      if (!key.startsWith('mark_')) continue;
+      if (!Array.isArray(value) || value.length !== 6) throw new Error(`The stop "${id}" gives its mark "${key}" as ${Array.isArray(value) ? value.length : 'no'} numbers; it takes six.`);
+      this.marks.set(`${id}:${key.slice('mark_'.length)}`, { position: new THREE.Vector3(value[0], value[1], value[2]), turn: value[3], width: value[4], height: value[5] });
+    }
     const group = this.groupFor(id);
     for (let index = 0; index < boxes.length; index += 7) {
       const [x, y, z, width, height, depth, turn] = boxes.slice(index, index + 7);

@@ -287,6 +287,36 @@ export class TestControls {
     this.#game.ui.closePanel();
   }
 
+  summonPotato() {
+    this.#game.summonPotato();
+  }
+
+  // The farm as a visitor finds it: where each summoned potato is, what is written on the sign, and a number that
+  // changes whenever the sign's picture does.
+  potatoFarm() {
+    const farm = this.#game.world.potatoFarm;
+    const pixels = farm.canvas.getContext('2d').getImageData(0, 0, farm.canvas.width, farm.canvas.height).data;
+    let picture = 0;
+    for (let index = 0; index < pixels.length; index += 4) picture = (picture * 31 + pixels[index] + pixels[index + 1] * 3 + pixels[index + 2] * 7) >>> 0;
+    return {
+      potatoes: farm.potatoes.filter((potato) => potato.out).map(({ mesh, body }) => ({ y: body.translation().y, inScene: Boolean(mesh.parent) && mesh.visible })),
+      sign: farm.written && { ...farm.written, lines: [...farm.written.lines] },
+      picture
+    };
+  }
+
+  // Stands in for the site's counter, which a test must never reach. Returns the way back.
+  holdSharedPotatoCount(count) {
+    const farm = this.#game.world.potatoFarm;
+    const before = farm.sharedCount;
+    farm.sharedCount = count;
+    farm.write();
+    return () => {
+      farm.sharedCount = before;
+      farm.write();
+    };
+  }
+
   // What the game could not read from the CV and projects pages, in words. Empty when it found everything.
   contentProblems() {
     return [...this.#game.content.problems];

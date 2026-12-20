@@ -19,7 +19,9 @@
 #                           and its "surface" property says how it drives: "paved" or "dirt"
 #   stop_<id>_solids        an empty whose "boxes" property lists the stop's solid boxes: centre x y z, size
 #                           x y z and turn about y, seven numbers a box; its "place" is the stop's middle
-#                           (x, y, z) and the turn about y that points its front at the road
+#                           (x, y, z) and the turn about y that points its front at the road; a "mark_<name>"
+#                           property is a place the game puts something of its own: centre x y z, the turn
+#                           about y of the way it faces, then a width and a height
 #   scenery_<n>             the trees, palms and rocks of one ninth of the island, coloured point by point
 #   scenery_<n>_solids      an empty whose "boxes" property lists that ninth's trunks and boulders, as for a stop
 # The terrain's colour attribute is data, not colour: R sand (zero inland, always), G grass richness, B wetness,
@@ -778,6 +780,9 @@ def build_stop(site, roads, sampler):
     bpy.context.scene.collection.objects.link(holder)
     holder["boxes"] = boxes
     holder["place"] = [round(float(origin[0]), 3), round(float(ground), 3), round(float(origin[1]), 3), round(float(site["turn"]), 4)]
+    for name, (centre, size, yaw) in stop.marks.items():
+        p = on_island(centre[0], centre[2])
+        holder[f"mark_{name}"] = [round(float(value), 3) for value in (p[0], ground + centre[1], p[1], site["turn"] + yaw, size[0], size[1])]
     print(f"island: stop {stop.id}: {stop.triangles()} triangles, {len(stop.solids)} solid boxes, faces the road at {site['turn']:.2f} rad")
 
 

@@ -76,6 +76,20 @@ export class PhysicsWorld {
     return body;
   }
 
+  // A small loose box the car can knock about, drawn by the object given: after every physics step that object is
+  // put where the box is. It starts put away, taking no part in the physics until it is brought out.
+  createLooseBox(size, object, { weight, friction, restitution }) {
+    const body = this.world.createRigidBody(this.RAPIER.RigidBodyDesc.dynamic().setLinearDamping(0.1).setAngularDamping(0.6));
+    this.world.createCollider(this.RAPIER.ColliderDesc
+      .cuboid(size[0] / 2, size[1] / 2, size[2] / 2)
+      .setMass(weight)
+      .setFriction(friction)
+      .setRestitution(restitution), body);
+    body.setEnabled(false);
+    this.dynamicVisuals.push({ body, object });
+    return body;
+  }
+
   // Lets a standing post go, asleep, so the next thing to hit it knocks it over; or fixes it in the ground again.
   setPostLoose(body, loose) {
     body.setLinvel({ x: 0, y: 0, z: 0 }, false);

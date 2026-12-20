@@ -74,6 +74,10 @@ const ARRIVAL_DRIVE_FRAMES = 10;
 // With forward held on a clear approach the car must keep at least its entry speed.
 const ARRIVAL_MIN_SPEED_SHARE = 1;
 const ARRIVAL_UI_FRAMES = 3;
+// A summoned potato lasts six seconds (PotatoFarm.js); a second more and none may be left.
+const POTATO_GONE_FRAMES = 420;
+// Stands in for the site's shared counter, which a test never reaches.
+const POTATO_SHARED_COUNT = 4321;
 
 // Both sides must supply every reading. Two equally incomplete sets of readings are not a match.
 const CAR_MEASUREMENTS = [
@@ -124,6 +128,9 @@ const FAULTS = {
   'arrival-halts-car': { rule: 'arrival-keeps-driving', words: 'The car lost speed on arrival', when: 'before-arrivals' },
   'e-does-nothing': { rule: 'arrival-e-opens-panel', words: 'E did not match the arrival card', when: 'before-arrivals' },
   'panel-stays-open': { rule: 'arrival-leaving-closes', words: 'Leaving the stop did not clear the screen', when: 'before-arrivals' },
+  'summon-pops-nothing': { rule: 'potato-summon-pops', words: 'did not pop a potato out', when: 'before-arrivals' },
+  'sign-never-rewritten': { rule: 'potato-sign-counts', words: "The farm's sign did not count the potatoes", when: 'before-arrivals' },
+  'potatoes-never-leave': { rule: 'potato-is-temporary', words: 'Summoned potatoes are still out', when: 'before-arrivals' },
   'ghost-building': { rule: 'scenery-has-collider', words: 'FAULT_ghost' },
   'grass-forecourt': { rule: 'forecourt-surface', words: 'drives as grass' },
   'slow-forecourt': { rule: 'paved-forecourt-speed', words: 'holds the car to' },
@@ -275,6 +282,8 @@ try {
     for (const error of visit.consoleErrors) fail('console-no-errors', `During the stop arrivals the page logged an error: ${error}`);
     measured.arrivals = visit.arrivals || [];
     judgeArrivals(measured.arrivals, visit.arrivalError);
+    measured.potato = visit.potato || null;
+    judgePotatoFarm(visit.potato, visit.potatoError);
   }
 } finally {
   await browser.close();
@@ -526,6 +535,11 @@ async function measurePage({ analyticsOff, loadOnly = false, readProgress = fals
       } catch (error) {
         result.arrivalError = error.message;
       }
+      try {
+        result.potato = await page.evaluate((frames, count) => window.__playCheck.potato(frames, count), POTATO_GONE_FRAMES, POTATO_SHARED_COUNT);
+      } catch (error) {
+        result.potatoError = error.message;
+      }
       return result;
     }
 
@@ -751,6 +765,34 @@ function judgeProtected(result, reload) {
   const added = [...restored].filter((id) => !stored.has(id));
   if (lost.length || added.length) {
     fail('achievements-survive-reload', `The unlocked achievements after reload differ from the save. Missing: ${lost.join(', ') || 'none'}. Unexpected: ${added.join(', ') || 'none'}. Restore exactly the ids saved under ${achievementStorageKey}. ${ownerDecision}`);
+  }
+}
+
+function judgePotatoFarm(farm, error) {
+  if (!farm || error || farm.error) {
+    fail('potato-summon-pops', `The Potato Farm's summon could not be tried: ${error || farm?.error || 'the page gave no result'}. Check probe.potato and the farm's marks in the island model.`);
+    return;
+  }
+  if (farm.seen < 1 || !(farm.rise >= 0.5)) {
+    fail('potato-summon-pops', `A summon at the Potato Farm did not pop a potato out: ${farm.seen} in the scene, the highest rising ${farm.rise} m above where it began. A summoned potato must appear and be thrown up.`);
+  }
+
+  const problems = [];
+  const reads = (state, count, shared) => state.sign && state.sign.count === count && state.sign.shared === shared
+    && state.sign.lines.includes(count.toLocaleString('en-US'));
+  if (!farm.before.sign) problems.push('nothing was written on it before the first summon');
+  const start = farm.before.sign?.count ?? 0;
+  if (!reads(farm.afterOne, start + 1, false)) problems.push(`after one summon it read ${JSON.stringify(farm.afterOne.sign?.lines)} where ${start + 1} was due`);
+  if (farm.afterOne.picture === farm.before.picture) problems.push('its picture did not change with the first summon');
+  if (!reads(farm.afterThree, start + 3, false)) problems.push(`after three summons it read ${JSON.stringify(farm.afterThree.sign?.lines)} where ${start + 3} was due`);
+  if (!reads(farm.shared, POTATO_SHARED_COUNT, true)) problems.push(`given everyone's count of ${POTATO_SHARED_COUNT} it read ${JSON.stringify(farm.shared.sign?.lines)}`);
+  if (farm.shared.picture === farm.afterThree.picture) problems.push("its picture did not change when everyone's count arrived");
+  if (!reads(farm.sharedPlusOne, POTATO_SHARED_COUNT + 1, true)) problems.push(`a summon with everyone's count known left it reading ${JSON.stringify(farm.sharedPlusOne.sign?.lines)} where ${POTATO_SHARED_COUNT + 1} was due`);
+  if (!reads(farm.restored, start + 4, false)) problems.push(`with everyone's count taken away it read ${JSON.stringify(farm.restored.sign?.lines)} where ${start + 4} was due`);
+  if (problems.length) fail('potato-sign-counts', `The farm's sign did not count the potatoes: ${problems.join('; ')}. Every summon must show on the sign, and everyone's count must replace this visit's when it is known.`);
+
+  if (farm.left !== 0) {
+    fail('potato-is-temporary', `Summoned potatoes are still out after ${POTATO_GONE_FRAMES} frames: ${farm.left} of them. A summoned potato must go away by itself.`);
   }
 }
 
@@ -2150,6 +2192,45 @@ function installProbe() {
     });
   };
 
+  // The farm's summon, tried from beside its gate: a potato must come out and go again, and the sign must count it.
+  probe.potato = (goneFrames, sharedCount) => {
+    const place = test.stopPlaces().find((item) => item.id === 'potato');
+    if (!place) return { error: 'The island has no Potato Farm stop' };
+    // On the worn ground where the track ends, two metres to the left of the stop's middle line and facing the farm.
+    const x = place.middle.x - place.front.z * 2 + place.front.x * 7;
+    const z = place.middle.z + place.front.x * 2 + place.front.z * 7;
+    startTrial(() => placeOnLand(x, z, Math.atan2(-place.front.x, -place.front.z)), { clearPresses: true });
+    const brief = (state) => ({ sign: state.sign, picture: state.picture, potatoes: state.potatoes.length });
+
+    const before = test.potatoFarm();
+    test.summonPotato();
+    const began = test.potatoFarm().potatoes[0]?.y ?? null;
+    let highest = began ?? -Infinity;
+    let seen = 0;
+    probe.step(30, () => {
+      const now = test.potatoFarm();
+      seen = Math.max(seen, now.potatoes.filter((potato) => potato.inScene).length);
+      for (const potato of now.potatoes) highest = Math.max(highest, potato.y);
+    });
+    const afterOne = test.potatoFarm();
+    test.summonPotato();
+    test.summonPotato();
+    probe.step(2);
+    const afterThree = test.potatoFarm();
+    const takeAway = test.holdSharedPotatoCount(sharedCount);
+    const shared = test.potatoFarm();
+    // With everyone's count known, a summon shows on the sign at once, before any answer from the site.
+    test.summonPotato();
+    const sharedPlusOne = test.potatoFarm();
+    takeAway();
+    const restored = test.potatoFarm();
+    probe.step(goneFrames);
+    return {
+      before: brief(before), afterOne: brief(afterOne), afterThree: brief(afterThree), shared: brief(shared), sharedPlusOne: brief(sharedPlusOne), restored: brief(restored),
+      seen, rise: began === null ? null : r3(highest - began), left: test.potatoFarm().potatoes.length
+    };
+  };
+
   // Read the save independently of the achievements the UI awarded.
   probe.achievements = (key) => {
     return {
@@ -2251,6 +2332,9 @@ function installProbe() {
     // The card still offers E, but the input handler is told there is nothing more to open.
     if (name === 'e-does-nothing') game.ui.hasMore = () => false;
     if (name === 'panel-stays-open') game.ui.closePanelAwayFrom = () => {};
+    if (name === 'summon-pops-nothing') world.potatoFarm.spawn = () => {};
+    if (name === 'sign-never-rewritten') world.potatoFarm.write = () => {};
+    if (name === 'potatoes-never-leave') world.potatoFarm.putAway = () => {};
     if (name === 'ghost-building') {
       const ghost = scene.getObjectByName('VIS_Landmark_education').clone(true);
       ghost.name = 'FAULT_ghost';

@@ -4,6 +4,8 @@
 # Space: x to the right, y up, z towards the track, metres, seen from the end of the farm track.
 # The one accent colour is the gold-brown of a potato. Everything is a block, on purpose.
 
+import math
+
 from stop_kit import BELOW, LAMP_LIGHT, WINDOW_LIGHT, Stop
 
 FIELD = {"x0": -8.4, "x1": 1.6, "z0": -7.2, "z1": 0.4}
@@ -38,6 +40,7 @@ def build():
     crate(stop, 2.9, 1.6)
     lantern(stop, 0.9, 1.3)
     giant_potato(stop, 4.9, 3.2)
+    counter_sign(stop, -4.6, 8.3, 1.0)
     stop.colour("path", "#958069")
     stop.colour("furrow", "#4a3220")
     stop.colour("log", "#6a5034")
@@ -166,6 +169,8 @@ def giant_potato(stop, x, z):
         stop.box("leaf", (x + dx, 2.1 + tall / 2, z + 0.1), (0.14, tall, 0.14))
         stop.box("leaf", (x + dx + 0.12, 2.1 + tall, z + 0.1), (0.3, 0.1, 0.2))
     stop.solid((x, 1.1, z), (3.4, 2.2, 1.9))
+    # A summoned potato pops out above the top of this one, clear of its solid box.
+    stop.mark("spout", (x, 2.75, z))
 
 
 def scarecrow(stop, x, z):
@@ -190,6 +195,30 @@ def crate(stop, x, z):
         stop.box("potato", (x + dx, 0.66, z + dz), (size, size * 0.7, size * 0.8), yaw=dx * 2)
     for dx, dz in ((0.9, 0.5), (1.2, -0.1)):
         stop.box("potato", (x + dx, 0.08, z + dz), (0.26, 0.18, 0.2), yaw=dz)
+
+
+def counter_sign(stop, x, z, yaw):
+    """A board on two posts on the grass past the end of the track, turned to face whoever drives in. The game writes
+    on it how many potatoes have been grown; the board here is blank. The track comes in from the right, so the sign
+    stands to the left of its end, clear of the track and its verge."""
+    across = (math.cos(yaw), -math.sin(yaw))
+    out = (math.sin(yaw), math.cos(yaw))
+
+    def at(along, forward):
+        return x + across[0] * along + out[0] * forward, z + across[1] * along + out[1] * forward
+
+    # The posts stand behind the board, so the whole board and the face on it show from the front.
+    for along in (-0.85, 0.85):
+        px, pz = at(along, -0.11)
+        stop.box("wood", (px, (2.5 + BELOW) / 2, pz), (0.16, 2.5 - BELOW, 0.16), yaw=yaw)
+    bx, bz = at(0, 0.02)
+    stop.box("plank", (bx, 1.85, bz), (2.1, 1.15, 0.1), yaw=yaw)
+    stop.box("wood", (bx, 2.48, bz), (2.3, 0.1, 0.16), yaw=yaw)
+    stop.solid((x, 1.25, z), (2.0, 2.5, 0.24), yaw)
+    stop.keep_clear(x - 1.8, x + 1.8, z - 1.8, z + 1.8)
+    # The face the number is drawn on stands a little proud of the board.
+    fx, fz = at(0, 0.08)
+    stop.mark("counter", (fx, 1.85, fz), (1.9, 0.95), yaw)
 
 
 def lantern(stop, x, z):

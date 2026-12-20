@@ -156,10 +156,6 @@ export class UI {
       }
     }
     if (zone.potatoFarm) {
-      const counter = document.createElement('p');
-      counter.className = 'panel-muted';
-      counter.textContent = `Farm counter: ${this.game.analytics?.potatoCountLabel || '--'}`;
-      this.refs.panelBody.append(counter);
       const summon = button('Summon Potato', () => this.game.summonPotato());
       this.refs.panelActions.append(summon);
     }
