@@ -287,6 +287,11 @@ export class TestControls {
     this.#game.ui.closePanel();
   }
 
+  // What the game could not read from the CV and projects pages, in words. Empty when it found everything.
+  contentProblems() {
+    return [...this.#game.content.problems];
+  }
+
   achievements() {
     const { achievements } = this.#game.ui;
     return {

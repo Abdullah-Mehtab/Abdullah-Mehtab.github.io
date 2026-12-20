@@ -114,6 +114,8 @@ const FAULTS = {
   'no-jump': { rule: 'car-jump', words: 'jump' },
   'handbrake-locks-yaw': { rule: 'handbrake-turn', words: 'the handbrake must swing the car round further' },
   'dead-link': { rule: 'local-link-exists', words: 'does not exist' },
+  'cv-section-renamed': { rule: 'live-content-read', words: 'has no block headed "Education"' },
+  'stale-stop-text': { rule: 'live-content-on-panel', words: 'does not show what cv.html says', when: 'before-stops' },
   'stop-removed': { rule: 'protected-stop-present', words: 'The game is missing protected stop ids', when: 'before-stops' },
   'cv-link-removed': { rule: 'protected-link-offered', words: 'The stop panels are missing protected links', when: 'before-stops' },
   'achievement-renamed': { rule: 'protected-achievement-defined', words: 'The game is missing protected achievement definitions', when: 'before-stops' },
@@ -170,6 +172,19 @@ const UNPROVED = [
 ];
 
 const faultRules = new Set(Object.values(FAULTS).map(({ rule }) => rule));
+// What the stops must say, read here from the same two pages by plain text matching, not by the game's reader.
+// Each stop shows these blocks of cv.html, named by the block's own heading on that page.
+const LIVE_CV_BLOCKS = {
+  education: ['Education'],
+  career: ['Professional Experience', 'Skills'],
+  awards: ['Certificates', 'Awards & Activities']
+};
+const NAMED_CHARACTERS = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rarr: '\u2192', copy: '\u00a9' };
+// The two pages the stops' text is read from, as they are in the repository, for the comparison in judgeLiveContent.
+const livePages = {
+  cv: await readFile(resolve(repoRoot, 'cv.html'), 'utf8'),
+  projects: await readFile(resolve(repoRoot, 'projects.html'), 'utf8')
+};
 const carPartList = fault === 'car-wheel-renamed' ? 'nodes' : fault === 'car-lamp-renamed' ? 'materials' : null;
 
 // Blender records which zones have a built stop. A zone on its own need not have anything to draw.
@@ -534,6 +549,7 @@ async function measurePage({ analyticsOff, loadOnly = false, readProgress = fals
     await breakPage('before-stops');
     result.zones = await page.evaluate(() => window.__playCheck.zones());
     // Read the save before another drive can give the game another chance to write it.
+    result.contentProblems = await page.evaluate(() => window.__portfolioDrive.test.contentProblems());
     result.achievements = await page.evaluate((key) => window.__playCheck.achievements(key), achievementStorageKey);
     if (snapshotDir) result.carAgain = await page.evaluate(() => window.__playCheck.car());
     if (snapshotDir && wantPictures) result.pictures = await page.evaluate(() => window.__playCheck.pictures());
@@ -576,6 +592,83 @@ function judgeCarPad(pad) {
   }
   if (differences.length) {
     fail('car-matches-reference', `The car differs from its reference: ${differences.join('; ')}. Check the car. If it was changed on purpose, record the reference again with npm run record:play-car and commit the new tools/play-car-reference.json.`);
+  }
+}
+
+function plainText(html) {
+  return html.replace(/<[^>]*>/g, ' ').replace(/&(#\d+|[a-z]+);/gi, (whole, name) => {
+    if (name[0] === '#') return String.fromCodePoint(Number(name.slice(1)));
+    // An unknown name is not guessed: the comparison would then fail for a reason that is not the page's.
+    if (!Object.hasOwn(NAMED_CHARACTERS, name)) throw new Error(`tools/check-play.mjs does not know the character &${name}; in a page it reads. Add it to NAMED_CHARACTERS.`);
+    return NAMED_CHARACTERS[name];
+  }).replace(/\s+/g, ' ').trim();
+}
+
+// Every heading, date, line and list item of one block of cv.html, or null when the page has no such block.
+function cvBlockTexts(cv, heading) {
+  for (const [, body] of cv.matchAll(/<section class="cv-block">([\s\S]*?)<\/section>/g)) {
+    const title = /<h3>([\s\S]*?)<\/h3>/.exec(body);
+    if (!title || plainText(title[1]) !== heading) continue;
+    return [...body.replace(title[0], '').matchAll(/<(h4|li|p|span)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((piece) => plainText(piece[2])).filter(Boolean);
+  }
+  return null;
+}
+
+function projectCards(page) {
+  return [...page.matchAll(/<article id="[^"]*" class="work-card" data-categories="([^"]*)">([\s\S]*?)<\/article>/g)].map(([, categories, body]) => ({
+    categories: categories.split(/\s+/).filter(Boolean),
+    title: plainText(/<h3>([\s\S]*?)<\/h3>/.exec(body)?.[1] || ''),
+    text: plainText(/<p>([\s\S]*?)<\/p>/.exec(body)?.[1] || '')
+  }));
+}
+
+function judgeLiveContent(result) {
+  const fix = 'Restore it on the page, or change what the stop reads in play-src/src/core/LiveContent.js.';
+  if (!Array.isArray(result.contentProblems)) {
+    fail('live-content-read', `The game did not say whether it could read the stops' text from the site's pages. Check contentProblems in play-src/src/core/TestControls.js.`);
+  } else if (result.contentProblems.length) {
+    fail('live-content-read', `The game could not read the stops' text from the site's pages: ${result.contentProblems.join('; ')}. ${fix}`);
+  }
+
+  const shown = (id) => {
+    const zone = result.zones.find((entry) => entry.id === id);
+    return zone?.opened ? zone : null;
+  };
+  const compare = (id, page, wanted) => {
+    const zone = shown(id);
+    if (!zone) {
+      fail('live-content-on-panel', `The stop ${id} opened no panel, so what it says could not be compared with ${page}.`);
+      return;
+    }
+    const said = zone.text.join(' ').replace(/\s+/g, ' ');
+    const missing = wanted.filter((piece) => !said.includes(piece));
+    if (!wanted.length || missing.length) {
+      const detail = wanted.length ? `Missing: ${missing.slice(0, 6).map((piece) => JSON.stringify(piece.slice(0, 70))).join(', ')}${missing.length > 6 ? `, and ${missing.length - 6} more` : ''}` : 'Nothing was found on the page to compare';
+      fail('live-content-on-panel', `The panel of the stop ${id} does not show what ${page} says. ${detail}. ${fix}`);
+    }
+  };
+
+  for (const [id, headings] of Object.entries(LIVE_CV_BLOCKS)) {
+    const wanted = [];
+    for (const heading of headings) {
+      const texts = cvBlockTexts(livePages.cv, heading);
+      if (!texts?.length) fail('live-content-on-panel', `cv.html has no block headed "${heading}" with text in it, so the stop ${id} has nothing to say there. ${fix}`);
+      else wanted.push(...texts);
+    }
+    if (wanted.length) compare(id, 'cv.html', wanted);
+  }
+
+  const cards = projectCards(livePages.projects);
+  if (!cards.length || cards.some((card) => !card.title)) {
+    fail('live-content-on-panel', `projects.html gave ${cards.length} project cards, ${cards.filter((card) => !card.title).length} of them without a title, so the Projects and Security stops could not be compared. ${fix}`);
+    return;
+  }
+  const security = cards.filter((card) => card.categories.includes('security'));
+  compare('security', 'projects.html', security.flatMap((card) => [card.title, card.text]).filter(Boolean));
+  compare('projects', 'projects.html', [cards[0].title, cards[0].text].filter(Boolean));
+  const gallery = shown('projects');
+  if (gallery && gallery.counter !== `1 / ${cards.length}`) {
+    fail('live-content-on-panel', `The panel of the stop projects does not show what projects.html says. It counts "${gallery.counter}" where the page has ${cards.length} projects. ${fix}`);
   }
 }
 
@@ -851,6 +944,7 @@ function judge(result) {
 
   // Every stop opens, says something, and its links lead somewhere.
   if (!result.zones.length) fail('zones-found', 'The world holds no zones, so no stop could be opened.');
+  judgeLiveContent(result);
   for (const zone of result.zones) {
     if (!zone.opened) fail('stop-panel-opens', `The stop ${zone.id} did not open a panel.`);
     else if (zone.lines + zone.links.length < 1) fail('stop-panel-content', `The stop ${zone.id} opened an empty panel.`);
@@ -1880,6 +1974,7 @@ function installProbe() {
         title: document.getElementById('panel-title').textContent,
         lines: document.querySelectorAll('#panel-body p, #panel-body h3').length,
         text: [...document.querySelectorAll('#panel-body p, #panel-body h3')].map((node) => node.textContent),
+        counter: document.querySelector('#panel-body .project-counter')?.textContent ?? null,
         links: [...document.querySelectorAll('#panel-actions a')].map((link) => ({
           label: link.textContent,
           href: link.getAttribute('href'),
@@ -2145,6 +2240,8 @@ function installProbe() {
       definition.id = 'FAULT_renamed';
     }
     if (name === 'achievements-not-saved') game.ui.achievements.save = () => {};
+    // The game shows words it kept from an earlier load, where the page has moved on.
+    if (name === 'stale-stop-text') game.content.blocks.education = [{ heading: null, lines: ['Bachelor of an earlier year.'] }];
     if (name === 'card-never-shows') game.ui.showPrompt = () => game.ui.hidePrompt();
     if (name === 'arrival-halts-car') {
       // Let the loop give the car its parked input and damp its motion on every frame at a stop.
@@ -2285,17 +2382,24 @@ async function startServer() {
       return;
     }
     const renamePart = carPartList && file.endsWith(`${sep}sabre-turbo.glb`);
+    const renameSection = fault === 'cv-section-renamed' && file === resolve(repoRoot, 'cv.html');
     try {
-      const data = await readFile(file);
+      let data = await readFile(file);
       if (renamePart) renameCarPart(data, carPartList, FAULTS[fault].words);
+      if (renameSection) {
+        // The page is served with one block's heading changed, as an edit to the CV might change it.
+        const page = data.toString('utf8');
+        if (page.split('<h3>Education</h3>').length !== 2) throw new Error('cv.html does not hold exactly one <h3>Education</h3>');
+        data = Buffer.from(page.replace('<h3>Education</h3>', '<h3>Schooling</h3>'), 'utf8');
+      }
       response.writeHead(200, { 'content-type': types.get(extname(file).toLowerCase()) || 'application/octet-stream' });
       response.end(data);
     } catch (error) {
-      if (renamePart) {
+      if (renamePart || renameSection) {
         // Keep the server's diagnosis out of the browser error that must prove the game caught the fault.
-        console.error(`Could not apply ${fault} to sabre-turbo.glb: ${error.message}. Check the exported model and the part name in tools/check-play.mjs.`);
+        console.error(`Could not apply ${fault} to ${renamePart ? 'sabre-turbo.glb' : 'cv.html'}: ${error.message}. Check the file and the name in tools/check-play.mjs.`);
         response.writeHead(500);
-        response.end('Could not rename the car part. Check the test server log.');
+        response.end('Could not apply the fault. Check the test server log.');
         return;
       }
       response.writeHead(404);

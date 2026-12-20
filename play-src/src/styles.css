@@ -698,6 +698,30 @@ body:not(.is-driving) .interaction-prompt {
   font-size: clamp(1.5rem, 3vw, 2.4rem);
 }
 
+/* A panel of text reads as a list of short entries: small headings in the stop's colour, close-set lines. The
+   projects panel shows one project at a time and keeps its large title. */
+.panel:not([data-panel-mode="gallery"]) .panel-body h3 {
+  margin: 18px 0 4px;
+  color: color-mix(in srgb, var(--zone-color), #fff 35%);
+  font-size: 1.06rem;
+  line-height: 1.35;
+}
+
+.panel:not([data-panel-mode="gallery"]) .panel-body h3:first-child {
+  margin-top: 0;
+}
+
+.panel:not([data-panel-mode="gallery"]) .panel-body p {
+  margin: 0 0 7px;
+  font-size: 0.96rem;
+  line-height: 1.5;
+}
+
+.panel-body .panel-note {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
 .panel-muted {
   color: var(--muted) !important;
 }

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Ticker } from './Ticker.js';
 import { TestControls } from './TestControls.js';
+import { LiveContent } from './LiveContent.js';
 import { Input } from './Input.js';
 import { AudioSystem } from './AudioSystem.js';
 import { Achievements } from './Achievements.js';
@@ -35,7 +36,7 @@ export class Game {
     this.ticker = new Ticker();
     this.started = false;
     this.activeZone = null;
-    this.resumeData = null;
+    this.content = null;
     this.debugReadout = null;
     this.debugEnabled = false;
     this.debugFrame = 0;
@@ -44,7 +45,7 @@ export class Game {
   }
 
   async init() {
-    this.resumeData = await this.fetchResumeData();
+    this.content = await LiveContent.load();
     this.setupRenderer();
     this.setupScene();
     this.input = new Input(this.canvas);
@@ -77,14 +78,6 @@ export class Game {
     this.setupDebug();
     this.ui.markLoaded();
     this.renderer.setAnimationLoop((now) => this.loop(now));
-  }
-
-  async fetchResumeData() {
-    const response = await fetch('resume_data.json', { cache: 'no-store' });
-    if (!response.ok) {
-      throw new Error(`Unable to load resume_data.json: ${response.status}`);
-    }
-    return response.json();
   }
 
   setupRenderer() {
@@ -336,11 +329,11 @@ export class Game {
     return group;
   }
 
-  getZoneLines(zone) {
-    if (zone.lines) return zone.lines;
-    // A stop that took over another's subject reads both of their texts, one after the other.
-    const ids = zone.dialogueIds || (zone.dialogueId ? [zone.dialogueId] : []);
-    return ids.flatMap((id) => this.resumeData.dialogues?.[id]?.lines || []);
+  // What a stop's panel says, as a list of { heading, lines }. A stop with words of its own in worldData.js says
+  // those; the rest say what the CV and projects pages say.
+  getZoneBlocks(zone) {
+    if (zone.lines) return zone.lines.length ? [{ heading: null, lines: zone.lines }] : [];
+    return this.content.blocksFor(zone.id);
   }
 
   respawn(zoneId = 'landing') {

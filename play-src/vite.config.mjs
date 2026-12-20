@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 const sharedSiteConfigPath = fileURLToPath(new URL('../assets/js/site-config.js', import.meta.url));
-// The page fetches this file from beside itself. It exists only in the published play/ folder, so the dev
-// server hands it over from there.
-const resumeDataPath = fileURLToPath(new URL('../play/resume_data.json', import.meta.url));
+// The game reads the stops' text from these two pages one folder above /play/. The dev server serves play-src/ as
+// its root, where ../cv.html is /cv.html, so it hands both over from the repository root.
+const livePages = ['cv.html', 'projects.html'];
 const playAssetCacheKey = process.env.PLAY_ASSET_CACHE_KEY || 'launch-marker-cleanup-20260607';
 
 function serveSharedSiteConfig() {
@@ -24,14 +24,16 @@ function serveSharedSiteConfig() {
       ];
     },
     configureServer(server) {
-      server.middlewares.use('/resume_data.json', async (request, response, next) => {
-        try {
-          response.setHeader('content-type', 'application/json; charset=utf-8');
-          response.end(await readFile(resumeDataPath, 'utf8'));
-        } catch (error) {
-          next(error);
-        }
-      });
+      for (const page of livePages) {
+        server.middlewares.use(`/${page}`, async (request, response, next) => {
+          try {
+            response.setHeader('content-type', 'text/html; charset=utf-8');
+            response.end(await readFile(fileURLToPath(new URL(`../${page}`, import.meta.url)), 'utf8'));
+          } catch (error) {
+            next(error);
+          }
+        });
+      }
       server.middlewares.use('/assets/js/site-config.js', async (request, response, next) => {
         if (request.method !== 'GET' && request.method !== 'HEAD') {
           next();

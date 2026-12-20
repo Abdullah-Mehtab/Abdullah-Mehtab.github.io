@@ -95,7 +95,6 @@ export const worldZones = [
     position: [-74, 0, 58],
     radius: 11,
     color: '#9ccfff',
-    dialogueId: '6',
     achievement: 'education_library',
     actions: [{ label: 'CV page', href: '../cv.html' }],
   },
@@ -111,7 +110,6 @@ export const worldZones = [
       { label: 'Kali Box', href: '../kali/' },
       { label: 'CV page', href: '../cv.html' },
     ],
-    dialogueIds: ['1', '3'],
   },
   {
     id: 'projects',
@@ -138,7 +136,6 @@ export const worldZones = [
       { label: 'Master CV (PDF)', href: '../Abdullah-Mehtab-Master-CV.pdf' },
       { label: 'Cyber CV (PDF)', href: '../Abdullah-Mehtab-Cyber-CV.pdf' },
     ],
-    dialogueIds: ['5', '2'],
   },
   {
     id: 'awards',
@@ -146,7 +143,6 @@ export const worldZones = [
     position: [-7, 0, 96],
     radius: 10,
     color: '#ffdf8a',
-    dialogueId: '7',
     achievement: 'awards_tower',
     actions: [
       { label: 'CV page', href: '../cv.html' },

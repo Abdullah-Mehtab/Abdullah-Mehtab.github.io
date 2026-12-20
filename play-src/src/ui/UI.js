@@ -136,12 +136,24 @@ export class UI {
       return;
     }
 
-    const lines = this.game.getZoneLines(zone);
     this.preparePanel(zone, zone.startsCircuit ? 'circuit' : 'terminal');
-    for (const line of lines) {
-      const p = document.createElement('p');
-      p.textContent = line;
-      this.refs.panelBody.append(p);
+    for (const block of this.game.getZoneBlocks(zone)) {
+      if (block.heading) {
+        const heading = document.createElement('h3');
+        heading.textContent = block.heading;
+        this.refs.panelBody.append(heading);
+      }
+      if (block.note) {
+        const note = document.createElement('p');
+        note.className = 'panel-note';
+        note.textContent = block.note;
+        this.refs.panelBody.append(note);
+      }
+      for (const line of block.lines) {
+        const p = document.createElement('p');
+        p.textContent = line;
+        this.refs.panelBody.append(p);
+      }
     }
     if (zone.potatoFarm) {
       const counter = document.createElement('p');
@@ -152,23 +164,34 @@ export class UI {
       this.refs.panelActions.append(summon);
     }
     this.addActions(zone.actions || []);
-    this.refs.panel.hidden = false;
+    this.showPanel();
   }
 
   openProjectGallery(zone) {
     this.preparePanel(zone, 'gallery');
 
-    const projects = this.game.resumeData.projects || [];
-    const current = projects[this.projectIndex % projects.length] || 'Project data unavailable.';
+    const projects = this.game.content.projects;
+    if (!projects.length) {
+      const lost = document.createElement('p');
+      lost.textContent = 'The projects could not be loaded. They are on the projects page.';
+      this.refs.panelBody.append(lost);
+      this.addActions(zone.actions || []);
+      this.showPanel();
+      return;
+    }
+    const current = projects[this.projectIndex % projects.length];
     const index = document.createElement('span');
     index.className = 'project-counter';
     index.textContent = `${this.projectIndex + 1} / ${projects.length}`;
     const title = document.createElement('h3');
-    const [name, description = ''] = current.split(': ');
-    title.textContent = name;
-    const body = document.createElement('p');
-    body.textContent = description || current;
-    this.refs.panelBody.append(index, title, body);
+    title.textContent = current.title;
+    this.refs.panelBody.append(index, title);
+    for (const text of [current.meta, current.text]) {
+      if (!text) continue;
+      const line = document.createElement('p');
+      line.textContent = text;
+      this.refs.panelBody.append(line);
+    }
 
     const previous = button('Previous', () => {
       this.projectIndex = (this.projectIndex - 1 + projects.length) % projects.length;
@@ -179,8 +202,16 @@ export class UI {
       this.openProjectGallery(zone);
     });
     this.refs.panelActions.append(previous, next);
+    if (current.href) this.addActions([{ label: `Open ${current.title}`, href: current.href }]);
     this.addActions(zone.actions || []);
+    this.showPanel();
+  }
+
+  // A panel opens at its top, wherever the last one was scrolled to. A hidden box cannot be scrolled, so this comes
+  // after it is shown.
+  showPanel() {
     this.refs.panel.hidden = false;
+    this.refs.panelBody.scrollTop = 0;
   }
 
   preparePanel(zone, mode) {
@@ -630,7 +661,7 @@ function moreAtStop(zone, game) {
   if (zone.potatoFarm) return 'Press E for the farm';
   if (zone.startsCircuit) return 'Press E to start a lap';
   if (zone.projectGallery) return 'Press E for the projects';
-  return game.getZoneLines(zone).length ? 'Press E to read more' : '';
+  return game.getZoneBlocks(zone).length ? 'Press E to read more' : '';
 }
 
 function linkFor(action) {
