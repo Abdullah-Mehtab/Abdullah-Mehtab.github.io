@@ -40,7 +40,7 @@ const PERIOD = 1.2;
 
 // A box's edges, broken into dashes in the geometry itself, for the VMs, which are virtual. A dashed line material would be simpler,
 // but its shader has no hook for the engine's fade behind the page's words, so its lines would stay bright behind a heading.
-export function dashedBoxEdges(w, h, d, dash, gap) {
+function dashedBoxEdges(w, h, d, dash, gap) {
   const src = edgePoints(new THREE.BoxGeometry(w, h, d), 1);
   const out = [];
   const a = new THREE.Vector3(), b = new THREE.Vector3(), dir = new THREE.Vector3();

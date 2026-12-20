@@ -93,7 +93,6 @@ export function buildMethod(palette) {
   const group = new THREE.Group();
   const face = palette.face.clone();
   const lit = new THREE.Color(GLOW);
-  const pale = palette.deep.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5;
   const light = (size, opacity) => {
     const sprite = glow(GLOW, size, opacity);
     if (palette.lightRoom) sprite.material.blending = THREE.NormalBlending;
@@ -208,7 +207,7 @@ export function buildMethod(palette) {
   };
 
   // ---------- on the target: its ports, the meter and the pin ----------
-  const ink = pale ? "#0b0f14" : "#f2f7fb";
+  const ink = palette.lightRoom ? "#0b0f14" : "#f2f7fb";
   const accentCss = "#" + ACCENT.getHexString();
   const textPlane = (w, h, draw) => {
     const texture = painted(Math.round(w * 20), Math.round(h * 20), draw);
@@ -540,14 +539,11 @@ export function buildMethod(palette) {
       pin.children[0].material.opacity = 0.9 * pin.material.opacity;
 
       // One phase's name at a time, from its start until the next phase starts.
-      phasePlates.forEach((plate, i) => {
-        const end = i + 1 < PHASES.length ? PHASES[i + 1][0] : 1.01;
-        show(plate, p >= PHASES[i][0] && p < end);
-      });
+      const current = PHASES.findIndex((range, i) => p >= range[0] && p < (i + 1 < PHASES.length ? PHASES[i + 1][0] : 1.01));
+      phasePlates.forEach((plate, i) => show(plate, i === current));
 
       // The same phase marked in the act's list of seven on the page, so a plate's number has a row to match. A class, written only when
       // the phase changes: a style written every frame costs the whole document a recalculation.
-      const current = PHASES.findIndex((range, i) => p >= range[0] && p < (i + 1 < PHASES.length ? PHASES[i + 1][0] : 1.01));
       if (current !== markedStep) {
         markedStep = current;
         if (!steps) steps = document.querySelectorAll("#method .case-flow > .case-step");

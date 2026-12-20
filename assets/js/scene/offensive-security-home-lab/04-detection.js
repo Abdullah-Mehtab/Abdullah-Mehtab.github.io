@@ -386,9 +386,8 @@ export function buildDetection(palette) {
   };
   const above = (v, y, z = 6) => v.clone().add(new THREE.Vector3(0, y, z));
   const overRoof = new THREE.Vector3(0, HOUSE.h + HOUSE.roof + 10, 12);
-  // Left of the roof rather than on it: over the roof it lay across the apex and the platform behind, and right of it it reached the
-  // act rail at the frame's right edge in the opening wide.
-  // Over the roof's peak, so it names the house: left of the roof it hung over .22's platform and was read as naming that.
+  // Over the roof's peak, so it names the house. Rejected: left of the roof, where it hung over .22's platform and was read as naming
+  // that; and right of the roof, where it reached the act rail at the frame's right edge in the opening wide.
   const overPeak = new THREE.Vector3(0, HOUSE.h + HOUSE.roof + 8, 0);
   const piPlate = label(group, "Raspberry Pi", "Wazuh Manager", 64, overPeak, true);
   const kaliPlate = label(group, "Kali, on the laptop", "the outside attacker", 60, above(kaliAt, 16, 4), false);
@@ -444,14 +443,15 @@ export function buildDetection(palette) {
     // The house stands left of the line to .23, so this shot keeps its subject further right than the others, clear of the copy.
     brute: shot(behindOn(portAt, 100, 70), kaliAt.clone().lerp(portAt, 0.6).setY(6), 40, 0.7),
     bruteNear: shot(behindOn(portAt, 92, 64), kaliAt.clone().lerp(portAt, 0.64).setY(6), 40, 0.7),
-    // Down the attacker's line on the far side from the barrier's post, so the raised post is not in front of the door, and near enough
-    // the door that Kali's platform and the router stand behind the camera: further out they loomed in the foreground behind the copy.
-    // Face on to Cowrie's door at about its own height, so the door, the line arriving at it and the tally beside it are the frame.
-    // From above and to the side the house wall filled the frame and the door was a fifth of it in a corner.
-    // Far enough back and high enough that the roof's edge and the floor are in the frame, so the door reads as a door in the Pi's
-    // house: nearer, the frame was a dark wall and a flat door, and the keys passing the camera were the largest things in it.
-    // Off the line from the laptop, to the side: on it the camera stood beside the laptop and its lamp loomed huge in the foreground.
-    // From the side the house's far wall turns away and stays clear of the act rail.
+    // The Cowrie shot: off the line from the laptop, to the side away from the barrier's post, far enough back and high enough that
+    // the roof's edge and the floor are in the frame, so the door reads as a door in the Pi's house, with the line arriving at it and
+    // the tally beside it. From this side the raised post is not in front of the door, and the house's far wall turns away and stays
+    // clear of the act rail.
+    // Rejected: on the line from the laptop, where the camera stood beside the laptop and its lamp loomed huge in the foreground;
+    // further out, where Kali's platform and the router loomed in the foreground behind the copy; nearer, where the frame was a dark
+    // wall and a flat door and the keys passing the camera were the largest things in it; and an earlier place above and to the side,
+    // where the house wall filled the frame and the door was a fifth of it in a corner. Also tried: face on at about the door's own
+    // height.
     door: shot(doorAt.clone().addScaledVector(pathDir, 74).add(new THREE.Vector3(0, 34, 0)).addScaledVector(across, 38), doorAt.clone().setY(12).addScaledVector(across, 8), 46, 0.38),
     doorNear: shot(doorAt.clone().addScaledVector(pathDir, 70).add(new THREE.Vector3(0, 32, 0)).addScaledVector(across, 36), doorAt.clone().setY(12).addScaledVector(across, 8), 46, 0.38),
     trace: shot(behindOn(doorAt, 100, 64), kaliAt.clone().lerp(doorAt, 0.5).setY(10), 48, 0.55),

@@ -6,7 +6,7 @@
 // is the $ the stack starts with. A name goes in and straight back out, leaving its value; + and * wait, * on top. The wagons leave
 // for the right in the order a, b, c, *, +, which is the order the third program writes their instructions in act four.
 import { THREE, clamp01, ease, edged, glow, lerp, nameplate, painted } from "../kit.js";
-import { MONO, TOKENS, air, bend, board, hex, plan, railPath, seat, signalBox, track, wagon } from "./01-train.js";
+import { MONO, TOKENS, air, bend, board, hex, railPath, seat, signalBox, track, wagon } from "./01-train.js";
 
 // The act holds on this set longer than the engine's usual share, so each of the table's rows has room to be seen.
 const HOLD = 0.6;
@@ -168,7 +168,6 @@ export function buildSiding(palette) {
     nameplate("04 Accepted", "$ against $", accent, palette.deep, 44, true)
   ];
   for (const plate of stepPlates) {
-    // Over the junction, between the siding and the board.
     // Right of the main line's middle, under the stack's name and clear of the wagons. Over the siding's entrance it covered the
     // wagons turning in, and placed behind the waiting wagons it was dropped for type under the engine's size floor.
     plate.position.set(40, 6, -6);
@@ -183,7 +182,7 @@ export function buildSiding(palette) {
 
   group.rotation.y = -0.2;
   group.scale.setScalar(SCALE);
-  let painted_ = -1;
+  let rowsPainted = -1;
 
   // The camera looks down on the yard the way a signal box does, so the siding that runs away from the main line shows as a track
   // and not a stub. From the engine's usual height it was seen nearly level.
@@ -201,8 +200,8 @@ export function buildSiding(palette) {
 
       let rows = 1;
       TABLE.forEach((_, r) => { if (r > 0 && p >= windowOf(r)[0]) rows = r + 1; });
-      if (rows !== painted_) {
-        painted_ = rows;
+      if (rows !== rowsPainted) {
+        rowsPainted = rows;
         paintTable(rows);
       }
 

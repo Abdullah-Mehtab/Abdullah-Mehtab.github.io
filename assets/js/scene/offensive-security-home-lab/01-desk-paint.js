@@ -128,7 +128,7 @@ export function kaliAt(t) {
 }
 
 // ---------- the two monitors: Home Kali on one, the three vulnerable machines on the other ----------
-export const SW = 1280, SH = 720;
+const SW = 1280, SH = 720;
 const TASKBAR = 40;
 const UBUNTU_LOG = ["Started Network Manager", "Started OpenSSH server", "Started ProFTPD", "Started MySQL Server", "Started Samba SMB", "Started D-Bus Daemon", "Started Cron Scheduler", "Started Print service", "Reached Multi-User", "Reached Graphical"];
 const TARGET = { bar: "#2b3b55", ink: "#dbe8fa" };
@@ -223,7 +223,7 @@ export function drawTargets(t, busy) {
 // ---------- the laptop's screensavers: Windows 10 ships Mystify, Bubbles, Ribbons, 3D Text, Blank and Photos ----------
 // Photos is left out: it needs pictures. The palette is blue, indigo, purple, violet, teal and soft pink: neighbouring hues, never a red to
 // violet stripe order.
-export const LW = 1024, LH = 640;
+const LW = 1024, LH = 640;
 const PAL = [215, 245, 268, 292, 188, 322];
 const hsl = (h, s, l, a = 1) => `hsla(${mod(h, 360)}, ${s}%, ${l}%, ${a})`;
 const lerpHue = (a, b, k) => a + (b - a) * k; // the palette hues are within 134 degrees of each other, so the straight path is the short one
@@ -303,7 +303,7 @@ function drawText3D(g, ts) {
   }
   g.setTransform(1, 0, 0, 1, 0, 0);
 }
-export const SAVERS = [["mystify", drawMystify], ["bubbles", drawBubbles], ["ribbons", drawRibbons], ["text", drawText3D]];
+const SAVERS =[["mystify", drawMystify], ["bubbles", drawBubbles], ["ribbons", drawRibbons], ["text", drawText3D]];
 // One saver for one moment: it fades in, runs, fades out into the black Blank screen, and rests there before the next.
 function drawSaver(g, slot, ts) {
   const [, draw] = SAVERS[mod(slot, SAVERS.length)];
@@ -328,4 +328,4 @@ export function drawLaptop(slot, ts, lockMix) {
   if (lockMix > 0.01) { lg.globalAlpha = lockMix; lg.drawImage(lockCanvas, 0, 0); lg.globalAlpha = 1; }
 }
 
-export { mod, clamp, lerp };
+export { clamp, lerp };

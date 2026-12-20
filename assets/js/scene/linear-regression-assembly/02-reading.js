@@ -117,7 +117,7 @@ export function buildReading(palette) {
     g.fillText(digit, w / 2, h / 2 + 8);
   });
   const coin = new THREE.Group();
-  const faces = ["0", "1"].map((digit, i) => {
+  ["0", "1"].forEach((digit, i) => {
     const face = new THREE.Mesh(
       new THREE.CircleGeometry(COIN.r, 48),
       new THREE.MeshBasicMaterial({ map: paintFace(digit), transparent: true })
@@ -125,7 +125,6 @@ export function buildReading(palette) {
     face.rotation.x = i * Math.PI;
     face.position.z = i ? -0.05 : 0.05;
     coin.add(face);
-    return face;
   });
   coin.position.set(0, COIN.y, COIN.z);
   group.add(coin);
@@ -167,7 +166,7 @@ export function buildReading(palette) {
   });
   // Each column under the program's own heading for it, as it prints the split.
   const trainWidth = ROW.train[1] - ROW.train[0] + ROW.w;
-  const headings = [["Train Data:", (ROW.train[0] + ROW.train[1]) / 2, trainWidth], ["Test Data:", ROW.test, ROW.w]].map(([text, x, width]) => {
+  [["Train Data:", (ROW.train[0] + ROW.train[1]) / 2, trainWidth], ["Test Data:", ROW.test, ROW.w]].forEach(([text, x, width]) => {
     const texture = painted(Math.round((512 * width) / ROW.w), Math.round((512 * ROW.h) / ROW.w), (g, w, h) => {
       g.fillStyle = colours.paper;
       g.fillRect(0, 0, w, h);
@@ -179,7 +178,6 @@ export function buildReading(palette) {
     const mesh = sheet(texture, width, ROW.h, accent, 0.9);
     mesh.position.set(x, ROW.top + ROW.pitch + 0.4, 0);
     group.add(mesh);
-    return mesh;
   });
   const from = new THREE.Vector3(0, REGISTER.y, 1);
   const atCoin = new THREE.Vector3(0, COIN.y, COIN.z + 1.5);

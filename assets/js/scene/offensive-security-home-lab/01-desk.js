@@ -11,7 +11,7 @@ import { THREE, clamp01, ease, nameplate, seeded } from "../kit.js";
 import { mergeGeometries, mergeVertices } from "../../../vendor/three/addons/utils/BufferGeometryUtils.js";
 import {
   KEY_DEFS, keyByCode, keyByLabel, legendCanvas, KALI_TIMELINE, kaliAt, kaliCanvas, targetsCanvas, drawKali, drawTargets,
-  laptopCanvas, drawLaptop, SAVERS, SAVER_RUN, SAVER_PAUSE, mod, clamp, lerp
+  laptopCanvas, drawLaptop, SAVER_RUN, SAVER_PAUSE, clamp, lerp
 } from "./01-desk-paint.js";
 
 const N_KEYS = KEY_DEFS.length;
@@ -38,7 +38,7 @@ const MOUSE_HOME = { x: 41, z: 28 };
 // It also stays on the mat (x from -48 to 64, z from 10 to 46), nose included.
 const MOUSE_BOX = { x0: 28, x1: 54, z0: 18, z1: 38.4 };
 const UNITS_PER_PIXEL = 0.05, MOUSE_IDLE_RETURN = 4;
-export const motionOff = () => document.body.dataset.motion === "off" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const motionOff =() => document.body.dataset.motion === "off" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const now = () => performance.now() / 1000;
 const isTypingTarget = (el) => el instanceof Element && !!el.closest("input, textarea, select, [contenteditable]");
 let listening = false;
@@ -420,7 +420,7 @@ export function buildDesk(palette, models) {
     contained: false,
     // The tour takes most of the act; the flight to act two takes the rest.
     hold: HOLD,
-    camera: (p) => tour(p),
+    camera: tour,
     // Where the camera rests for the engine's own arithmetic: how far the set is parked from the track.
     mod: () => ({ dx: -12, dy: 34, dz: 82, df: 0 }),
     // For the measurement seam and the checks.
@@ -540,5 +540,3 @@ export function buildDesk(palette, models) {
     }
   };
 }
-
-export { mod };

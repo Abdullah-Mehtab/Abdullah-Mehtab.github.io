@@ -21,12 +21,12 @@ export const TOKENS = [
   { text: "c", kind: "name", type: "identifier" },
   { text: "$", kind: "end", type: "sentinel" }
 ];
-export const LENGTH = { name: 9, operator: 9, end: 8, engine: 12 };
+const LENGTH ={ name: 9, operator: 9, end: 8, engine: 12 };
 // The gap between coupled wagons: their coupler stubs, 0.7 long at each end, meet across it.
 export const COUPLED = 1;
 // Everything a wagon has sits at or above this height; the rails are at 0.55 and the sleepers end at 0.4. The traffic check measures
 // a light running along the rails at 0.6 against every solid body, so nothing solid may reach down into that band.
-export const WHEEL_FLOOR = 0.7;
+const WHEEL_FLOOR =0.7;
 const GAUGE = 4.4;
 const RAIL_Y = 0.55;
 

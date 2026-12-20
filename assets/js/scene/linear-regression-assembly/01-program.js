@@ -20,11 +20,11 @@ const COLUMNS = 3;
 export const MONO = "'IBM Plex Mono', Consolas, monospace";
 
 // The data file the run on the projects card read, exactly as it is in the repository: its size, then ten rows of y,x.
-export const DATA_FILE = ["10,2", "69,2", "98,9", "82,5", "77,5", "71,3", "84,7", "55,1", "94,8", "84,6", "64,2"];
+const DATA_FILE =["10,2", "69,2", "98,9", "82,5", "77,5", "71,3", "84,7", "55,1", "94,8", "84,6", "64,2"];
 // The line holding the 98, counted from the file's first line.
 const ROW_98 = 2;
 
-export const hex = (colour) => "#" + colour.getHexString();
+const hex =(colour) => "#" + colour.getHexString();
 
 // Paper and ink from the theme, for every act's paper: the paper sits just off the room like every face in these films, the code in
 // the theme's ink, labels in the act's accent, comments faded. Right on the light themes too, because every colour is read from the
@@ -49,7 +49,8 @@ function paintSheet(lines, colours, heavy) {
     g.fillStyle = colours.paper;
     g.fillRect(0, 0, w, h);
     const margin = 30;
-    const lineHeight = (h - 12) / Math.ceil(lines.length / COLUMNS);
+    const perColumn = Math.ceil(lines.length / COLUMNS);
+    const lineHeight = (h - 12) / perColumn;
     g.fillStyle = colours.band;
     for (let y = 6; y < h; y += lineHeight * 6) g.fillRect(margin, y, w - margin * 2, lineHeight * 3);
     g.strokeStyle = colours.hole;
@@ -61,7 +62,6 @@ function paintSheet(lines, colours, heavy) {
         g.stroke();
       }
     }
-    const perColumn = Math.ceil(lines.length / COLUMNS);
     const columnWidth = (w - margin * 2) / COLUMNS;
     // Seen from the reading distance each line is a few pixels tall and blends into the paper. Light ink on dark paper survives
     // that; dark ink on pale paper washed out to almost nothing, so on the light themes the code is set heavier.

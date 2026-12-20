@@ -52,13 +52,15 @@ export function buildRoutes(palette) {
 
   const entry = railPath([[-64, 0], JUNCTION], TURN);
   const front = railPath([JUNCTION, [86, 0]], TURN);
-  const back = railPath([...bend(JUNCTION, [-22, 0], [-14, -20]), ...bend([-14, -20], [-6, BACK_Z], [12, BACK_Z]).slice(1), [86, BACK_Z]], TURN);
+  // The back track from the junction: two bends up to its own level, then straight on.
+  const backPoints = [...bend(JUNCTION, [-22, 0], [-14, -20]), ...bend([-14, -20], [-6, BACK_Z], [12, BACK_Z]).slice(1), [86, BACK_Z]];
+  const back = railPath(backPoints, TURN);
   group.add(track([entry, front, back], palette, accent));
   // Each make up's route, from the entry through the junction to the end of its own track, lit in turn on the clock. The back route
   // goes dark with its signal at the rewrite.
   const routes = {
     14: railPath([[-64, 0], JUNCTION, [86, 0]], TURN),
-    20: railPath([[-64, 0], ...bend(JUNCTION, [-22, 0], [-14, -20]), ...bend([-14, -20], [-6, BACK_Z], [12, BACK_Z]).slice(1), [86, BACK_Z]], TURN)
+    20: railPath([[-64, 0], ...backPoints], TURN)
   };
   const lights = { 14: railLight(group, palette, accent), 20: railLight(group, palette, accent) };
 
