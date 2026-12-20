@@ -1708,7 +1708,17 @@ async function checkFilmNoChapterWordShown(baseUrl) {
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
     for (const route of routes) {
-      await openPage(page, `${baseUrl}${route}`, { scene: true });
+      await openPage(page, `${baseUrl}${route}`);
+      // Read once the film's own script has built and labelled its controls, and the scene is up. This used to ask openPage to wait
+      // for the scene's measuring handle, which a page opened without ?scene-debug never publishes, so it sat out the full thirty
+      // second timeout on every film: 120 of this check's 121 seconds. Read at this point and again thirty seconds after load, the
+      // labels and text were the same list on all four films (2026-12-19).
+      const built = await page.waitForFunction(() => Boolean(document.querySelector('.film-play') && document.querySelector('.film-act-nav')), { timeout: 15000 }).then(() => true, () => false);
+      if (!built) {
+        failures.push(`${route} had not built its play control and act rail fifteen seconds after loading, so its scripted labels could not be read.`);
+        continue;
+      }
+      await page.waitForFunction(() => document.body.classList.contains('scene-live'), { timeout: 10000 }).catch(() => {});
       const shown = await page.evaluate(() => {
         const out = [];
         document.querySelectorAll('[aria-label], [alt], [title]').forEach((el) => {
