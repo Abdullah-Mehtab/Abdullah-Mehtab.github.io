@@ -39,6 +39,8 @@
   const timeText = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   // Xfce's panel clock in Kali is "%_H:%M": a one-digit hour is padded with a space.
   const panelTime = (d = new Date()) => `${String(d.getHours()).padStart(2, " ")}:${pad(d.getMinutes())}`;
+  // The mark before a menu item that is switched on.
+  const tick = (on) => (on ? "✓ " : "");
 
   let emulator = null;
   // Files read from a machine saved by an earlier build, waiting to be written into the new one.
@@ -271,7 +273,7 @@
         try {
           carried = KaliCarry.savedFiles(new Uint8Array(await gunzip(saved.blob)));
         } catch {
-          carried = null;
+          // carried stays null: a saved machine that cannot be read carries nothing.
         }
         if (!carried) notifyLater("The machine was updated since your last visit, so a fresh one started. Files from the earlier machine could not be carried over.");
       }
@@ -421,7 +423,7 @@
       try {
         lost = await writeCarriedFiles(entries);
       } catch {
-        lost = null;
+        // lost stays null: the files could not be carried.
       }
       await emulator.run();
       // The new machine's kernel may still hold the build's copies of files that were replaced; it forgets them.
@@ -484,8 +486,9 @@
   // v86 reports a state it cannot restore by throwing inside its own loader, out of reach of any try here. While
   // the machine is starting, such an error means it will never start, so the boot screen says so and offers a way
   // out. Errors at any other time are left to the browser.
-  window.addEventListener("unhandledrejection", () => { if (emulator && !loaded) bootFailed("The machine could not start."); });
-  window.addEventListener("error", () => { if (emulator && !loaded) bootFailed("The machine could not start."); });
+  for (const type of ["unhandledrejection", "error"]) {
+    window.addEventListener(type, () => { if (emulator && !loaded) bootFailed("The machine could not start."); });
+  }
 
   // Login and lock, after LightDM's GTK greeter. The password is checked by the machine (su, as PAM would).
   function showLogin(lock = false) {
@@ -758,7 +761,7 @@
         Object.assign(el.style, win.restore);
         win.maximised = false;
       } else {
-        win.restore = { left: el.style.left, top: el.style.top, width: el.style.width, height: el.style.height };
+        win.restore = placeOf(el);
         fillScreen(win);
         win.maximised = true;
       }
@@ -771,7 +774,7 @@
         Object.assign(el.style, win.beforeFullscreen);
         win.fullscreen = false;
       } else {
-        win.beforeFullscreen = { left: el.style.left, top: el.style.top, width: el.style.width, height: el.style.height };
+        win.beforeFullscreen = placeOf(el);
         Object.assign(el.style, { left: "0px", top: "0px", width: `${window.innerWidth}px`, height: `${window.innerHeight}px` });
         win.fullscreen = true;
       }
@@ -817,18 +820,19 @@
     bar.querySelector(".close").addEventListener("click", (event) => { event.stopPropagation(); requestClose(win); });
     // The window menu: a click on the title bar's icon, or the right button on the title bar or on the window's
     // button in the panel. A double click on the icon closes the window (xfwm4 events.c, the menu button).
-    bar.querySelector("img")?.addEventListener("click", (event) => {
+    bar.querySelector("img").addEventListener("click", (event) => {
       event.stopPropagation();
       const box = event.currentTarget.getBoundingClientRect();
       openWindowMenu(win, box.left, box.bottom + 4);
     });
-    bar.querySelector("img")?.addEventListener("dblclick", (event) => {
+    bar.querySelector("img").addEventListener("dblclick", (event) => {
       event.stopPropagation();
       closeMenus();
       requestClose(win);
     });
-    bar.addEventListener("contextmenu", (event) => { event.preventDefault(); event.stopPropagation(); openWindowMenu(win, event.clientX, event.clientY); });
-    if (!dialog) task.addEventListener("contextmenu", (event) => { event.preventDefault(); event.stopPropagation(); openWindowMenu(win, event.clientX, event.clientY); });
+    const menuAtPointer = (event) => { event.preventDefault(); event.stopPropagation(); openWindowMenu(win, event.clientX, event.clientY); };
+    bar.addEventListener("contextmenu", menuAtPointer);
+    if (!dialog) task.addEventListener("contextmenu", menuAtPointer);
     makeDraggable(win, bar);
     makeResizable(win);
     focusWindow(win);
@@ -849,7 +853,6 @@
   function openWindowMenu(win, x, y) {
     if (!windows.has(win.id)) return;
     focusWindow(win);
-    const tick = (on) => (on ? "✓ " : "");
     // A dialog cannot be maximized, minimized, resized, rolled up or sent elsewhere apart from its window: those
     // stand greyed out in its menu, as xfwm4 greys what a window does not allow.
     const whole = !win.isDialog;
@@ -899,8 +902,7 @@
       const dx = event.clientX - from.x;
       const dy = event.clientY - from.y;
       if (what === "move") {
-        el.style.left = `${Math.min(window.innerWidth - 80, Math.max(80 - el.offsetWidth, start.left + dx))}px`;
-        el.style.top = `${Math.min(window.innerHeight - 40, Math.max(35, start.top + dy))}px`;
+        moveWindowTo(el, start.left + dx, start.top + dy);
       } else {
         el.style.width = `${Math.max(240, start.width + dx)}px`;
         el.style.height = `${Math.max(120, start.height + dy)}px`;
@@ -938,6 +940,15 @@
     document.body.classList.add("is-moving-window");
   }
 
+  // Where a window stands and how large it is, to put it back there later.
+  const placeOf = (el) => ({ left: el.style.left, top: el.style.top, width: el.style.width, height: el.style.height });
+
+  // A moved window keeps 80 pixels of its width on the screen and its title bar below the panel and above the bottom edge.
+  function moveWindowTo(el, left, top) {
+    el.style.left = `${Math.min(window.innerWidth - 80, Math.max(80 - el.offsetWidth, left))}px`;
+    el.style.top = `${Math.min(window.innerHeight - 40, Math.max(35, top))}px`;
+  }
+
   function fillScreen(win) {
     const a = desktopArea();
     Object.assign(win.el.style, { left: "0px", top: `${a.top}px`, width: `${a.width}px`, height: `${a.height}px` });
@@ -951,10 +962,7 @@
       const startX = event.clientX - el.offsetLeft;
       const startY = event.clientY - el.offsetTop;
       handle.setPointerCapture(event.pointerId);
-      const move = (e) => {
-        el.style.left = `${Math.min(window.innerWidth - 80, Math.max(80 - el.offsetWidth, e.clientX - startX))}px`;
-        el.style.top = `${Math.min(window.innerHeight - 40, Math.max(35, e.clientY - startY))}px`;
-      };
+      const move = (e) => moveWindowTo(el, e.clientX - startX, e.clientY - startY);
       const up = () => {
         handle.removeEventListener("pointermove", move);
         handle.removeEventListener("pointerup", up);
@@ -1715,7 +1723,6 @@
     return normalise(t.startsWith("/") ? t : joinPath(folder, t));
   }
 
-  // Follows symbolic links (Kali's /bin points at usr/bin) to the inode they name, at most eight deep.
   // Some of the machine's folders are not in v86's filesystem at all: /tmp, /run and /dev/shm are kept in the
   // machine's memory, and /proc, /sys and /dev are the kernel's. The page learns what such a folder holds by asking
   // the machine (kali-term-mux LIST) each time one is shown, and keeps the answer here, beside what it reads out of
@@ -1723,8 +1730,8 @@
   // empty, and a file in /tmp opens as a new, empty document whose save replaces the real file.
   const MEMORY_ROOTS = ["/tmp", "/run", "/dev", "/proc", "/sys"];
   const inMemory = (path) => MEMORY_ROOTS.some((top) => path === top || path.startsWith(`${top}/`));
-  // path -> { mode, size, mtime, atime, uid, gid, symlink, names, denied }. names: what a folder holds, once the
-  // machine has listed it; denied: the machine's reason when it would not.
+  // path -> { mode, size, mtime, atime, uid, gid, symlink, targetMode, names, denied }. names: what a folder holds,
+  // once the machine has listed it; denied: the machine's reason when it would not.
   const memoryNodes = new Map();
   const GONE_REASONS = ["No such file or directory", "Not a directory"];
   function forgetMemory(path) {
@@ -1816,6 +1823,7 @@
   }
   const namesIn = (path) => (inMemory(path) ? memoryNodes.get(path)?.names : emulator.fs9p.read_dir(path)) || [];
 
+  // Follows symbolic links (Kali's /bin points at usr/bin) to the inode they name, at most eight deep.
   function lookUp(path) {
     let current = normalise(path);
     for (let depth = 0; depth < 8; depth++) {
@@ -1889,7 +1897,7 @@
     const found = lookUp(BOOKMARKS);
     const bytes = found ? await emulator.read_file(found.path).catch(() => null) : null;
     if (!bytes) return [];
-    return new TextDecoder().decode(bytes).split("\n").map((line) => line.trim()).filter((line) => line.startsWith("file:///")).map((line) => {
+    return decoder.decode(bytes).split("\n").map((line) => line.trim()).filter((line) => line.startsWith("file:///")).map((line) => {
       const space = line.indexOf(" ");
       const uri = space === -1 ? line : line.slice(0, space);
       let path;
@@ -1909,7 +1917,7 @@
     for (const name of namesIn(infoDir)) {
       if (!name.endsWith(".trashinfo")) continue;
       const bytes = await emulator.read_file(`${infoDir}/${name}`).catch(() => null);
-      const origin = bytes && new TextDecoder().decode(bytes).match(/^Path=(.*)$/m);
+      const origin = bytes && decoder.decode(bytes).match(/^Path=(.*)$/m);
       if (origin) origins.set(name.slice(0, -".trashinfo".length), origin[1]);
     }
     return origins;
@@ -2134,6 +2142,19 @@
     return asRoot || kaliMay(folder, 5) ? namesIn(folder).length : null;
   }
 
+  // Rows of [label, value] as a list of labels with their values, for a properties window.
+  function labelledList(rows) {
+    const list = document.createElement("dl");
+    for (const [label, value] of rows) {
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      list.append(dt, dd);
+    }
+    return list;
+  }
+
   async function showProperties(path, owner) {
     await mux.sync(1500);
     const asRoot = Boolean(owner?.asRoot);
@@ -2155,14 +2176,7 @@
     rows.push(["Owner:", userName(inode.uid)], ["Group:", userName(inode.gid)], ["Permissions:", permissionText(inode.mode)]);
     const body = document.createElement("div");
     body.className = "window-body properties";
-    const list = document.createElement("dl");
-    for (const [label, value] of rows) {
-      const dt = document.createElement("dt");
-      dt.textContent = label;
-      const dd = document.createElement("dd");
-      dd.textContent = value;
-      list.append(dt, dd);
-    }
+    const list = labelledList(rows);
     const row = document.createElement("div");
     row.className = "dialog-buttons";
     row.innerHTML = `<button type="button">Close</button>`;
@@ -2237,18 +2251,17 @@
     else openEditor(path);
   };
 
+  // Thunar's search stops adding results at this many, so a search from / stays quick.
+  const SEARCH_RESULTS = 1000;
   // Thunar's settings belong to the program, not to a window: every file manager window shares them. Defaults from
   // thunar-preferences.c: icon view, sorted by name with folders first, statusbar, menubar and side pane shown, the
   // path as buttons (Kali's thunar.xml), hidden files not shown.
-  // Thunar's search stops adding results at this many, so a search from / stays quick.
-  const SEARCH_RESULTS = 1000;
   const thunarPrefs = { view: "icon", zoom: { icon: 3, list: 1, compact: 1 }, sortBy: "name", descending: false, showHidden: false,
     statusbar: true, menubar: true, sidePane: true, textLocation: false };
   const ZOOM_SIZES = [16, 24, 32, 48, 64, 96, 128];
-  const thunarViews = new Set();
   const setThunarPref = (name, value) => {
     thunarPrefs[name] = value;
-    for (const view of thunarViews) view.applyPrefs();
+    for (const view of fileViews) view.applyPrefs();
   };
 
   // Thunar's Select by Pattern: "?" is one character and "*" any run of them; without either, the pattern matches
@@ -2325,16 +2338,16 @@
     const selection = () => entries.filter((e) => selected.has(e.path)).map((e) => e.path);
     const inTrash = () => current() === trash;
     let win = null;
+    const showPrefs = () => {
+      menubar.hidden = !thunarPrefs.menubar;
+      status.hidden = !thunarPrefs.statusbar;
+      places.hidden = !thunarPrefs.sidePane;
+      main.classList.toggle("is-without-side", !thunarPrefs.sidePane);
+      closeLocation();
+    };
     const view = {
       render: () => render(current()),
-      applyPrefs: () => {
-        menubar.hidden = !thunarPrefs.menubar;
-        status.hidden = !thunarPrefs.statusbar;
-        places.hidden = !thunarPrefs.sidePane;
-        main.classList.toggle("is-without-side", !thunarPrefs.sidePane);
-        closeLocation();
-        render(current());
-      },
+      applyPrefs: () => { showPrefs(); render(current()); },
     };
 
     // Thunar's side pane (thunar-shortcuts-model.c): Places (the home folder under its name, Desktop, Trash, then the
@@ -2388,7 +2401,7 @@
       const message = await mux.writeFile(BOOKMARKS, encoder.encode(text));
       if (message) askDialog({ owner: win, title: "Error", message: "Failed to add the bookmark.", detail: message, buttons: [["Close", null]] });
       await mux.sync(1500);
-      for (const other of thunarViews) await other.loadBookmarks?.();
+      for (const other of fileViews) await other.loadBookmarks();
     }
     // Bookmarks > Add Bookmark (Ctrl+D): the folder in view, or the folder selected, at the end of the list.
     const addBookmark = () => {
@@ -2819,7 +2832,7 @@
         : Math.min(ZOOM_SIZES.length - 1, Math.max(0, levels[thunarPrefs.view] + step));
       setThunarPref("zoom", levels);
     };
-    const closeAllThunar = () => { for (const other of [...thunarViews]) closeWindow(other.win); };
+    const closeAllThunar = () => { for (const other of [...fileViews]) closeWindow(other.win); };
 
     // Ctrl+L, or View > Location Selector > Text Style: the path as text, Enter to go, Esc to put the buttons back.
     function editLocation() {
@@ -3068,16 +3081,11 @@
     ]);
     win = createWindow({ title: "Thunar", iconName: "system-file-manager", body: root, menubar, width: 820, height: 540,
       onFocus: () => { if (!root.contains(document.activeElement)) grid.focus(); },
-      onClose: () => { fileViews.delete(view); thunarViews.delete(view); } });
+      onClose: () => { fileViews.delete(view); } });
     view.win = win;
     win.asRoot = asRoot;
     fileViews.add(view);
-    thunarViews.add(view);
-    menubar.hidden = !thunarPrefs.menubar;
-    status.hidden = !thunarPrefs.statusbar;
-    places.hidden = !thunarPrefs.sidePane;
-    main.classList.toggle("is-without-side", !thunarPrefs.sidePane);
-    closeLocation();
+    showPrefs();
     drawPlaces();
     loadBookmarks();
     if (!go(startPath)) startAbove();
@@ -3100,6 +3108,9 @@
 
   // The desktop shows ~/Desktop's contents after the Trash, File System and Home icons, as xfdesktop does.
   let desktopSelection = new Set();
+  const clearIconSelection = () => {
+    for (const other of document.querySelectorAll(".icon.is-selected")) other.classList.remove("is-selected");
+  };
   async function renderDesktopFiles() {
     if (!loaded || !emulator || $("desktop").hidden) return;
     const holder = $("desktop-files");
@@ -3123,8 +3134,10 @@
         item.append(label);
         item.addEventListener("click", (event) => {
           event.stopPropagation();
-          for (const other of document.querySelectorAll(".icon.is-selected")) if (!event.ctrlKey) other.classList.remove("is-selected");
-          if (!event.ctrlKey) desktopSelection = new Set();
+          if (!event.ctrlKey) {
+            clearIconSelection();
+            desktopSelection = new Set();
+          }
           desktopSelection.add(entry.path);
           item.classList.add("is-selected");
         });
@@ -3139,7 +3152,7 @@
           event.stopPropagation();
           if (!desktopSelection.has(entry.path)) {
             desktopSelection = new Set([entry.path]);
-            for (const other of document.querySelectorAll(".icon.is-selected")) other.classList.remove("is-selected");
+            clearIconSelection();
             item.classList.add("is-selected");
           }
           openContextMenu(event.clientX, event.clientY, itemMenuItems([...desktopSelection], { open: openPath, owner: null, inTrash: false }));
@@ -3166,6 +3179,8 @@
   // this sign (U+240D, the symbol for CR) while it is open, and written back as the carriage return it was.
   const STRAY_CR = "␍";
   const ENDINGS = { lf: "\n", crlf: "\r\n", cr: "\r" };
+  // How a document that was not read from a file is written.
+  const plainFormat = () => ({ encoding: "UTF-8", ending: "lf", bom: false, strayCr: false });
   function encodeText(text, { encoding, ending, bom, strayCr }) {
     let withEndings = ending === "lf" ? text : text.replace(/\n/g, ENDINGS[ending]);
     if (strayCr) withEndings = withEndings.replaceAll(STRAY_CR, "\r");
@@ -3267,7 +3282,7 @@
           const found = lookUp(entry.path);
           const modified = found ? new Date(found.inode.mtime * 1000) : null;
           row.innerHTML = `<td><img src="${icon(entry.icon)}" alt=""><span></span></td><td>${entry.isDir ? "" : formatSize(entry.size)}</td>`
-            + `<td>${modified ? `${String(modified.getHours()).padStart(2, "0")}:${String(modified.getMinutes()).padStart(2, "0")}` : ""}</td>`;
+            + `<td>${modified ? timeText(modified) : ""}</td>`;
           row.querySelector("span").textContent = entry.name;
           row.tabIndex = -1;
           row.addEventListener("click", () => {
@@ -3322,9 +3337,10 @@
   const lineStart = (text, at) => (at <= 0 ? 0 : text.lastIndexOf("\n", at - 1) + 1);
   const lineEnd = (text, at) => { const n = text.indexOf("\n", at); return n === -1 ? text.length : n; };
   // A column as Mousepad counts it (mousepad_util_get_real_line_offset): from 0, a tab reaching the next tab stop.
+  const nextColumn = (column, ch) => (ch === "\t" ? column + editorPrefs.tabSize - (column % editorPrefs.tabSize) : column + 1);
   const realColumn = (text, at) => {
     let column = 0;
-    for (let i = lineStart(text, at); i < at; i++) column = text[i] === "\t" ? column + editorPrefs.tabSize - (column % editorPrefs.tabSize) : column + 1;
+    for (let i = lineStart(text, at); i < at; i++) column = nextColumn(column, text[i]);
     return column;
   };
 
@@ -3410,7 +3426,7 @@
       askDialog({ title: "Error", message: `Failed to open "${name}".`, detail, buttons: [["Close", null]] });
       return null;
     };
-    const format = { encoding: "UTF-8", ending: "lf", bom: false, strayCr: false };
+    const format = plainFormat();
     // In the machine's memory itself, or a link that leads there (/etc/mtab to /proc/mounts): the machine opens the
     // path as given and follows the link itself.
     const inMachine = inMemory(normalise(path)) || Boolean(found && inMemory(found.path));
@@ -3487,7 +3503,7 @@
         return;
       }
     }
-    const loaded = path ? await readTextFile(path, create, asRoot) : { path: null, text: "", format: { encoding: "UTF-8", ending: "lf", bom: false, strayCr: false }, stamp: null };
+    const loaded = path ? await readTextFile(path, create, asRoot) : { path: null, text: "", format: plainFormat(), stamp: null };
     if (!loaded) return;
     const ed = (into && windows.has(into.win.id) ? into : null) || (newWindow ? null : lastEditorWindow(asRoot)) || createEditorWindow(asRoot);
     addDocument(ed, loaded);
@@ -3578,11 +3594,10 @@
   function showDocumentName(doc) {
     const label = doc.tab.querySelector(".editor-tab-label");
     label.textContent = docName(doc);
-    label.title = doc.path ? displayPath(doc.path, doc.ed.asRoot) : docName(doc);
+    const fullName = doc.path ? displayPath(doc.path, doc.ed.asRoot) : docName(doc);
+    label.title = fullName;
     doc.tab.classList.toggle("is-modified", doc.dirty);
-    if (doc.ed.active === doc) {
-      doc.ed.win.setTitle(`${doc.dirty ? "*" : ""}${doc.path ? displayPath(doc.path, doc.ed.asRoot) : docName(doc)} - Mousepad`);
-    }
+    if (doc.ed.active === doc) doc.ed.win.setTitle(`${doc.dirty ? "*" : ""}${fullName} - Mousepad`);
   }
 
   // The editor's history of a document's text, for Undo and Redo: the states to go back to, the states undone, and
@@ -3641,7 +3656,7 @@
     ed.tabBar.hidden = ed.docs.length < 2;
     showDocumentName(doc);
     showPosition(ed);
-    ed.updateHits?.();
+    ed.updateHits();
     if (ed.win && ed.win.el.classList.contains("is-active")) {
       doc.area.focus();
       checkOnDisk(ed);
@@ -4024,7 +4039,7 @@
       if (option === "direction") editorSearch.up = event.target.value === "up";
       else if (option === "replaceIn") editorSearch.replaceIn = event.target.value;
       else if (option) editorSearch[option] = event.target.checked;
-      for (const other of editorWindows) other.updateHits?.();
+      for (const other of editorWindows) other.updateHits();
       refresh();
     });
     findButton.addEventListener("click", find);
@@ -4114,7 +4129,7 @@
       let column = 0;
       let i = 0;
       while (i < line.length && column < editorPrefs.tabSize && (line[i] === " " || line[i] === "\t")) {
-        column = line[i] === "\t" ? column + editorPrefs.tabSize - (column % editorPrefs.tabSize) : column + 1;
+        column = nextColumn(column, line[i]);
         i++;
       }
       return line.slice(i);
@@ -4492,7 +4507,7 @@
     let shown;
     if (query) shown = APPS.filter((app) => app.name.toLowerCase().includes(query));
     else if (currentCategory === "Recently Used") shown = recentlyUsed().map((n) => APPS.find((a) => a.name === n)).filter(Boolean);
-    else if (currentCategory === "All Applications") shown = [...new Map(APPS.map((a) => [a.name, a])).values()].sort((a, b) => a.name.localeCompare(b.name));
+    else if (currentCategory === "All Applications") shown = [...APPS].sort((a, b) => a.name.localeCompare(b.name));
     else shown = APPS.filter((app) => app.cats.includes(currentCategory));
     for (const app of shown) {
       const li = document.createElement("li");
@@ -4543,15 +4558,15 @@
     fillMenu(menu, directoryMenuItems(HOME));
   }
 
+  // The Authenticate dialogs open for requests from inside the machine, by request id.
+  const polkitDialogs = new Map();
   // mate-polkit's Authenticate dialog (polkitmateauthenticationdialog.c), the agent Kali's Xfce desktop runs: the
-  // action's message, the line on privileges, and kali's password. A wrong password shakes the dialog and clears the
-  // field for another try; Cancel tells the command it was refused.
+  // action's message, the line on privileges, and kali's password. action: polkit's name for what is asked, shown
+  // with its vendor under Details. A wrong password shakes the dialog, says so in bold and clears the field for
+  // another try; after the third the agent gives up and the request is refused (polkitmateauthenticator.c). Cancel
+  // tells the command it was refused.
   // onPassword gets what was typed (the dialog waits, greyed, for retry or done); onClosed runs when the dialog goes,
   // with false when it was cancelled.
-  const polkitDialogs = new Map();
-  // action: polkit's name for what is asked, shown with its vendor under Details, as mate-polkit lays them out
-  // (polkitmateauthenticationdialog.c). A wrong password shakes the dialog and says so in bold; after the third the
-  // agent gives up and the request is refused (polkitmateauthenticator.c).
   const POLKIT_TRIES = 3;
   const polkitVendor = (action) => (action.startsWith("org.kali.") ? "Kali Linux" : action.startsWith("org.freedesktop.") ? "The systemd Project" : "");
   function polkitWindow(message, action, onPassword, onClosed) {
@@ -4813,7 +4828,6 @@
   }
 
   function openNetworkOptions(event) {
-    const tick = (on) => (on ? "✓ " : "");
     openTrayMenu(event, [
       // Switching networking off puts NetworkManager to sleep, which the applet does not announce; switching it
       // on brings the connection up, which it does.
@@ -4870,15 +4884,7 @@
     for (const [title, rows] of groups) {
       const group = document.createElement("h3");
       group.textContent = title;
-      const list = document.createElement("dl");
-      for (const [label, value] of rows) {
-        const dt = document.createElement("dt");
-        dt.textContent = label;
-        const dd = document.createElement("dd");
-        dd.textContent = value;
-        list.append(dt, dd);
-      }
-      body.append(group, list);
+      body.append(group, labelledList(rows));
     }
     const row = document.createElement("div");
     row.className = "dialog-buttons";
@@ -5187,7 +5193,6 @@
     $("reset-button").hidden = false;
   });
 
-  // xfrun4 (Alt+F2): the programs this desktop has open in their windows; anything else runs in a terminal.
   // xfce4-appfinder (Alt+F3): every application, filtered as you type; Enter or a double-click starts one, and text
   // that matches none runs as a command.
   function openAppFinder() {
@@ -5204,8 +5209,7 @@
     const draw = () => {
       const query = input.value.trim().toLowerCase();
       list.textContent = "";
-      const apps = [...new Map(APPS.map((a) => [a.name, a])).values()]
-        .filter((a) => a.name.toLowerCase().includes(query)).sort((a, b) => a.name.localeCompare(b.name));
+      const apps = APPS.filter((a) => a.name.toLowerCase().includes(query)).sort((a, b) => a.name.localeCompare(b.name));
       apps.forEach((app, i) => {
         const li = document.createElement("li");
         const button = document.createElement("button");
@@ -5234,6 +5238,7 @@
     input.focus();
   }
 
+  // xfrun4 (Alt+F2): the programs this desktop has open in their windows; anything else runs in a terminal.
   async function runProgram() {
     const typed = await askDialog({ title: "Application Finder", message: "Run a program:", input: "", single: true, buttons: [["Close", null], ["Launch", true]] });
     const command = typed?.trim();
@@ -5260,7 +5265,7 @@
   function tile(win, side) {
     if (!win || win.isDialog) return;
     const a = desktopArea();
-    if (!win.maximised) win.restore = { left: win.el.style.left, top: win.el.style.top, width: win.el.style.width, height: win.el.style.height };
+    if (!win.maximised) win.restore = placeOf(win.el);
     win.maximised = false;
     win.el.classList.remove("is-maximized");
     Object.assign(win.el.style, { left: side === "left" ? "0px" : `${Math.floor(a.width / 2)}px`, top: `${a.top}px`,
@@ -5296,8 +5301,7 @@
     let act = null;
     if (ctrlAlt && event.shiftKey && k === "KeyT") act = actions.rootterminal;
     // Kali binds these to the terminal emulator itself, not to the panel launcher, whose first item can change.
-    else if (ctrlAlt && k === "KeyT") act = () => openTerminal();
-    else if (superKey && k === "KeyT") act = () => openTerminal();
+    else if ((ctrlAlt || superKey) && k === "KeyT") act = () => openTerminal();
     else if ((ctrlAlt && k === "KeyF") || (superKey && (k === "KeyE" || k === "KeyF"))) act = actions.files;
     else if ((event.altKey && !event.ctrlKey && k === "F1") || (event.ctrlKey && !event.altKey && !event.shiftKey && k === "Escape")) {
       act = () => togglePopup("menu", "menu-button");
@@ -5388,8 +5392,8 @@
     event.stopPropagation();
     const toggle = (cls) => () => { $("login").classList.toggle(cls); $("greeter-menu").hidden = true; };
     greeterMenu(event.currentTarget, [
-      [`${$("login").classList.contains("is-large") ? "✓ " : ""}Large Font`, toggle("is-large")],
-      [`${$("login").classList.contains("is-contrast") ? "✓ " : ""}High Contrast`, toggle("is-contrast")],
+      [`${tick($("login").classList.contains("is-large"))}Large Font`, toggle("is-large")],
+      [`${tick($("login").classList.contains("is-contrast"))}High Contrast`, toggle("is-contrast")],
       ["On Screen Keyboard", () => {}, null, false],
     ]);
   });
@@ -5451,7 +5455,7 @@
   document.addEventListener("click", (event) => {
     if (!event.target.closest(".menu, .menubar")) closeMenus();
     if (!event.target.closest(".icon") && !justBanded()) {
-      for (const i of document.querySelectorAll(".icon.is-selected")) i.classList.remove("is-selected");
+      clearIconSelection();
       desktopSelection = new Set();
     }
   });
@@ -5500,7 +5504,7 @@
   for (const desktopIcon of document.querySelectorAll(".icon[data-dblopen]")) {
     const folder = { trash: TRASH, root: "/", home: HOME }[desktopIcon.dataset.dblopen];
     desktopIcon.addEventListener("click", () => {
-      for (const other of document.querySelectorAll(".icon.is-selected")) other.classList.remove("is-selected");
+      clearIconSelection();
       desktopIcon.classList.add("is-selected");
     });
     desktopIcon.addEventListener("dblclick", () => actions[desktopIcon.dataset.dblopen]());
@@ -5534,7 +5538,7 @@
     if (followingFolders || !loaded || rebooting || $("desktop").hidden || !mux || document.hidden) return;
     // A redraw would take the item under an open menu or under a drag away from it.
     if (!$("context-menu").hidden || draggingFiles || document.body.classList.contains("is-moving-window")) return;
-    const open = [...fileViews].filter((view) => view.follow && !view.win.minimised && view.win.workspace === workspace);
+    const open = [...fileViews].filter((view) => !view.win.minimised && view.win.workspace === workspace);
     if (!open.length) return;
     followingFolders = true;
     try {

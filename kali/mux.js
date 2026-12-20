@@ -32,8 +32,9 @@
   const check = (type, id, length) => (type + id + (length >> 8) + (length & 0xff) + 0x5a) & 0xff;
 
   class TerminalMux {
-    // handlers: { data(id, bytes), exited(id), ready(), power(word), open(kind, path) }. now() (wall milliseconds) and progress() (guest
-    // instructions run) are injectable for tests.
+    // handlers: { data(id, bytes), exited(id), ready(), power(word), open(kind, path, extra), polkit(id, message, action),
+    // polkitRetry(id), polkitDone(id) }. now() (wall milliseconds) and progress() (guest instructions run) are
+    // injectable for tests.
     constructor(emulator, handlers, now = () => Date.now(), progress = () => emulator.get_instruction_counter()) {
       this.emulator = emulator;
       this.handlers = handlers;
@@ -47,7 +48,7 @@
       this.nextRequest = 1;
       this.waiters = new Map();
       this.acks = new Map();
-      // Answers that are data (FILE, LISTED) and may span many frames: key -> { need, parts, done }.
+      // Answers that are data (FILE, LISTED) and may span many frames: key -> { need, parts, got, take }.
       this.streams = new Map();
       emulator.add_listener("serial0-output-byte", (byte) => this.receive(byte));
     }
@@ -216,7 +217,7 @@
       }
     }
 
-    // op: mkdir, touch, rename (from, to), copy and move (from, to), trash, restore, emptytrash or delete. flags: words,
+    // op: mkdir, touch, rename (from, to), copy, move and link (from, to), trash, restore, emptytrash or delete. flags: words,
     // "replace" to overwrite and "root" to do it as root (root's file manager), with root's own Trash.
     fileOp(op, first, second = "", flags = "") {
       return this.request(TYPE.FILEOP, TYPE.FILEDONE, `${op}\n${first}\n${second}\n${flags}`, 120000);
