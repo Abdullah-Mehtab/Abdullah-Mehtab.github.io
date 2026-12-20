@@ -1,7 +1,7 @@
 // ABOUTME: Prepares Portfolio Drive model assets for the Vite build.
 // ABOUTME: Reuses committed GLBs by default and rebuilds them only when requested.
 
-import { access, mkdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, rm } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,19 +12,17 @@ const root = resolve(__dirname, '..', '..');
 const vehicleOutput = resolve(root, 'play-src', 'assets', 'models', 'vehicles', 'sabre-turbo.glb');
 const runtimePropsOutput = resolve(root, 'play-src', 'assets', 'models', 'world', 'runtime-props.glb');
 const islandOutput = resolve(root, 'play-src', 'assets', 'models', 'world', 'island.glb');
-const manifest = resolve(root, 'play-src', 'assets', 'models', 'asset-manifest.json');
 const assetOutputs = [vehicleOutput, runtimePropsOutput, islandOutput];
 
 await mkdir(dirname(vehicleOutput), { recursive: true });
 await mkdir(dirname(runtimePropsOutput), { recursive: true });
-await mkdir(dirname(manifest), { recursive: true });
 
 const blenderRequested = process.env.PLAY_ASSETS_BLENDER === '1';
 // The protected Sabre Turbo car is the Blender export. There is no other way to rebuild any asset: a fallback that
 // generated a different car without Blender would silently replace the protected one.
 if (!blenderRequested) {
   const missing = [];
-  for (const path of [...assetOutputs, manifest]) {
+  for (const path of assetOutputs) {
     if (!await fileExists(path)) missing.push(path);
   }
   if (missing.length) {
@@ -49,16 +47,6 @@ const exported = spawnSync(process.execPath, [resolve(root, 'play-assets', 'tool
 if (exported.status !== 0) throw new Error(`The island layout could not be exported (exit code ${exported.status}).`);
 runBlender(['--factory-startup', islandScript, '--', '--layout', layout, '--output', islandOutput]);
 await rm(layout);
-
-await writeFile(manifest, JSON.stringify({
-  schemaVersion: 1,
-  builder: 'blender',
-  assets: {
-    sabreTurbo: 'models/vehicles/sabre-turbo.glb',
-    runtimeProps: 'models/world/runtime-props.glb',
-    island: 'models/world/island.glb'
-  }
-}, null, 2));
 
 console.log(`Built the car with Blender: ${vehicleOutput}`);
 console.log(`Built the FCC building with Blender: ${runtimePropsOutput}`);

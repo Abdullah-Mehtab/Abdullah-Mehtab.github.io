@@ -478,15 +478,6 @@ body:not(.is-driving) .interaction-prompt {
   inset: 0;
 }
 
-.minimap-road,
-.map-road {
-  position: absolute;
-  border-radius: 999px;
-  background: rgba(30, 43, 43, 0.66);
-  transform: translate(-50%, -50%);
-  box-shadow: none;
-}
-
 .minimap-roads-svg,
 .map-roads-svg {
   position: absolute;
@@ -530,42 +521,6 @@ body:not(.is-driving) .interaction-prompt {
 .minimap-road-dirt,
 .map-road-dirt {
   stroke: rgba(116, 79, 39, 0.78);
-}
-
-.minimap-road-stunt,
-.map-road-stunt {
-  stroke: rgba(112, 65, 50, 0.82);
-}
-
-.map-route-major {
-  background: rgba(2, 8, 13, 0.66);
-  border-color: rgba(255, 223, 138, 0.22);
-  color: rgba(255, 246, 220, 0.86);
-  font-size: 0.46rem;
-  opacity: 0.78;
-  z-index: 4;
-}
-
-.map-route-minor {
-  font-size: 0.38rem;
-  opacity: 0.42;
-  z-index: 2;
-}
-
-.map-route-security {
-  color: #a8f0ff;
-}
-
-.map-route-stunt {
-  color: #ffc0a5;
-}
-
-.map-route-plaza {
-  color: #ffe4a3;
-}
-
-.map-route-dirt {
-  color: #f5c78e;
 }
 
 .minimap-pin {

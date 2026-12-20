@@ -4,7 +4,6 @@
 export const WORLD_HALF_SIZE = 190;
 export const MAP_PADDING = 24;
 export const ISLAND_RADIUS = 158;
-export const canalSegments = [];
 export const roadPaths = [
   {
     id: 'coastal-loop',
@@ -70,8 +69,6 @@ export const roadPaths = [
     ],
   },
 ];
-
-export const boostPads = [];
 
 export const worldZones = [
   {

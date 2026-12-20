@@ -1,6 +1,4 @@
 import {
-  boostPads,
-  canalSegments,
   ISLAND_RADIUS,
   roadPaths,
   WORLD_HALF_SIZE,
@@ -14,7 +12,6 @@ roadRects.forEach((rect, index) => { rect.index = index; });
 validateBounds();
 validateZones();
 validateZoneSeparation();
-validateBoostPads();
 validateRoadCrossings();
 validateRoadConnectivity();
 
@@ -60,9 +57,6 @@ function validateZones() {
     if (road.distance > maximumApproach) {
       errors.push(`${zone.id} is too far from a drivable approach road: ${road.distance.toFixed(2)}m.`);
     }
-    if (isNearCanal(x, z, zone.radius * 0.35)) {
-      errors.push(`${zone.id} is inside the canal/water clearance.`);
-    }
   }
 }
 
@@ -76,34 +70,6 @@ function validateZoneSeparation() {
       if (distance < minimum) {
         errors.push(`${a.id} and ${b.id} overlap or crowd each other: ${distance.toFixed(2)}m apart, needs ${minimum.toFixed(2)}m.`);
       }
-    }
-  }
-}
-
-function validateBoostPads() {
-  for (const pad of boostPads) {
-    const [x, , z] = pad.position;
-    const road = nearestRoad(x, z);
-    if (road.distance > road.width * 0.5 + 4) {
-      errors.push(`${pad.id} is not placed on a readable road segment.`);
-    }
-    if (isNearCanal(x, z, 3)) {
-      errors.push(`${pad.id} is too close to canal water.`);
-    }
-    const direction = [Math.sin(pad.rotation), Math.cos(pad.rotation)];
-    const landing = [x + direction[0] * 24, z + direction[1] * 24];
-    if (Math.abs(landing[0]) > WORLD_HALF_SIZE - 8 || Math.abs(landing[1]) > WORLD_HALF_SIZE - 8) {
-      errors.push(`${pad.id} visual launch direction points outside the world.`);
-    }
-    if (Math.hypot(landing[0], landing[1]) > ISLAND_RADIUS - 8) {
-      errors.push(`${pad.id} visual launch direction points off the island.`);
-    }
-    if (isNearCanal(landing[0], landing[1], 4)) {
-      errors.push(`${pad.id} visual launch direction points into canal water.`);
-    }
-    const nearestZone = worldZones.find((zone) => distance2D(landing[0], landing[1], zone.position[0], zone.position[2]) < zone.radius + 4);
-    if (nearestZone) {
-      errors.push(`${pad.id} visual launch direction points into ${nearestZone.id}.`);
     }
   }
 }
@@ -159,16 +125,6 @@ function endpoint(x, z, depth, rotation, sign) {
     x + Math.sin(rotation) * depth * 0.5 * sign,
     z + Math.cos(rotation) * depth * 0.5 * sign
   ];
-}
-
-function isNearCanal(x, z, margin = 0) {
-  for (const canal of canalSegments) {
-    for (const segment of pathSegments(canal.points, canal.width)) {
-      const distance = pointToSegmentDistance([x, z], segment.a, segment.b);
-      if (distance <= canal.width * 0.5 + margin) return true;
-    }
-  }
-  return false;
 }
 
 function pathSegments(points, width, closed = false) {

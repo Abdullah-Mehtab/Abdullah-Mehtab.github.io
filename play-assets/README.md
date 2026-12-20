@@ -8,7 +8,6 @@ This folder contains source assets for the `/play` world.
 - `source/blender/stop_kit.py`: the shapes a stop is modelled from. Each built stop is one file written with it: `stop_contact.py`, `stop_awards.py`, `stop_career.py`, `stop_security.py`, `stop_projects.py`, `stop_todo.py`, `stop_circuit.py`, `stop_potato.py`. `stop_fcc.py` is the grounds of the university only; its building is the FCC model, which the game stands on that plot with its entrance to the road. `build_island.py` stands each built stop on its place from `worldData.js`, facing the nearest road.
 - `source/blender/landscape.py`: the land inside the loop, described once: the down, the knolls, the lagoon, the path, and where the wood and the olive grove stand. `build_island.py` shapes and paints the terrain from it and `scenery.py` plants on it.
 - `source/blender/scenery.py`: the trees, palms and shore rocks, and the rules that place them: an avenue down the boulevard, trees behind each stop, groves near the roads, palms along the top of the beach, rocks at the waterline. Nothing is placed by hand, and the seeds are fixed, so every build gives the same island.
-- `source/js/create-sabre-turbo.mjs`: a Node/Three.js car generator that the build does not call.
 - Exported runtime assets are written into `play-src/assets/` and bundled by Vite.
 
 Run:

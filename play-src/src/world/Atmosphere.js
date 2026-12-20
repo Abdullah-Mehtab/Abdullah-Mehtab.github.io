@@ -27,7 +27,6 @@ export class Atmosphere {
     this.cloudBankLimit = CLOUD_BANK_LIMITS.medium;
     this.skyWispLimit = SKY_WISP_LIMITS.medium;
     this.cloudShadowMesh = null;
-    this.shadowDummy = new THREE.Object3D();
     this.wispDummy = new THREE.Object3D();
   }
 
