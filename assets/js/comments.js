@@ -269,20 +269,15 @@
       root.innerHTML = '<div class="comment-shell comment-shell-lazy"><p class="comment-note">Comments load when this section is nearby.</p></div>';
     });
 
-    const hydrate = (root) => {
-      if (root.dataset.ready === "true") return;
-      buildThread(root);
-    };
-
     if (!("IntersectionObserver" in window)) {
-      roots.forEach(hydrate);
+      roots.forEach(buildThread);
       return;
     }
 
     const observer = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
         if (!entry.isIntersecting) return;
-        hydrate(entry.target);
+        buildThread(entry.target);
         observer.unobserve(entry.target);
       });
     }, { rootMargin: "260px 0px", threshold: 0 });

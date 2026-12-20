@@ -17,14 +17,13 @@
   // Both replaced a caption bar pinned along the bottom of the screen, which permanently
   // covered the last 40px of every phone viewport. film.css positions them and hides the
   // matte on a phone, where the header does not float at all.
-  let progressBar = null;
-  for (const name of ["film-matte", "film-progress"]) {
+  const [, progressBar] = ["film-matte", "film-progress"].map((name) => {
     const element = document.createElement("div");
     element.className = name;
     element.setAttribute("aria-hidden", "true");
     body.appendChild(element);
-    if (name === "film-progress") progressBar = element;
-  }
+    return element;
+  });
 
   // The frame gets an edge. Two bars, top and bottom, so the page reads as something being
   // projected rather than as a document that happens to move. They sit outside main so the
@@ -86,20 +85,16 @@
   }
 
   // The first screen is a title card, and a title card looks finished. This says it is not.
-  let scrollCue = null;
-  {
-    const cue = document.createElement("div");
-    cue.className = "film-scroll-cue";
-    cue.dataset.scrollCue = "";
-    cue.setAttribute("aria-hidden", "true");
-    const word = document.createElement("span");
-    word.textContent = "Scroll";
-    const line = document.createElement("span");
-    line.className = "film-scroll-cue-line";
-    cue.append(word, line);
-    body.appendChild(cue);
-    scrollCue = cue;
-  }
+  const scrollCue = document.createElement("div");
+  scrollCue.className = "film-scroll-cue";
+  scrollCue.dataset.scrollCue = "";
+  scrollCue.setAttribute("aria-hidden", "true");
+  const cueWord = document.createElement("span");
+  cueWord.textContent = "Scroll";
+  const cueLine = document.createElement("span");
+  cueLine.className = "film-scroll-cue-line";
+  scrollCue.append(cueWord, cueLine);
+  body.appendChild(scrollCue);
 
   // A control that plays the film, so a reader can watch it rather than drive it.
   //
@@ -171,7 +166,7 @@
   // calls scrollTo once a frame toward a target a few pixels further on, and under that rule each
   // call starts a fresh easing animation that the next frame replaces before it has travelled.
   // Measured: 240px a second driven every frame moved the page 0px in two seconds, while a single
-  // scrollTo on the same page reached its target in 750ms. The control has never moved the page.
+  // scrollTo on the same page reached its target in 750ms.
   //
   // So playing turns the easing off for as long as it lasts and puts it back afterwards, rather
   // than each call asking for an instant scroll, which not every browser accepts as a behavior.
@@ -337,7 +332,7 @@
   // was the document: the reveal is a CSS transition with a stagger of up to 275ms, so copy is
   // still arriving a second after a jump. Everything is put in its settled state here and all
   // transitions are turned off, which is blunt and is the point.
-  if (/[?&]still(?:=|&|$)/.test(window.location.search)) {
+  if (stillFrame) {
     body.classList.add("film-still");
     for (const el of document.querySelectorAll(".reveal")) el.classList.add("is-visible");
     for (const pin of main.querySelectorAll(".act-pin")) pin.classList.add("is-arrived");
@@ -400,7 +395,7 @@
     const ratio = scrollable > 0 ? window.scrollY / scrollable : 0;
     // On the bar itself rather than on body: it is the only thing that reads this, and on
     // body it invalidated every element on the page once a frame to move one hairline.
-    if (progressBar) put(progressBar, "--film-progress", `${(clamp(ratio) * 100).toFixed(2)}%`);
+    put(progressBar, "--film-progress", `${(clamp(ratio) * 100).toFixed(2)}%`);
 
     // The stage floor advances with the reader. Wrapping at one grid cell keeps the travel
     // seamless however far the page runs, so the space never reaches an end.
@@ -467,14 +462,11 @@
     // Past the last act they name nothing: the reader is in a comment thread three screens
     // below the chapter, and a spine still reading OUTCOME over it is furniture that outlived
     // what it was describing.
-    // The chapter's own name, then where the reader is in it.
     //
-    // This used to be built as the chapter name and then overwritten with the act name on the
-    // first scroll, so from the moment the title card left the frame the words "Cyber Sentinel"
-    // were nowhere on screen: a reader arriving on a deep link saw "ARCHITECTURE" and a personal
-    // wordmark and had to infer the rest. A running head carries the work on one side and the
-    // section on the other, which is what a book has done for four hundred years, and this page
-    // had half of it.
+    // The running head reads as the chapter's own name, then where the reader is in it. With the
+    // act name alone, a reader arriving on a deep link sees "ARCHITECTURE" and a personal
+    // wordmark and has to infer which work it belongs to. A running head carries the work on one
+    // side and the section on the other, which is what a book has done for four hundred years.
     const inChapter = !pastChapter && nearest;
     const chapterName = main.dataset.chapter || "";
     const actName = inChapter && nearest.dataset.actName ? nearest.dataset.actName : "";
@@ -488,11 +480,7 @@
     }
 
     // The cue has done its job the moment the reader scrolls, and saying so twice is nagging.
-    if (scrollCue) put(scrollCue, "--cue-shown", window.scrollY > vh * 0.25 ? "0" : "1");
-
-    // The rooms end with the chapter. Past the last act the page is a comment thread and a
-    // footer, and perspective rays behind a form read as lines through its placeholder.
-    const last = lastRect;
+    put(scrollCue, "--cue-shown", window.scrollY > vh * 0.25 ? "0" : "1");
 
     // Past the last act the copy goes back to the full measure, because there is no set left
     // for it to be leaving room for: the canvas has faded out by then.
@@ -500,7 +488,9 @@
       body.classList.toggle("past-chapter", pastChapter);
     }
 
-    if (staged) put(body, "--stage-presence", (1 - clamp((vh - last.bottom) / (vh * 0.6)) * 0.85).toFixed(3));
+    // The rooms end with the chapter. Past the last act the page is a comment thread and a
+    // footer, and perspective rays behind a form read as lines through its placeholder.
+    if (staged) put(body, "--stage-presence", (1 - clamp((vh - lastRect.bottom) / (vh * 0.6)) * 0.85).toFixed(3));
 
     // The running act's own progress, published where the stage can read it. The stage is a
     // sibling of main, so it cannot inherit a property set on the act itself.

@@ -131,13 +131,11 @@
 
     // Read once per frame, and write only when the answer changes.
     //
-    // This ran on every scroll event and read window.scrollY, which forces the browser to
-    // recalculate layout whenever anything has dirtied style since the last frame. On a page
-    // that writes a custom property or two per frame, that is every frame, and profiling a
-    // scripted scroll through the chapter put this function and the layout it forces at about
-    // a fifth of all frame time, well above the whole 3D layer.
-    //
-    // Same behaviour: the class ends up in the same state at the same scroll position.
+    // Reading window.scrollY forces the browser to recalculate layout whenever anything has
+    // dirtied style since the last frame. On a page that writes a custom property or two per
+    // frame, that is every frame: read on every scroll event, profiling a scripted scroll
+    // through the chapter put this function and the layout it forces at about a fifth of all
+    // frame time, well above the whole 3D layer.
     let scrolled = null;
     let pending = false;
 
@@ -191,18 +189,16 @@
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     const compactMotionQuery = window.matchMedia("(max-width: 760px)");
 
-    const savedTheme = themeOptions.some(([value]) => value === readStoredValue(storageKeys.theme, "professional"))
-      ? readStoredValue(storageKeys.theme, "professional")
-      : "professional";
-    const savedCursor = cursorOptions.some(([value]) => value === readStoredValue(storageKeys.cursor, "constellation"))
-      ? readStoredValue(storageKeys.cursor, "constellation")
-      : "constellation";
-    const savedMotion = motionOptions.some(([value]) => value === readStoredValue(storageKeys.motion, "auto"))
-      ? readStoredValue(storageKeys.motion, "auto")
-      : "auto";
-    const savedAutoplay = autoplayOptions.some(([value]) => value === readStoredValue(storageKeys.autoplay, "on"))
-      ? readStoredValue(storageKeys.autoplay, "on")
-      : "on";
+    // A saved value that is no longer one of the choices falls back to the default.
+    function savedChoice(options, key, fallback) {
+      const saved = readStoredValue(key, fallback);
+      return options.some(([value]) => value === saved) ? saved : fallback;
+    }
+
+    const savedTheme = savedChoice(themeOptions, storageKeys.theme, "professional");
+    const savedCursor = savedChoice(cursorOptions, storageKeys.cursor, "constellation");
+    const savedMotion = savedChoice(motionOptions, storageKeys.motion, "auto");
+    const savedAutoplay = savedChoice(autoplayOptions, storageKeys.autoplay, "on");
 
     function fillSelect(select, options) {
       if (select.options.length) return;
