@@ -2219,13 +2219,8 @@ async function checkFilmClosingSet(baseUrl) {
         continue;
       }
       await page.evaluate((to) => window.scrollTo(0, to), end);
-      // The camera follows a damped scroll value and arrives over about 45 frames, so this has
-      // to settle in frames. Waiting in milliseconds measures where the camera used to be.
-      await page.evaluate(() => new Promise((done) => {
-        let n = 0;
-        const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
-        requestAnimationFrame(tick);
-      }));
+      // Until the frozen scene has stopped changing, by watching it: see settleFrozenFilm.
+      await settleFrozenFilm(page);
       const shot = await page.evaluate(() => {
         const film = window.chapterFilm;
         const camera = film.camera;
@@ -2430,13 +2425,8 @@ async function checkFilmSetFraming(baseUrl) {
         let opened = null;
         for (const depth of FRAMING_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
-          // The camera arrives over about 45 frames, so this settles in frames, not in
-          // milliseconds. Waiting in milliseconds measures where the camera used to be.
-          await page.evaluate(() => new Promise((done) => {
-            let n = 0;
-            const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
-            requestAnimationFrame(tick);
-          }));
+          // Until the frozen scene has stopped changing, by watching it: see settleFrozenFilm.
+          await settleFrozenFilm(page);
           // The film has to be held still before anything is hidden. Its loop writes each
           // station group's visibility every frame and each set's update writes visibility on
           // its own parts, so with it running anything hidden here is drawn again before the
@@ -2712,11 +2702,7 @@ async function checkFilmSequenceWiring(baseUrl) {
       // to nothing is not drawn however opaque its material claims to be.
       const readAt = async (index, depth, band) => {
         await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
-        await page.evaluate(() => new Promise((done) => {
-          let n = 0;
-          const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
-          requestAnimationFrame(tick);
-        }));
+        await settleFrozenFilm(page);
         return page.evaluate(([i, joinedAt]) => {
           const root = window.chapterFilm.stations[i].group;
           const drawn = (node) => {
@@ -3056,11 +3042,7 @@ async function checkFilmPlateLegibility(baseUrl) {
       for (const band of bands) {
         for (const depth of PLATE_BAND_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
-          await page.evaluate(() => new Promise((done) => {
-            let n = 0;
-            const tick = () => (++n > 40 ? done() : requestAnimationFrame(tick));
-            requestAnimationFrame(tick);
-          }));
+          await settleFrozenFilm(page);
           const rows = await page.evaluate((i) => {
             const out = [];
             window.chapterFilm.stations[i].group.traverse((node) => {
@@ -3149,11 +3131,7 @@ async function checkFilmLabelSize(baseUrl) {
         const index = band.act - 1;
         for (const depth of PLATE_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
-          await page.evaluate(() => new Promise((done) => {
-            let n = 0;
-            const tick = () => (++n > 40 ? done() : requestAnimationFrame(tick));
-            requestAnimationFrame(tick);
-          }));
+          await settleFrozenFilm(page);
           const reading = await page.evaluate(([i, titlePx]) => {
             const film = window.chapterFilm;
             const camera = film.camera;
@@ -3308,12 +3286,8 @@ async function checkFilmNameplates(baseUrl) {
       for (const band of bands) {
         for (const depth of PLATE_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
-          // The camera arrives over about 45 frames, so this settles in frames, not milliseconds.
-          await page.evaluate(() => new Promise((done) => {
-            let n = 0;
-            const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
-            requestAnimationFrame(tick);
-          }));
+          // Until the frozen scene has stopped changing, by watching it: see settleFrozenFilm.
+          await settleFrozenFilm(page);
           // Where the page's own words are this frame, in the same pixels, so a plate landing on
           // a line of copy is caught rather than assumed away.
           const copy = await page.evaluate(() => [...document.querySelectorAll('main .act h1, main .act h2, main .act h3, main .act p, main .act li')]
@@ -3547,11 +3521,7 @@ async function checkFilmLabelContrast(baseUrl) {
         for (let a = 0; a < bands.length; a++) {
           for (const depth of LABEL_CONTRAST_DEPTHS) {
             await page.evaluate((to) => window.scrollTo(0, to), Math.round(bands[a].top + bands[a].span * depth));
-            await page.evaluate(() => new Promise((done) => {
-              let n = 0;
-              const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
-              requestAnimationFrame(tick);
-            }));
+            await settleFrozenFilm(page);
             // Every plate drawn at a strength the engine calls legible, by the middle of its
             // ground: the inner two thirds across, where the ground is opaque at full strength and
             // the words are, and the band the words sit in.
@@ -3703,11 +3673,7 @@ async function checkFilmPlatesOnOwnNode(baseUrl) {
       for (let a = 0; a < bands.length; a++) {
         for (const depth of OWN_NODE_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(bands[a].top + bands[a].span * depth));
-          await page.evaluate(() => new Promise((done) => {
-            let n = 0;
-            const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
-            requestAnimationFrame(tick);
-          }));
+          await settleFrozenFilm(page);
           const found = await page.evaluate((index) => {
             const film = window.chapterFilm;
             const group = film.stations[index].group;
@@ -3842,11 +3808,7 @@ async function checkFilmHoldsNamed(baseUrl) {
       for (let a = 0; a < bands.length; a++) {
         for (const depth of NAMED_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(bands[a].top + bands[a].span * depth));
-          await page.evaluate(() => new Promise((done) => {
-            let n = 0;
-            const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
-            requestAnimationFrame(tick);
-          }));
+          await settleFrozenFilm(page);
           const names = await page.evaluate((index) => {
             const film = window.chapterFilm;
             const camera = film.camera;
@@ -3986,11 +3948,7 @@ async function checkFilmActColour(baseUrl) {
       const accents = [];
       for (const band of bands) {
         await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * 0.3));
-        await page.evaluate(() => new Promise((done) => {
-          let n = 0;
-          const tick = () => (++n > 40 ? done() : requestAnimationFrame(tick));
-          requestAnimationFrame(tick);
-        }));
+        await settleFrozenFilm(page);
         const rgb = await page.evaluate(() => {
           const probe = document.createElement('span');
           probe.style.color = getComputedStyle(document.body).getPropertyValue('--scene-accent').trim();
@@ -4756,6 +4714,49 @@ function refusedRequests(page) {
 //
 // A scene that never publishes is not swallowed here: the wait ends, and each check's own test
 // of window.chapterFilm reports the failure in its own words.
+// After a jump on a frozen film (?still), waits until the scene has stopped changing.
+//
+// Every check that reads a frozen film used to wait a fixed 40 or 50 frames here, for a camera that with ?still has no glide and
+// lands in one frame. Measured on 2026-12-19 at 13 depths of every act of all four films, in the default theme and in Light: the
+// picture of the page 10 frames after a jump matched the picture at 50 frames at all 416 places, give or take the two or three
+// pixels two pictures of a settled page differ by. At 3 frames it did not: a fifth of the places were still being drawn, by up
+// to 107,841 pixels, because labels are placed and the scene is faded behind the copy over a few frames after the camera lands.
+//
+// So not a smaller fixed number either. The scene is watched: its camera, every part's visibility and strength, every label's
+// slot and place. The wait ends when none of that has changed for FROZEN_SETTLE.steady frames in a row and at least
+// FROZEN_SETTLE.least frames have passed, and never later than FROZEN_SETTLE.most, which is what every check waited before.
+const FROZEN_SETTLE = { least: 12, steady: 6, most: 50 };
+
+async function settleFrozenFilm(page) {
+  await page.evaluate(({ least, steady, most }) => new Promise((done) => {
+    const film = window.chapterFilm;
+    const round = (value) => Math.round(value * 1e4) / 1e4;
+    const state = () => {
+      if (!film) return '';
+      const out = [...film.camera.matrixWorld.elements.map(round), round(film.camera.fov)];
+      film.scene.traverse((node) => {
+        out.push(node.visible ? 1 : 0);
+        if (node.material && node.material.opacity !== undefined) out.push(round(node.material.opacity));
+        if (node.userData && node.userData.caption) out.push(node.userData.plateSlot === undefined ? -1 : node.userData.plateSlot, round(node.position.x), round(node.position.y), round(node.position.z));
+      });
+      return out.join(',');
+    };
+    let frame = 0;
+    let same = 0;
+    let last = null;
+    const tick = () => {
+      frame++;
+      const now = state();
+      same = now === last ? same + 1 : 0;
+      last = now;
+      // With no scene to watch the wait is the full one, as it was.
+      if (frame >= most || (film && frame >= least && same >= steady)) done();
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), FROZEN_SETTLE);
+}
+
 // A film page plays itself after ten idle seconds, and a check holding one for a measurement is idle. On a fast machine most
 // measurements end inside the ten seconds; on GitHub's they do not, the page starts scrolling under the check, and it measures a
 // moving page or waits for a stillness that never comes. Seen there on 2026-12-17 in checkFilmJumpLanding, and reproduced here by
@@ -4941,11 +4942,7 @@ async function checkFilmTextClear(baseUrl) {
         span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
       })));
 
-      const settle = () => page.evaluate(() => new Promise((done) => {
-        let n = 0;
-        const tick = () => (++n > 40 ? done() : requestAnimationFrame(tick));
-        requestAnimationFrame(tick);
-      }));
+      const settle = () => settleFrozenFilm(page);
       const holds = await page.evaluate(() => window.chapterFilm.stations.map((s) => (typeof s.hold === 'number' ? s.hold : null)));
       let lines = 0;
       let worst = null;
@@ -5410,11 +5407,7 @@ async function checkFilmSetsFaceReader(baseUrl) {
         let worstAt = 0;
         for (const depth of SQUARE_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(bands[i].top + bands[i].span * depth));
-          await page.evaluate(() => new Promise((done) => {
-            let n = 0;
-            const tick = () => (++n > 50 ? done() : requestAnimationFrame(tick));
-            requestAnimationFrame(tick);
-          }));
+          await settleFrozenFilm(page);
           const off = await page.evaluate((index) => {
             const film = window.chapterFilm;
             const group = film.stations[index].group;
@@ -5521,11 +5514,7 @@ async function checkFilmTransitWeight(baseUrl) {
         for (const depth of TRANSIT_DEPTHS) {
           const at = transitDepthFor(depth, holds[a] === null || holds[a] === undefined ? TRANSIT_DESIGNED_HOLD : holds[a]);
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(bands[a].top + bands[a].span * at));
-          await page.evaluate(() => new Promise((done) => {
-            let n = 0;
-            const tick = () => (++n > 40 ? done() : requestAnimationFrame(tick));
-            requestAnimationFrame(tick);
-          }));
+          await settleFrozenFilm(page);
           // Freeze the loop, then draw one layer at a time: nothing, the incoming set, the streaks.
           const shots = {};
           for (const layer of ['none', 'set', 'streaks']) {
