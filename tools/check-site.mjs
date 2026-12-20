@@ -1148,6 +1148,11 @@ async function checkThemeLife(baseUrl) {
 // properties (--font-display, --font-controls, --label-case and others) that film.css pins or overrides, and a theme
 // control added later could reach a film page silently. So every film page is typed in Professional and then in each
 // other theme, and every heading, label, button and paragraph must come out identical.
+//
+// How long the scene is given to go live, and how a reading is known to have settled: taken every other frame, `steady`
+// alike in a row, within `most`.
+const FILM_TYPE_SCENE_MS = 30000;
+const FILM_TYPE_STEADY = { steady: 6, most: 120 };
 async function checkFilmType(baseUrl) {
   const js = await readFile(resolve(repoRoot, 'assets/js/portfolio-v2.js'), 'utf8');
   const menu = js.match(/const themeOptions = \[([\s\S]*?)\];/);
@@ -1171,29 +1176,62 @@ async function checkFilmType(baseUrl) {
         localStorage.setItem('abdullah-portfolio-motion', 'off');
       }, theme);
       await page.goto(`${baseUrl}${route}`, { waitUntil: 'load', timeout: 60000 });
-      // With motion off the site still gives every property a 0.001s transition, and a computed style read while one is
-      // pending returns the value it started from. Read at the load instant, a theme's letter spacing of 21.6px came back
-      // as Professional's -2.52px, so a theme that changed a film's sizes or spacing passed. Two frames is past the end of it.
-      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-      return await page.evaluate(() => [...document.querySelectorAll('h1, h2, h3, p, .eyebrow, .nav-links a, .button, .filter-button, .style-toggle')].map((element) => {
+      // The type is read once the page has stopped changing it, not at a fixed moment after the load.
+      //
+      // Two things change a film's type after the load. The 3D scene going live narrows the copy's column, and a heading
+      // sized from that column (8cqi) shrinks with it: Cyber Sentinel's first heading goes from 51.2px to 46.16px. And
+      // with motion off the site still gives every property a 0.001s transition, and a computed style read while one is
+      // pending returns the value it started from. Read two frames after the load, the heading came back as 51.2px in
+      // one theme and 46.16px in the next whenever a loaded machine let the scene arrive a frame apart, which failed a
+      // page whose type was the same; and a theme's letter spacing of 21.6px read at the load instant came back as
+      // Professional's -2.52px, which passed a page whose type was not.
+      //
+      // So: wait for the scene, then read every other frame until six readings in a row agree. A scene that never
+      // comes is not waited out in silence: whether it was live goes back with the reading, and a theme read with the
+      // scene in a different state from Professional's is reported as such.
+      const live = await page.waitForFunction(() => document.body.classList.contains('scene-live'), { timeout: FILM_TYPE_SCENE_MS }).then(() => true, () => false);
+      const readType = () => page.evaluate(() => [...document.querySelectorAll('h1, h2, h3, p, .eyebrow, .nav-links a, .button, .filter-button, .style-toggle')].map((element) => {
         const style = getComputedStyle(element);
         const name = `${element.tagName.toLowerCase()}${element.className && typeof element.className === 'string' ? '.' + element.className.trim().split(/\s+/)[0] : ''} "${element.textContent.trim().slice(0, 30)}"`;
         // A theme may also write marks around a page's words (Cyber's prompt, # and brackets), and those must not reach a film either.
         return [name, style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.textTransform, style.letterSpacing, style.lineHeight, getComputedStyle(element, '::before').content, getComputedStyle(element, '::after').content].join(' | ');
       }));
+      let lines = await readType();
+      let agreed = 1;
+      for (let reading = 1; reading < FILM_TYPE_STEADY.most && agreed < FILM_TYPE_STEADY.steady; reading++) {
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const next = await readType();
+        agreed = next.length === lines.length && next.every((line, i) => line === lines[i]) ? agreed + 1 : 1;
+        lines = next;
+      }
+      return { lines, live, steady: agreed >= FILM_TYPE_STEADY.steady };
     } finally {
       await page.close();
     }
   }
   try {
     for (const route of await filmRoutes()) {
-      const professional = await typeOf(route, 'professional');
+      const base = await typeOf(route, 'professional');
+      const professional = base.lines;
       if (!professional.length) {
         failures.push(`${route}: the film type check found no text to compare.`);
         continue;
       }
+      if (!base.steady) {
+        failures.push(`${route}: its type never held still under professional (${FILM_TYPE_STEADY.most} readings, no ${FILM_TYPE_STEADY.steady} in a row alike), so the film type check has nothing to compare the themes with.`);
+        continue;
+      }
       for (const theme of themes) {
-        const themed = await typeOf(route, theme);
+        const read = await typeOf(route, theme);
+        if (!read.steady) {
+          failures.push(`${route}: its type never held still under ${theme} (${FILM_TYPE_STEADY.most} readings, no ${FILM_TYPE_STEADY.steady} in a row alike), so it could not be compared with Professional's.`);
+          continue;
+        }
+        if (read.live !== base.live) {
+          failures.push(`${route}: the 3D scene was ${base.live ? 'live' : 'not live'} under professional and ${read.live ? 'live' : 'not live'} under ${theme}, and the scene changes the copy's column, so the two were not compared. Run the check again; if it repeats, the scene is failing to start under one theme.`);
+          continue;
+        }
+        const themed = read.lines;
         const index = professional.findIndex((line, i) => line !== themed[i]);
         if (index >= 0 || themed.length !== professional.length) {
           const at = index >= 0 ? index : Math.min(professional.length, themed.length);
