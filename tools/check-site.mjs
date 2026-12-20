@@ -4815,29 +4815,48 @@ const BROWSER_DRAWING = {
 
 // The one place a check opens a browser. main() has already refused to run a browser check
 // when there is no browser, so a missing one here is a fault in the gate, not a skipped check.
-// What the run has spent so far on the three things every browser check does, counted only under --timings. The run is long, and
+// What the run has spent so far on the three things every browser check does. Loads and pictures are counted only under --timings. The run is long, and
 // which checks make it long cannot be read off the code: it depends on how many browsers a check starts, how many pages it loads
 // and how many pictures it takes, and those are counted here at the one place each of them happens.
 const spent = { launches: 0, launchMs: 0, loads: 0, loadMs: 0, sceneWaitMs: 0, shots: 0, shotMs: 0 };
 
-// Counts and times every page load and every picture taken in this browser, by wrapping the two calls on each page it opens.
-function timeBrowserWork(browser) {
+// Every page a check opens is prepared here, whichever way the check asked the browser for it.
+//
+// Pictures are encoded for speed. A full screen took about 520ms to encode and takes about 160ms this way, and the run takes
+// two thousand of them. The encoder changes no pixel: on a fixed page, twelve full screen pictures taken with the two encoders
+// in an irregular order were identical in every one of 5,184,000 colour values (2026-12-19). A clipped picture is not exactly
+// repeatable in this browser with either encoder, by one step of 255 in about 3% of its values, and that is the same between
+// two encoders as between two pictures from one. A check that asks for an encoding by name still gets what it asks for.
+//
+// Under --timings each page load and each picture is also counted and timed.
+function preparePage(page) {
+  const takePicture = page.screenshot.bind(page);
+  page.screenshot = (options = {}) => takePicture({ optimizeForSpeed: true, ...options });
+  if (!args.has('--timings')) return page;
+  for (const [method, count, ms] of [['goto', 'loads', 'loadMs'], ['screenshot', 'shots', 'shotMs']]) {
+    const original = page[method].bind(page);
+    page[method] = async (...passed) => {
+      const started = Date.now();
+      try {
+        return await original(...passed);
+      } finally {
+        spent[count]++;
+        spent[ms] += Date.now() - started;
+      }
+    };
+  }
+  return page;
+}
+
+function prepareEveryPage(browser) {
   const newPage = browser.newPage.bind(browser);
-  browser.newPage = async (...given) => {
-    const page = await newPage(...given);
-    for (const [method, count, ms] of [['goto', 'loads', 'loadMs'], ['screenshot', 'shots', 'shotMs']]) {
-      const original = page[method].bind(page);
-      page[method] = async (...passed) => {
-        const started = Date.now();
-        try {
-          return await original(...passed);
-        } finally {
-          spent[count]++;
-          spent[ms] += Date.now() - started;
-        }
-      };
-    }
-    return page;
+  browser.newPage = async (...given) => preparePage(await newPage(...given));
+  const createBrowserContext = browser.createBrowserContext.bind(browser);
+  browser.createBrowserContext = async (...given) => {
+    const context = await createBrowserContext(...given);
+    const newContextPage = context.newPage.bind(context);
+    context.newPage = async (...asked) => preparePage(await newContextPage(...asked));
+    return context;
   };
 }
 
@@ -4850,7 +4869,7 @@ async function launchTestBrowser(drawing, extraArgs = []) {
   const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', ...BROWSER_DRAWING[drawing], ...extraArgs] });
   spent.launches++;
   spent.launchMs += Date.now() - started;
-  if (args.has('--timings')) timeBrowserWork(browser);
+  prepareEveryPage(browser);
   return browser;
 }
 
