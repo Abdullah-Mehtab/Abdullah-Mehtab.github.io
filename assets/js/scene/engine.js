@@ -68,16 +68,6 @@ const SCROLL_DAMPING = 0.065;
 const POINTER_DAMPING = 0.04;
 const BASE_FOV = 55;
 const AIM_FOLLOW = 0.62;
-// How far the camera swings away from the sets through the middle of a flight, in world units.
-//
-// Zero, on the owner's repeated verdict. This existed so the flight would clear the set it was
-// leaving rather than passing through its geometry, after a review called two inside-the-rack
-// frames a fault. The owner wants the opposite and has said so from the first pass: "we can
-// literally go INTO the models and see the geometry", and later, of what the swing produces,
-// "it just floats off to the right". Swinging sideways while closing on a set is exactly what
-// makes it leave the frame edgeways instead of being arrived at, measured at 1.15, 4.90 and
-// 2.15 of the way to the frame edge on the first three acts.
-const FLIGHT_SWING = 0;
 // How much of the closing set is still in front of the camera when the chapter ends, in world
 // units. The last station has no next station to fly to, so its approach is worked out from its
 // own depth instead of being a fraction picked by hand.
@@ -177,9 +167,9 @@ function parseColor(value, fallback) {
   }
 }
 
-// Reads the live theme rather than carrying a palette of its own. Eighteen themes are a
-// feature of this site, two of them are light, and a scene with its own fixed colours would
-// quietly opt out of all of that.
+// Reads the live theme rather than carrying a palette of its own. The themes are a feature of
+// this site, some of them are light, and a scene with its own fixed colours would quietly opt
+// out of all of that.
 function readPalette(body, actCount, stage) {
   const style = getComputedStyle(body);
   const token = (name, fallback) => parseColor(style.getPropertyValue(name) || "", fallback);
@@ -190,7 +180,9 @@ function readPalette(body, actCount, stage) {
 
   const hsl = { h: 0, s: 0, l: 0 };
   accent.getHSL(hsl);
-  const lightRoom = deep.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5;
+  const deepHsl = { h: 0, s: 0, l: 0 };
+  deep.getHSL(deepHsl);
+  const lightRoom = deepHsl.l > 0.5;
 
   const accents = [];
   for (let i = 0; i < actCount; i++) {
@@ -217,9 +209,7 @@ function readPalette(body, actCount, stage) {
   // accent's lightness, and with a bright cyan accent that turned the right half of the screen
   // into pale grey fog with the set barely visible in it. Taking the hue and keeping the
   // background's own darkness gives four distinct rooms that are all still night.
-  const deepHsl = { h: 0, s: 0, l: 0 };
-  deep.getHSL(deepHsl);
-  const rooms = accents.map((accent, i) => {
+  const rooms =accents.map((accent, i) => {
     const hue = { h: 0, s: 0, l: 0 };
     accent.getHSL(hue);
     const lift = stage.roomLift[i % stage.roomLift.length] * (lightRoom ? -0.5 : 1);
@@ -778,7 +768,7 @@ function keepNameplatesLegible(stations, camera, probe, plates, narrow, width, h
         plate.box = moved;
         placed.push(moved);
         // Remembered against the unreordered list, so it still means the same slot next frame.
-        plate.node.userData.plateSlot = slots === undefined ? slot : PLATE_SLOTS.findIndex(
+        plate.node.userData.plateSlot = PLATE_SLOTS.findIndex(
           (candidate) => candidate[0] === axis && candidate[1] === step
         );
         settled = true;
@@ -1119,18 +1109,6 @@ export function mountFilm({ canvas, buildStations, stage }) {
   const aimHeights = [];
   const aimZ = [];
 
-  // Slides a set along the track until its nearest face sits REST_GAP in front of where the
-  // camera actually parks in front of it.
-  //
-  // The camera's resting z is the station's own z, plus CAM_BACK, plus whatever the set's mod
-  // asks for at the opening of its act. Only the set knows the second, only the engine knows
-  // the first two, and before this nothing put them together: the result was four different
-  // reading distances, none of them chosen.
-  //
-  // Ambient matter is excluded. Drift and dust extend a long way past the subject in every
-  // direction, and docking to the nearest speck would park the camera in the haze.
-  // Written to be safe to run again: it puts the set back on the track before measuring, so a
-  // resize or a theme change cannot dock a set that is already docked and push it twice.
   // True when this node, or anything it hangs from inside the set, is drift, dust or a label.
   // Marking sits on whichever object the set happened to add, so a group can be ambient while
   // the meshes inside it carry nothing, and checking only the node lets a drift flock 70 units
@@ -1257,6 +1235,9 @@ export function mountFilm({ canvas, buildStations, stage }) {
   // asks for at the opening of its act. Only the set knows the second, only the engine knows
   // the first two, and before this nothing put them together: the result was four different
   // reading distances, none of them chosen.
+  //
+  // Ambient matter is excluded. Drift and dust extend a long way past the subject in every
+  // direction, and docking to the nearest speck would park the camera in the haze.
   //
   // Written to be safe to run again: it puts the set back on the track before measuring, so a
   // resize or a theme change cannot dock a set that is already docked and push it twice.
@@ -1612,7 +1593,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
     // its move the full progress rather than the hold is what keeps it moving through its
     // second half instead of parking. Without this the closing act is a still frame for the
     // last 45% of its scroll.
-    const heldHere = atLast ? (reduced ? 1 : progress) : (reduced ? 1 : held);
+    const heldHere = reduced ? 1 : (atLast ? progress : held);
     const here = stations[index].mod(heldHere, time);
     const next = stations[Math.min(index + 1, last)].mod(0, time);
     const dx = lerp(here.dx, next.dx, blend);
@@ -1625,20 +1606,19 @@ export function mountFilm({ canvas, buildStations, stage }) {
     smoothPointerX = frozen ? pointerX : lerp(smoothPointerX, pointerX, POINTER_DAMPING);
     smoothPointerY = frozen ? pointerY : lerp(smoothPointerY, pointerY, POINTER_DAMPING);
 
-    // The flight swings wide of the set it is leaving instead of going through it.
+    // The flight goes through the set it is leaving, on the owner's repeated verdict: "we can
+    // literally go INTO the models and see the geometry".
     //
     // A dolly track puts every station on one line, so travelling from one to the next means
-    // passing through the geometry of the one behind. Two frames in a review were the inside
-    // of a server rack and the inside of a circuit board for exactly that reason: not a
-    // framing mistake at either station, but the straight line between them.
+    // passing through the geometry of the one behind, and a review called two inside-the-rack
+    // frames a fault for it. Rejected, both ways of going round: lifting the camera over each
+    // set swept the sets down across the copy column, and the edge a set put inside the word
+    // "Detect" went to three times its budget; swinging sideways made the set being closed on
+    // leave the frame edgeways instead of being arrived at ("it just floats off to the right"),
+    // measured at 1.15, 4.90 and 2.15 of the way to the frame edge on the first three acts.
     //
-    // Lifting the camera over each set fixed that and caused a worse fault: the sets sweep
-    // down across the copy column as the camera climbs, and the edge a set put inside the
-    // word "Detect" went to three times its budget. Swinging sideways, away from the side the
-    // sets are on, clears the same geometry and moves everything further from the words
-    // rather than across them.
+    // How far through a flight the camera is, 0 at either end and 1 in the middle.
     const arc = Math.sin(blend * Math.PI);
-    const swing = arc * FLIGHT_SWING;
     // The z this frame, written once because the lateral move has to know it before the camera
     // is placed.
     const camZ = (z) => -along * STATION_GAP + CAM_BACK + z + aspectPullback + intro * 150;
@@ -1688,14 +1668,13 @@ export function mountFilm({ canvas, buildStations, stage }) {
     const ontoSet = closed * onAxis * ((offsets[index] || 0) - dx);
 
     camera.position.set(
-      dx + ontoSet - swing + smoothPointerX * 2.6,
+      dx + ontoSet + smoothPointerX * 2.6,
       eyeY - smoothPointerY * 1.8,
       camZ(dz)
     );
 
     // The look target leads the camera down the track and answers the pointer at more than
     // twice the camera's own swing, which is what makes a still frame feel hand-held.
-    const kick = Math.sin(blend * Math.PI);
     // How much of the set's sideways offset the camera follows. Near 1 the camera looks
     // straight at the set and flies into it; near 0 it stays on the track and the set drifts
     // past the edge. It was 0.18, and "the model moves towards the right side when scrolling
@@ -1750,11 +1729,11 @@ export function mountFilm({ canvas, buildStations, stage }) {
       ? eyeY * 0.5
       : lerp(aimHeights[index] || 0, aimHeights[Math.min(index + 1, last)] || 0, blend);
     lookTarget.set(
-      aimX + (dx + ontoSet) * 0.4 - swing + smoothPointerX * 4,
+      aimX + (dx + ontoSet) * 0.4 + smoothPointerX * 4,
       aimY - smoothPointerY * 2.6,
       camera.position.z - aimDepth
     );
-    let fov = stageOptions.fov + df + kick * 10;
+    let fov = stageOptions.fov + df + arc * 10;
 
     // A set that tours its own subject drives the camera itself while its act is read: it hands back where the camera stands, where it
     // looks and its field of view, in the set's own units, for how far through its hold the reader is. The flight then carries the
@@ -1773,7 +1752,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
       fov = lerp(fov, tourNext.fov, blend);
     }
     camera.lookAt(lookTarget);
-    camera.rotateZ(Math.sin(along * 2.1) * 0.01 + kick * 0.03);
+    camera.rotateZ(Math.sin(along * 2.1) * 0.01 + arc * 0.03);
     camera.fov = fov;
     camera.updateProjectionMatrix();
 

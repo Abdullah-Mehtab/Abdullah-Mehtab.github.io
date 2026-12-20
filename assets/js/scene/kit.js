@@ -2,7 +2,6 @@
 // ABOUTME: Unlit throughout, so a set is defined by its silhouette and its edges rather than by a lighting rig.
 import * as THREE from "../../vendor/three/three.module.min.js";
 
-export const TAU = Math.PI * 2;
 export const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 export const lerp = (a, b, k) => a + (b - a) * k;
 // Smoothstep. Every ease in this engine is this one, so nothing in a set can drift out of
@@ -144,7 +143,7 @@ export function painted(width, height, draw) {
 }
 
 export function panel(texture, worldWidth, worldHeight, opacity) {
-  const mesh = new THREE.Mesh(
+  return new THREE.Mesh(
     new THREE.PlaneGeometry(worldWidth, worldHeight),
     new THREE.MeshBasicMaterial({
       map: texture,
@@ -154,7 +153,6 @@ export function panel(texture, worldWidth, worldHeight, opacity) {
       side: THREE.DoubleSide
     })
   );
-  return mesh;
 }
 
 // Many copies of one shape as two draw calls instead of two per copy: an InstancedMesh for
@@ -176,7 +174,8 @@ export function repeated(geometry, placements, faceColor, lineColor, lineOpacity
     // connector housings of seven sizes were seven meshes and fourteen draw calls before this;
     // they are one shape at seven scales, and the draw calls it frees pay for shapes that are
     // actually different.
-    slot.scale.set(at[6] === undefined ? 1 : at[6], at[7] === undefined ? (at[6] === undefined ? 1 : at[6]) : at[7], at[8] === undefined ? (at[6] === undefined ? 1 : at[6]) : at[8]);
+    const scale = at[6] === undefined ? 1 : at[6];
+    slot.scale.set(scale, at[7] === undefined ? scale : at[7], at[8] === undefined ? scale : at[8]);
     slot.updateMatrix();
     bodies.setMatrixAt(i, slot.matrix);
   });
@@ -232,6 +231,7 @@ export function nameplate(text, sub, accent, deep, worldWidth, fit, subPx = 30, 
   const subWidth = sub ? measure.measureText(sub).width : 0;
   const width = fit ? Math.min(640, Math.ceil(Math.max(titleWidth, subWidth) + 56)) : 640;
   const height = sub ? 150 : 104;
+  const pale = deep.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5;
   const texture = painted(width, height, (g, w, h) => {
     g.clearRect(0, 0, w, h);
 
@@ -247,8 +247,7 @@ export function nameplate(text, sub, accent, deep, worldWidth, fit, subPx = 30, 
     // same plate style in the darkest act. Taking it below the darkest room puts the ink above
     // the floor everywhere instead of only where the room happens to help.
     const plate = deep.clone();
-    const paleGround = deep.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5;
-    plate.offsetHSL(0, 0, paleGround ? 0.1 : -0.06);
+    plate.offsetHSL(0, 0, pale ? 0.1 : -0.06);
     const shade = "#" + plate.getHexString();
     // Fully opaque through the middle where the words are, so the plate is a ground rather than
     // a tint over whatever geometry the label happens to be in front of. At f0 the six per cent
@@ -276,7 +275,6 @@ export function nameplate(text, sub, accent, deep, worldWidth, fit, subPx = 30, 
     //
     // Taken from the ground rather than passed in, so it is right on every theme, the light
     // ones included: light ink on a pale plate is the same fault the other way round.
-    const pale = deep.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5;
     g.fillStyle = pale ? "#0b0f14" : "#f2f7fb";
 
     g.textBaseline = "middle";
@@ -315,7 +313,7 @@ export function nameplate(text, sub, accent, deep, worldWidth, fit, subPx = 30, 
   // fog mixes toward the room's colour with distance, which on a pale room is toward white. Titles measured 1.9 to 2.8:1 in Light
   // mode (checkFilmLabelContrast, 2026-10-30). The dark themes keep both, because they were tuned by eye under them and pass:
   // setting the colour space on every painted texture took the default theme's "$" plate to 3.63:1.
-  if (deep.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5) {
+  if (pale) {
     texture.colorSpace = THREE.SRGBColorSpace;
     plate.material.fog = false;
   }
@@ -408,14 +406,6 @@ export function drift(geometries, count, color, opacity, seed) {
       geometry.attributes.position.needsUpdate = true;
     }
   };
-}
-
-// A travelling pulse along a fixed path. Three of the four sets are about data moving from one
-// box to another, and this is the only thing on screen that says so.
-export function pulse(color, size) {
-  const sprite = glow(color, size, 0.95);
-  sprite.userData.at = 0;
-  return sprite;
 }
 
 export { THREE };

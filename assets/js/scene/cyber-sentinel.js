@@ -29,8 +29,6 @@ if (canvas && canvas.getContext("webgl2", { antialias: true, powerPreference: "h
     import("./cyber-sentinel/03-pipeline.js"),
     import("./cyber-sentinel/04-outputs.js")
   ]).then(([{ mountFilm }, { buildBoard }, { buildLan }, { buildPipeline }, { buildOutputs }]) => {
-    // A per-page audio track attaches here once the sets are settled. Owner decision,
-    // 2026-09-11: sets first, then a track chosen for each page. Nothing is loaded until then.
     const film = mountFilm({
       canvas,
       buildStations: (palette) => [
