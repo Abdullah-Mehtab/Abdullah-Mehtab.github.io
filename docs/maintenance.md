@@ -50,6 +50,10 @@ node tools/check-site.mjs --only=checkDashes,checkThemes
 
 A run with `--only` ends by saying how many checks did not run. It is never a substitute for `npm test`.
 
+To see where a run's time went, add `--timings`. It ends with one line per check: its total, the browsers it started, the pages it loaded, the pictures it took, and what is left for scrolling and waiting.
+
+The browser checks run several at once, each in its own process: one lane for every three processor threads, four at most, so four on a twelve thread machine and one on a four thread machine. `--lanes=1` runs them one at a time, and `--lanes=3` or any other number sets it by hand. The report is the same either way, in the checks' listed order.
+
 Every check carries a fault: one deliberate break of the thing it guards, served to the check in place of the real file, which is never edited. To see that a check can still fail, or after adding one:
 
 ```powershell

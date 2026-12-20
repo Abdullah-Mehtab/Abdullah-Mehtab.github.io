@@ -3,8 +3,9 @@
 
 import { createReadStream, existsSync } from 'node:fs';
 import { access as accessOnDisk, mkdir, readdir as readdirOnDisk, readFile as readFileOnDisk, stat as statOnDisk } from 'node:fs/promises';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
+import { availableParallelism } from 'node:os';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -6152,6 +6153,7 @@ async function checkFilmStageOptions(baseUrl) {
 //   node tools/check-site.mjs --list             prints this list and runs nothing
 //   node tools/check-site.mjs --only=checkDashes,checkThemes
 //   node tools/check-site.mjs --timings                       also prints how long each check took and on what
+//   node tools/check-site.mjs --lanes=1                       one browser check at a time (see lanesToUse for the usual number)
 //
 // --only is for working on one area. It can never stand in for the full run: the last line it
 // prints says how many checks did not run.
@@ -6340,7 +6342,74 @@ async function checkAgainstFault() {
   return [check];
 }
 
+// How many browser checks run at once.
+//
+// The browser checks do not share anything: each starts its own browser and reads its own pages. One after another they take an
+// hour, and for most of it the machine waits on frames and timers: measured on 2026-12-19, one run kept a fifth of one
+// processor thread busy on a twelve thread machine. Four at once finished the same 53 checks in 968 seconds against 3,654, all
+// passing, each lane about 4% slower than it ran alone.
+//
+// So, unless --lanes says otherwise: one lane for every three processor threads, four at most. That is four on the machine those
+// numbers come from and one, which is the run as it always was, on a four thread machine such as GitHub's. Nothing has been
+// measured there, so nothing changes there until it is, by giving --lanes a number in the workflow.
+function lanesToUse() {
+  const asked = [...args].find((arg) => arg.startsWith('--lanes='));
+  if (!asked) return Math.max(1, Math.min(4, Math.floor(availableParallelism() / 3)));
+  const lanes = Number(asked.slice('--lanes='.length));
+  if (!Number.isInteger(lanes) || lanes < 1) {
+    console.error(`--lanes takes a whole number of one or more, and was given "${asked.slice('--lanes='.length)}".`);
+    process.exit(2);
+  }
+  return lanes;
+}
+
+// The line a check run in a lane hands its results back on.
+const LANE_REPORT = '##lane-report ';
+
+// Runs each of these checks in a process of its own, a few at a time, and folds what each found into this run's own warnings,
+// failures and timings, in the order the checks are listed, so the report reads the same however they happened to finish.
+async function runChecksInLanes(checks, lanes, timings) {
+  const reports = new Map();
+  const waiting = [...checks];
+  const runOne = (check) => new Promise((done) => {
+    const name = check.run.name;
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), `--only=${name}`, '--lane-report', ...(args.has('--timings') ? ['--timings'] : [])], { env: process.env });
+    let output = '';
+    let settled = false;
+    const finish = (report) => {
+      if (settled) return;
+      settled = true;
+      reports.set(check, report);
+      done();
+    };
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.stderr.on('data', (chunk) => { output += chunk; });
+    child.on('error', (error) => finish({ warnings: [], timings: [], failures: [`${name} could not be started in a lane, so what it guards was not measured: ${error.message}`] }));
+    child.on('close', (code) => {
+      const line = output.split(/\r?\n/).find((candidate) => candidate.startsWith(LANE_REPORT));
+      let report = null;
+      try {
+        report = line ? JSON.parse(line.slice(LANE_REPORT.length)) : null;
+      } catch {
+        report = null;
+      }
+      // A lane that ends without its report has measured nothing that can be trusted, whatever its exit code says.
+      finish(report || { warnings: [], timings: [], failures: [`${name} ended in its lane with exit code ${code} and no report, so what it guards was not measured: ${output.trim().split(/\r?\n/).slice(-4).join(' | ') || 'it printed nothing'}`] });
+    });
+  });
+  await Promise.all(Array.from({ length: Math.min(lanes, waiting.length) }, async () => {
+    while (waiting.length > 0) await runOne(waiting.shift());
+  }));
+  for (const check of checks) {
+    const report = reports.get(check);
+    warnings.push(...report.warnings);
+    failures.push(...report.failures);
+    timings.push(...report.timings);
+  }
+}
+
 async function main() {
+  const runStarted = Date.now();
   if (args.has('--list')) {
     for (const check of CHECKS) console.log(`${check.run.name}\n    ${check.guarantees}`);
     console.log(`${CHECKS.length} checks.`);
@@ -6359,10 +6428,15 @@ async function main() {
     const named = process.env.CHROME_PATH;
     failures.push(`${named ? `CHROME_PATH names a file that does not exist (${named})` : 'No test browser was found'}, so ${unmeasured} of the ${selected.length} checks asked for could not run and nothing they guard was measured. Set CHROME_PATH to chrome-headless-shell or another Chrome kept for testing, and run again.`);
   }
+  // A check run against a planted fault holds the fault in this process, and a lane is already one check: both run here.
+  const lanes = args.has('--lane-report') || [...args].some((arg) => arg.startsWith('--fault=')) ? 1 : lanesToUse();
+  const browserChecks = haveBrowser ? selected.filter(drivesBrowser) : [];
+  const inLanes = lanes > 1 && browserChecks.length > 1 ? browserChecks : [];
   let site = null;
   const timings = [];
   try {
     for (const check of selected) {
+      if (inLanes.includes(check)) continue;
       if (check.served && drivesBrowser(check) && !haveBrowser) continue;
       if (check.served && !site) site = await startStaticServer();
       // A check that stops with an error has measured nothing, which is a failure of that check and
@@ -6378,12 +6452,18 @@ async function main() {
       }
       timings.push({ name: check.run.name, ms: Date.now() - started, ...Object.fromEntries(Object.keys(spent).map((key) => [key, spent[key] - before[key]])) });
     }
+    if (inLanes.length > 0) await runChecksInLanes(inLanes, lanes, timings);
     if (args.has('--screenshots') && haveBrowser) {
       if (!site) site = await startStaticServer();
       await captureScreenshots(site.baseUrl);
     }
   } finally {
     if (site) await new Promise((resolveClose) => site.server.close(resolveClose));
+  }
+
+  if (args.has('--lane-report')) {
+    console.log(LANE_REPORT + JSON.stringify({ warnings, failures, timings }));
+    process.exit(failures.length > 0 ? 1 : 0);
   }
 
   for (const warning of warnings) {
@@ -6401,6 +6481,7 @@ async function main() {
       console.log(`${row.name.padEnd(34)}${seconds(row.ms).padStart(8)}${((row.ms / Math.max(1, total)) * 100).toFixed(1).padStart(6)}%${String(row.launches).padStart(10)}${seconds(row.launchMs).padStart(8)}${String(row.loads).padStart(7)}${seconds(row.loadMs).padStart(8)}${seconds(row.sceneWaitMs).padStart(8)}${String(row.shots).padStart(7)}${seconds(row.shotMs).padStart(8)}${seconds(rest).padStart(8)}`);
     }
     console.log(`${'all checks'.padEnd(34)}${seconds(total).padStart(8)}`);
+    console.log(`${`on the clock, ${inLanes.length > 0 ? `${lanes} at once` : 'one at a time'}`.padEnd(34)}${seconds(Date.now() - runStarted).padStart(8)}`);
   }
 
   if (failures.length > 0) {
