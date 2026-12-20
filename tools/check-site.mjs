@@ -409,17 +409,46 @@ async function checkNoChapterWordInCopy() {
     });
 
   for (const file of files) {
-    const content = await readFile(file, 'utf8');
-    const markup = content
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
-    const seen = [];
-    for (const match of markup.matchAll(/\b(?:aria-label|alt|title)="([^"]*)"/gi)) seen.push(match[1]);
-    for (const text of markup.replace(/<[^>]*>/g, '\n').split(/\r?\n/)) seen.push(text);
-    const hit = seen.find((text) => /\bchapters?\b/i.test(text));
+    const hit = readerVisibleText(await readFile(file, 'utf8')).find((text) => /\bchapters?\b/i.test(text));
     if (hit) {
       failures.push(
         `${toDisplayPath(file)} shows the word "chapter" to a reader: "${hit.trim().slice(0, 80)}". Name the project, not the repository's word for it.`
+      );
+    }
+  }
+}
+
+// What a reader of an HTML file can see or have read out: the text between tags, and the alt,
+// title and aria-label attributes. Comments, scripts and styles are left out.
+function readerVisibleText(html) {
+  const markup = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
+  const seen = [];
+  for (const match of markup.matchAll(/\b(?:aria-label|alt|title)="([^"]*)"/gi)) seen.push(match[1]);
+  for (const text of markup.replace(/<[^>]*>/g, '\n').split(/\r?\n/)) seen.push(text);
+  return seen;
+}
+
+// The filler and marketing words the project's writing rules ban: they are what machine-written
+// copy reaches for, and a recruiter reading the page notices. Only the HTML a reader sees is
+// checked, as for the word "chapter" above; text a script writes into the page is not.
+const FILLER_WORDS = /\b(?:delv(?:e|es|ed|ing)|leverag(?:e|es|ed|ing)|seamless(?:ly)?|robust(?:ly|ness)?|tapestr(?:y|ies)|underscor(?:e|es|ed|ing)|foster(?:s|ed|ing)?|pivotal|realms?|it is important to note|fast-paced)\b/i;
+
+async function checkFillerWords() {
+  const files = (await walkFiles(repoRoot))
+    .filter((file) => extname(file).toLowerCase() === '.html')
+    .filter((file) => {
+      const shown = toDisplayPath(file);
+      return !shown.startsWith('classic/') && !shown.startsWith('play/');
+    });
+
+  for (const file of files) {
+    for (const text of readerVisibleText(await readFile(file, 'utf8'))) {
+      const word = text.match(FILLER_WORDS)?.[0];
+      if (!word) continue;
+      failures.push(
+        `${toDisplayPath(file)} uses the filler word "${word}": "${text.trim().slice(0, 80)}". Say the same thing with a plain word.`
       );
     }
   }
@@ -6175,6 +6204,8 @@ const CHECKS = [
     fault: { breaks: 'an em dash in the home page title', file: 'index.html', find: '</title>', replace: ' \u2014 planted</title>', says: 'uses an em-dash' } },
   { run: checkNoChapterWordInCopy, guarantees: "No page's visible text, alt, title or aria-label shows a reader the word 'chapter'.",
     fault: { breaks: 'the home page title shows the word chapter', file: 'index.html', find: '</title>', replace: ' chapter</title>', says: 'index.html shows the word "chapter" to a reader' } },
+  { run: checkFillerWords, guarantees: "No page's visible text, alt, title or aria-label uses a banned filler word such as delve, leverage or seamless.",
+    fault: { breaks: 'the home page title leverages something', file: 'index.html', find: '</title>', replace: ' leveraging synergy</title>', says: 'index.html uses the filler word "leveraging"' } },
   { run: checkPresentDates, guarantees: "Only index.html and cv.html carry a date range ending in Present, once each, and the two read the same.",
     fault: { breaks: 'the projects page dates something as ongoing', file: 'projects.html', find: '</main>', replace: '<p>2024 to Present</p></main>', says: 'dates something as ongoing' } },
   { run: checkFilmPagesListed, guarantees: "Every film page is reachable from projects.html, the sitemap and the protected list; each featured project shows picture, dates and link.",
