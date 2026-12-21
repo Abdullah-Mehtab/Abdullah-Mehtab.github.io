@@ -29,7 +29,7 @@ import puppeteer from 'puppeteer-core';
 import { parseAst } from 'vite';
 import { readIslandSources } from '../play-assets/tools/check-island-sources.mjs';
 import { worldZones } from '../play-src/src/world/worldData.js';
-import { protectedStopIds, protectedLinks, protectedAchievementIds, achievementStorageKey } from './play-protected.mjs';
+import { protectedStopIds, protectedLinks, protectedAchievementIds, achievementsEarnedAtStop, achievementStorageKey } from './play-protected.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const toolsRoot = resolve(repoRoot, '.claude-tools');
@@ -123,6 +123,7 @@ const FAULTS = {
   'stop-removed': { rule: 'protected-stop-present', words: 'The game is missing protected stop ids', when: 'before-stops' },
   'cv-link-removed': { rule: 'protected-link-offered', words: 'The stop panels are missing protected links', when: 'before-stops' },
   'achievement-renamed': { rule: 'protected-achievement-defined', words: 'The game is missing protected achievement definitions', when: 'before-stops' },
+  'merged-achievements-dropped': { rule: 'merged-place-achievement-earned', words: 'A place merged into that stop', when: 'before-stops' },
   'achievements-not-saved': { rule: 'achievements-survive-reload', words: 'The game did not save', when: 'before-driving' },
   'card-never-shows': { rule: 'arrival-card-shown', words: 'The arrival card did not show the stop and its links', when: 'before-arrivals' },
   'arrival-halts-car': { rule: 'arrival-keeps-driving', words: 'The car lost speed on arrival', when: 'before-arrivals' },
@@ -720,6 +721,13 @@ function judgeProtected(result, reload) {
   if (!defined.size || missingDefinitions.length) {
     const problem = defined.size ? 'The game is missing protected achievement definitions' : 'The game has no achievement definitions';
     fail('protected-achievement-defined', `${problem}. Restore these achievement ids: ${missingDefinitions.join(', ')}. ${ownerDecision}`);
+  }
+
+  // Every stop was opened, so every achievement of a place merged into a stop must have been earned.
+  const earnedAtStops = new Set(result.achievements.unlocked);
+  for (const [stop, ids] of Object.entries(achievementsEarnedAtStop)) {
+    const missed = ids.filter((id) => !earnedAtStops.has(id));
+    if (missed.length) fail('merged-place-achievement-earned', `Opening the stop ${stop} did not earn ${missed.join(', ')}. A place merged into that stop left the achievement behind, and nothing else awards it. ${ownerDecision}`);
   }
 
   // Check the second visit independently of the save. A failed load cannot stand in for an empty set.
@@ -2320,6 +2328,7 @@ function installProbe() {
       const definition = game.ui.achievements.definitions.find((item) => item.id === 'cv_vault');
       definition.id = 'FAULT_renamed';
     }
+    if (name === 'merged-achievements-dropped') for (const zone of world.zones) delete zone.alsoEarns;
     if (name === 'achievements-not-saved') game.ui.achievements.save = () => {};
     // The game shows words it kept from an earlier load, where the page has moved on.
     if (name === 'stale-stop-text') game.content.blocks.education = [{ heading: null, lines: ['Bachelor of an earlier year.'] }];

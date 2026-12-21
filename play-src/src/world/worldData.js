@@ -102,6 +102,8 @@ export const worldZones = [
     radius: 10,
     color: '#68d8ff',
     achievement: 'security_lab',
+    // The Cyber Sentinel tower was merged into this stop, so opening it earns that place's achievement too.
+    alsoEarns: ['security_scan', 'cyber_sentinel'],
     actions: [
       { label: 'Cyber Sentinel', href: '../cyber-sentinel.html' },
       { label: 'Kali Box', href: '../kali/' },
@@ -115,6 +117,8 @@ export const worldZones = [
     radius: 10,
     color: '#ffcc66',
     achievement: 'projects_foundry',
+    // Behind The Build was merged into this stop.
+    alsoEarns: ['behind_build'],
     projectGallery: true,
     actions: [
       { label: 'Projects page', href: '../projects.html' },
@@ -128,6 +132,8 @@ export const worldZones = [
     radius: 10,
     color: '#b6a0ff',
     achievement: 'career_office',
+    // The CV Vault and the Skills Terminal were merged into this stop.
+    alsoEarns: ['cv_vault', 'skills_terminal'],
     actions: [
       { label: 'CV page', href: '../cv.html' },
       { label: 'Master CV (PDF)', href: '../Abdullah-Mehtab-Master-CV.pdf' },

@@ -36,8 +36,11 @@ export class Achievements {
 
   visitZone(zone) {
     if (!zone?.achievement) return;
-    this.zoneUnlocks.add(zone.achievement);
-    this.unlock(zone.achievement);
+    // A stop that took over other places earns their achievements too, so none is left with no way to earn it.
+    for (const id of [zone.achievement, ...(zone.alsoEarns || [])]) {
+      this.zoneUnlocks.add(id);
+      this.unlock(id);
+    }
     const zoneAchievements = this.definitions
       .map((item) => item.id)
       .filter((id) => !['boost', 'jump', 'potato_summon', 'distance_1km', 'all_zones'].includes(id));

@@ -58,5 +58,13 @@ export const protectedAchievementIds = [
   'all_zones'
 ];
 
+// Places the owner merged into a stop (docs/play/PLAN.md section 25) keep their achievements: opening the stop
+// earns them. Without this an achievement stays on the list with no way to earn it, and Full Tour with it.
+export const achievementsEarnedAtStop = {
+  security: ['security_scan', 'cyber_sentinel'],
+  projects: ['behind_build'],
+  career: ['cv_vault', 'skills_terminal']
+};
+
 // CLAUDE.md protects localStorage achievements: visitors' progress is saved under this key.
 export const achievementStorageKey = 'portfolio-drive-achievements';

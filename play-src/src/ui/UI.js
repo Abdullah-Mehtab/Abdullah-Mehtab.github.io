@@ -126,7 +126,6 @@ export class UI {
   openZone(zone) {
     this.audio.click();
     this.achievements.visitZone(zone);
-    if (zone.id === 'security') this.achievements.unlock('security_scan');
     this.game.recordZoneVisit(zone);
     if (zone.startsCircuit) {
       this.game.startCircuit();
