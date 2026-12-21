@@ -813,10 +813,10 @@ html:has(body[data-motion="off"]) {
 }
 
 body.portfolio-v2 {
-  /* animations.css draws the truck scene's mountain and hill with these. That file is shared
-     byte-for-byte with classic/, which defines them in common.css; root pages do not load
-     common.css, so without these the variables are undefined, the box-shadow is dropped as
-     invalid, and the scenery silently disappears with no error anywhere.
+  /* animations.css draws the truck scene's mountain and hill with these. classic/ defines them
+     in its common.css; root pages do not load common.css, so without these the variables are
+     undefined, the box-shadow is dropped as invalid, and the scenery silently disappears with
+     no error anywhere.
 
      Declared here rather than on :root on purpose: --cyan is themed on body[data-theme], and an
      alias declared at :root resolves against the base value, freezing the scenery on one colour
@@ -2532,7 +2532,6 @@ body[data-motion="calm"] .cursor-effects {
 
 body[data-motion="calm"] .theme-layer,
 body[data-motion="calm"] .hero::after,
-body[data-motion="calm"] .profile-chip,
 body[data-motion="calm"] .lite-video::before {
   animation-play-state: paused;
 }
@@ -2761,41 +2760,6 @@ main h2::before {
   animation: orbitSpin 14s linear infinite;
 }
 
-.orbit-chip {
-  position: absolute;
-  z-index: 3;
-  display: inline-flex;
-  min-height: 30px;
-  align-items: center;
-  padding: 0 10px;
-  border: 1px solid rgba(var(--hairline-rgb), 0.22);
-  border-radius: var(--radius-pill);
-  background: rgba(7, 17, 28, 0.68);
-  color: var(--text);
-  font-size: 0.78rem;
-  font-weight: 900;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(10px);
-}
-
-.chip-one {
-  left: 8%;
-  top: 18%;
-  animation: chipFloat 4.8s ease-in-out infinite;
-}
-
-.chip-two {
-  right: 7%;
-  top: 36%;
-  animation: chipFloat 5.4s ease-in-out 0.35s infinite;
-}
-
-.chip-three {
-  left: 14%;
-  bottom: 16%;
-  animation: chipFloat 5.8s ease-in-out 0.7s infinite;
-}
-
 .proof-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -2984,10 +2948,6 @@ main h2::before {
   gap: 18px;
 }
 
-.grid.two {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .grid.three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -3054,7 +3014,6 @@ main h2::before {
 
 .panel,
 .work-card,
-.lab-card,
 .comment-shell,
 .timeline-item,
 .todo-column {
@@ -3067,7 +3026,6 @@ main h2::before {
 
 .panel,
 .work-card,
-.lab-card,
 .comment-shell,
 .todo-column {
   padding: 22px;
@@ -3091,7 +3049,6 @@ main h2::before {
 
 .panel h3,
 .work-card h3,
-.lab-card h3,
 .timeline-item h3,
 .todo-column h3 {
   margin: 0 0 10px;
@@ -3100,7 +3057,6 @@ main h2::before {
 
 .panel p,
 .work-card p,
-.lab-card p,
 .timeline-item p,
 .todo-column li {
   color: var(--muted);
@@ -3128,11 +3084,6 @@ main h2::before {
 .tag.accent {
   border-color: rgba(var(--glow-gold-rgb), 0.38);
   color: var(--amber);
-}
-
-.timeline {
-  display: grid;
-  gap: 14px;
 }
 
 .timeline-item {
@@ -3542,8 +3493,7 @@ main h2::before {
   background: var(--bg-soft);
 }
 
-.work-card > img,
-.work-media iframe {
+.work-card > img {
   border: 0;
   object-fit: cover;
 }
@@ -3557,12 +3507,6 @@ main h2::before {
   display: grid;
   place-items: center;
   overflow: hidden;
-}
-
-.work-media iframe {
-  width: 100%;
-  height: 100%;
-  display: block;
 }
 
 .lite-video {
@@ -3629,8 +3573,7 @@ main h2::before {
 /*
   A screen, not a play triangle. The button opens a video in a window of its own, and on the
   Cyber Sentinel page a play triangle already means "run the film". The screen is a box with a
-  stand under it, drawn in the theme's cyan: the triangle it replaces was painted in an
-  --accent that no stylesheet defines, so it was not drawn at all.
+  stand under it, drawn in the theme's cyan.
 */
 .video-play-icon {
   position: relative;
@@ -3799,13 +3742,6 @@ html:has(.video-dialog[open]) {
   padding: 96px 0 54px;
 }
 
-.case-hero-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 0.95fr) minmax(340px, 0.8fr);
-  gap: 34px;
-  align-items: center;
-}
-
 .case-hero h1 {
   margin: 14px 0 18px;
   max-width: 860px;
@@ -3817,9 +3753,6 @@ html:has(.video-dialog[open]) {
 .case-video {
   width: 100%;
   aspect-ratio: 16 / 9;
-}
-
-.case-video {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -3831,12 +3764,6 @@ html:has(.video-dialog[open]) {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
-}
-
-.case-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
 }
 
 .case-panel,
@@ -4157,8 +4084,7 @@ html:has(.video-dialog[open]) {
   margin-top: 24px;
 }
 
-.work-card .comment-shell,
-.lab-card .comment-shell {
+.work-card .comment-shell {
   border: 0;
   background: transparent;
   padding: 0;
@@ -4683,27 +4609,20 @@ body[data-cursor="reticle"] .cursor-reticle {
   text-transform: uppercase;
 }
 
-.footer-section a,
-.footer-links a {
+.footer-section a {
   color: var(--muted);
   text-decoration: none;
   width: max-content;
   max-width: 100%;
 }
 
-.footer-section a:hover,
-.footer-links a:hover {
+.footer-section a:hover {
   color: var(--text);
   text-decoration: none;
 }
 
 .footer-note {
   color: var(--muted);
-}
-
-.legacy-link {
-  color: var(--amber);
-  font-weight: 900;
 }
 
 /* Every page puts the nav, five links and the style controls before the content, so without
@@ -5068,7 +4987,8 @@ body[data-cursor="reticle"] .cursor-reticle {
   }
 }
 
-/* A band of light crosses the page in a few seconds, then the page rests (Ember, Cassie). */
+/* A band of light crosses the page in a few seconds, then the page rests (Ember, Cassie,
+   Light mode). */
 @keyframes lightSweep {
   0%,
   55% {
@@ -5170,7 +5090,6 @@ body[data-cursor="reticle"] .cursor-reticle {
   }
 }
 
-/* A firefly left behind by the cursor: it drifts off, blinking twice before it goes out. */
 @keyframes cursorPawFade {
   0%,
   40% {
@@ -5209,6 +5128,7 @@ body[data-cursor="reticle"] .cursor-reticle {
   }
 }
 
+/* A firefly left behind by the cursor: it drifts off, blinking twice before it goes out. */
 @keyframes cursorFirefly {
   0% {
     opacity: 0;
@@ -5327,17 +5247,6 @@ body[data-cursor="reticle"] .cursor-reticle {
   }
 }
 
-@keyframes chipFloat {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 24px);
-  }
-
-  50% {
-    transform: translate3d(0, -10px, 34px);
-  }
-}
-
 @media (max-width: 920px) {
   .nav-links {
     display: none;
@@ -5353,15 +5262,12 @@ body[data-cursor="reticle"] .cursor-reticle {
   }
 
   .hero-grid,
-  .case-hero-grid,
-  .grid.two,
   .grid.three,
   .stats-grid,
   .proof-lanes,
   .skills-grid,
   .services-grid,
   .case-metrics,
-  .case-grid,
   .case-flow,
   .cv-paper-head,
   .cv-highlight-strip,
