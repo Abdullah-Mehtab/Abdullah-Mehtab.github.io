@@ -109,7 +109,7 @@ function toDisplayPath(filePath) {
 
 function isInsideRepo(filePath) {
   const rel = relative(repoRoot, filePath);
-  return rel === '' || (!rel.startsWith('..') && !resolve(filePath).startsWith('..'));
+  return rel === '' || !rel.startsWith('..');
 }
 
 // The fault planted for this run, or null on every ordinary run. --prove runs one check against a
@@ -250,14 +250,14 @@ function extractReferences(content, filePath) {
   if (extension === '.html') {
     const attrPattern = /\b(?:href|src|poster|action)=["']([^"']+)["']/gi;
     for (const match of content.matchAll(attrPattern)) {
-      references.push({ value: match[1], source: match[0] });
+      references.push({ value: match[1] });
     }
 
     const srcsetPattern = /\bsrcset=["']([^"']+)["']/gi;
     for (const match of content.matchAll(srcsetPattern)) {
       for (const candidate of match[1].split(',')) {
         const value = candidate.trim().split(/\s+/)[0];
-        if (value) references.push({ value, source: 'srcset' });
+        if (value) references.push({ value });
       }
     }
   }
@@ -265,14 +265,14 @@ function extractReferences(content, filePath) {
   if (extension === '.css') {
     const urlPattern = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
     for (const match of content.matchAll(urlPattern)) {
-      references.push({ value: match[2], source: match[0] });
+      references.push({ value: match[2] });
     }
   }
 
   if (extension === '.xml' || extension === '.txt') {
     const urlPattern = /https?:\/\/[^\s<>"']+/gi;
     for (const match of content.matchAll(urlPattern)) {
-      references.push({ value: match[0], source: 'absolute-url' });
+      references.push({ value: match[0] });
     }
   }
 
@@ -831,12 +831,13 @@ async function checkFilmCopyClearOfHeldSet(baseUrl) {
             for (const el of document.body.children) {
               if (el.tagName === 'SCRIPT') continue;
               const isCanvas = el.tagName === 'CANVAS' || el.querySelector('canvas');
-              if (what === 'restore') el.style.visibility = el.dataset.heldVisibility || '';
-              else {
+              if (what === 'restore') {
+                el.style.visibility = el.dataset.heldVisibility || '';
+                delete el.dataset.heldVisibility;
+              } else {
                 if (el.dataset.heldVisibility === undefined) el.dataset.heldVisibility = el.style.visibility;
                 el.style.visibility = isCanvas ? '' : 'hidden';
               }
-              if (what === 'restore') delete el.dataset.heldVisibility;
             }
             if (what !== 'restore') window.chapterFilm.render();
           }, [band.act - 1, mode]);
@@ -1307,7 +1308,7 @@ async function checkThemeContrast(baseUrl) {
                 const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim().length;
                 return own >= el.textContent.trim().length * 0.6;
               }).filter((el) => step === 0 || step === 800 || !el.closest('.site-header')).slice(0, 40);
-              return seen.map((el, i) => {
+              return seen.map((el) => {
                 el.setAttribute('data-contrast-probe', '');
                 const r = el.getBoundingClientRect();
                 const cs = getComputedStyle(el);
@@ -1545,7 +1546,7 @@ async function checkFocusRing(browser, baseUrl) {
       await page.goto(`${baseUrl}/${pageName}`, { waitUntil: 'load', timeout: 60000 });
     await page.addStyleTag({ content: "html { scroll-behavior: auto !important; } *, *::before, *::after { animation: none !important; transition: none !important; }" });
     await page.evaluate(() => document.fonts.ready);
-    const counts = { top: 0, scrolled: 0, page: 0 };
+    const counts = { top: 0, page: 0 };
     for (let presses = 0; presses < 18; presses++) {
       await page.keyboard.press("Tab");
       await new Promise((r) => setTimeout(r, 60));
@@ -1564,7 +1565,7 @@ async function checkFocusRing(browser, baseUrl) {
       const scrolledState = await page.evaluate(() => document.querySelector(".site-header").classList.contains("is-scrolled"));
       if (!scrolledState) failures.push(`${theme}: the header did not take its scrolled state at 400px, so that state was not measured.`);
       const after = await measureFocusRing(page);
-      counts.scrolled++; judge(theme, "header after scrolling", after);
+      judge(theme, "header after scrolling", after);
       await page.evaluate((top0) => { window.scrollTo(0, top0); window.dispatchEvent(new Event("scroll")); }, y);
     }
     if (counts.top < 5 || counts.page < 5) failures.push(`${theme}: measured ${counts.top} header controls and ${counts.page} page controls, too few to vouch for it.`);
@@ -1953,8 +1954,7 @@ async function checkFilmFrameFit(baseUrl) {
                 continue;
               }
               refusedScripts = 0;
-            }
-            if (state.live) {
+            } else {
               try {
                 await page.waitForFunction(() => document.body.classList.contains('scene-live'), { timeout: 30000 });
               } catch (error) {
@@ -2286,7 +2286,6 @@ async function checkFilmClosingSet(baseUrl) {
         continue;
       }
       await page.evaluate((to) => window.scrollTo(0, to), end);
-      // Until the frozen scene has stopped changing, by watching it: see settleFrozenFilm.
       await settleFrozenFilm(page);
       const shot = await page.evaluate(() => {
         const film = window.chapterFilm;
@@ -2492,7 +2491,6 @@ async function checkFilmSetFraming(baseUrl) {
         let opened = null;
         for (const depth of FRAMING_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
-          // Until the frozen scene has stopped changing, by watching it: see settleFrozenFilm.
           await settleFrozenFilm(page);
           // The film has to be held still before anything is hidden. Its loop writes each
           // station group's visibility every frame and each set's update writes visibility on
@@ -2796,7 +2794,7 @@ async function checkFilmSequenceWiring(baseUrl) {
             const total = node.geometry && node.geometry.attributes.position
               ? node.geometry.attributes.position.count : 0;
             const range = node.geometry ? node.geometry.drawRange.count : Infinity;
-            const shownPoints = Math.min(total, range === Infinity ? total : range);
+            const shownPoints = Math.min(total, range);
             const stride = node.userData.stride || total || 1;
             const joins = node.userData.joins || [];
             // A drawn run of wiring that reaches a node which is not itself drawn. This is the
@@ -2998,13 +2996,12 @@ async function checkFilmTrafficPaths(baseUrl) {
               } else {
                 const pos = mover.geometry.attributes.position;
                 const range = mover.geometry.drawRange.count;
-                const n = Math.min(pos.count, range === Infinity ? pos.count : range);
+                const n = Math.min(pos.count, range);
                 for (let q = 0; q < n; q++) push(`${mi}:${q}`, apply(e, pos.getX(q), pos.getY(q), pos.getZ(q)));
               }
             }
           }
 
-          let beads = 0;
           let samples = 0;
           let through = 0;
           for (const path of tracks.values()) {
@@ -3024,7 +3021,6 @@ async function checkFilmTrafficPaths(baseUrl) {
               if (d > span) { span = d; b = p; }
             }
             if (span < moves) continue;
-            beads++;
             const ends = new Set();
             boxes.forEach((box, k) => { if (holds(box, a) || holds(box, b)) ends.add(k); });
             for (const p of path) {
@@ -3032,7 +3028,7 @@ async function checkFilmTrafficPaths(baseUrl) {
               if (boxes.some((box, k) => !ends.has(k) && holds(box, p))) through++;
             }
           }
-          return { beads, samples, through };
+          return { samples, through };
         }, [index, TRAFFIC_MOVES, TRAFFIC_FRAMES]);
 
         if (reading.samples === 0) continue;
@@ -3353,7 +3349,6 @@ async function checkFilmNameplates(baseUrl) {
       for (const band of bands) {
         for (const depth of PLATE_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
-          // Until the frozen scene has stopped changing, by watching it: see settleFrozenFilm.
           await settleFrozenFilm(page);
           // Where the page's own words are this frame, in the same pixels, so a plate landing on
           // a line of copy is caught rather than assumed away.
@@ -4384,12 +4379,11 @@ async function checkFilmPlayControl(baseUrl) {
         const el = document.querySelector('.film-play');
         el.focus();
         await new Promise((done) => setTimeout(done, 200));
-        const at = window.scrollY;
         (document.activeElement || el).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
         await new Promise((done) => setTimeout(done, 700));
         const after = window.scrollY;
         await new Promise((done) => setTimeout(done, 700));
-        return { still: Math.round(window.scrollY - after), at: Math.round(at), focused: document.activeElement === el };
+        return { still: Math.round(window.scrollY - after), focused: document.activeElement === el };
       });
       if (!gaveWay.focused) {
         failures.push(`${route} play control cannot take keyboard focus, so whether a key stops the film could not be measured.`);
@@ -5028,7 +5022,6 @@ async function checkFilmTextClear(baseUrl) {
         span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
       })));
 
-      const settle = () => settleFrozenFilm(page);
       const holds = await page.evaluate(() => window.chapterFilm.stations.map((s) => (typeof s.hold === 'number' ? s.hold : null)));
       let lines = 0;
       let worst = null;
@@ -5041,7 +5034,7 @@ async function checkFilmTextClear(baseUrl) {
         }
         for (const depth of depths) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
-          await settle();
+          await settleFrozenFilm(page);
           // One box per rendered line, tight to the glyphs. A block box runs the full width of
           // its column however short the words are, and would count empty room as text.
           const boxes = await page.evaluate(() => {
@@ -6505,7 +6498,7 @@ async function main() {
   try {
     for (const check of selected) {
       if (inLanes.includes(check)) continue;
-      if (check.served && drivesBrowser(check) && !haveBrowser) continue;
+      if (drivesBrowser(check) && !haveBrowser) continue;
       if (check.served && !site) site = await startStaticServer();
       // A check that stops with an error has measured nothing, which is a failure of that check and
       // is said as one. It used to end the whole run: on GitHub's machine on 2026-12-17 one wait in
