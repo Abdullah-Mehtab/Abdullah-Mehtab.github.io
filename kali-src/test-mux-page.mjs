@@ -10,6 +10,8 @@ const sandbox = { module: { exports: {} }, TextEncoder, TextDecoder, setTimeout,
 vm.runInNewContext(readFileSync(resolve(here, "../kali/mux.js"), "utf8"), sandbox);
 const { TerminalMux, TYPE, check, crc32 } = sandbox.module.exports;
 
+const text = (bytes) => new TextDecoder().decode(new Uint8Array(bytes));
+
 let failures = 0;
 const ok = (label, pass) => {
   console.log(`${pass ? "ok  " : "FAIL"} ${label}`);
@@ -58,7 +60,7 @@ ok("0xA5 bytes inside output, over several frames, arrive intact", JSON.stringif
 got[5] = [];
 emu.emit([0x00, 0xa5, 2, 5, 0xff, 0xff, 0x00, 0x11, 0xa5, 0xa5]);
 emu.emit(frame(TYPE.DATA, 5, "after junk"));
-ok("junk with false markers does not swallow the next frame", new TextDecoder().decode(new Uint8Array(got[5])) === "after junk");
+ok("junk with false markers does not swallow the next frame", text(got[5]) === "after junk");
 
 // A half frame (as left by a machine saved mid-frame) is dropped after a second of silence the guest lived through.
 got[6] = [];
@@ -66,7 +68,7 @@ emu.emit(frame(TYPE.DATA, 6, "lost").slice(0, 8));
 clock += 1500;
 instructions += 50000000;
 emu.emit(frame(TYPE.DATA, 6, "kept"));
-ok("a stale half frame is dropped, the next frame arrives", new TextDecoder().decode(new Uint8Array(got[6])) === "kept");
+ok("a stale half frame is dropped, the next frame arrives", text(got[6]) === "kept");
 
 // A pause of the page's own thread pauses the guest too: the frame in flight is not stale and must survive it.
 got[7] = [];
@@ -75,7 +77,7 @@ emu.emit(paused.slice(0, 9));
 clock += 5000;
 instructions += 1000;
 emu.emit(paused.slice(9));
-ok("a frame split by a pause of the page (guest paused too) arrives whole", new TextDecoder().decode(new Uint8Array(got[7])) === "whole after a pause");
+ok("a frame split by a pause of the page (guest paused too) arrives whole", text(got[7]) === "whole after a pause");
 
 // A save of 300 KB goes as WRITE frames of at most 2048 bytes, no more than 8 ahead of the box's acknowledgements,
 // then one WRITE_END carrying the length and CRC-32 of everything sent, all with the same id.
@@ -104,7 +106,7 @@ ok("WRITE_END goes once, after the last acknowledgement, with the same id", end.
 ok("the frames rebuild the file exactly", joined.length === headLength + big.length
   && joined.slice(headLength).every((b, i) => b === big[i]));
 ok("WRITE_END carries the length and CRC-32 of what was sent",
-  new TextDecoder().decode(new Uint8Array(end[0].payload)) === `${joined.length} ${crc32(new Uint8Array(joined)).toString(16)}`);
+  text(end[0].payload) === `${joined.length} ${crc32(new Uint8Array(joined)).toString(16)}`);
 ok("the CRC-32 gives the standard check value", crc32(new TextEncoder().encode("123456789")) === 0xcbf43926);
 emu.emit(frame(TYPE.WROTE, end[0].id, ""));
 ok("the box's empty answer resolves the save as success", (await answer) === "");
@@ -115,8 +117,8 @@ const rootSave = mux.writeFile("/etc/hosts", new TextEncoder().encode("127.0.0.1
 const rootId = parseSent(emu.sent)[0].id;
 emu.emit(frame(TYPE.WRITE_ACK, rootId, ""));
 const rootEnd = parseSent(emu.sent).find((f) => f.type === TYPE.WRITE_END);
-ok("a root editor's save ends with \"root\", a kali one does not", new TextDecoder().decode(new Uint8Array(rootEnd.payload)).endsWith(" root")
-  && !new TextDecoder().decode(new Uint8Array(end[0].payload)).includes("root"));
+ok("a root editor's save ends with \"root\", a kali one does not", text(rootEnd.payload).endsWith(" root")
+  && !text(end[0].payload).includes("root"));
 emu.emit(frame(TYPE.WROTE, rootId, ""));
 await rootSave;
 
@@ -145,7 +147,7 @@ ok("the box's polkit request, retry and done reach the page", JSON.stringify(ask
 emu.sent.length = 0;
 mux.polkitAnswer(7, "kali\npass");
 mux.polkitAnswer(8, null);
-const answers = parseSent(emu.sent).map((f) => [f.type, f.id, new TextDecoder().decode(new Uint8Array(f.payload))]);
+const answers = parseSent(emu.sent).map((f) => [f.type, f.id, text(f.payload)]);
 ok("a password goes back whole, newlines included, and a cancel is a word of its own",
   JSON.stringify(answers) === JSON.stringify([[TYPE.POLKIT_ANSWER, 7, "password\nkali\npass"], [TYPE.POLKIT_ANSWER, 8, "cancel"]]));
 
@@ -158,7 +160,6 @@ ok("refresh sends REFRESH and resolves true on the box's answer", refreshFrame.t
 ok("refresh with no answer resolves false", (await mux.refresh(50)) === false);
 
 // The network card's link: the box's answer is passed on, empty for done or its reason, and silence is a failure.
-const text = (bytes) => new TextDecoder().decode(new Uint8Array(bytes));
 emu.sent.length = 0;
 const down = mux.setLink(false, 1000);
 const downFrame = parseSent(emu.sent)[0];

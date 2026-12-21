@@ -310,7 +310,7 @@ check("checksum: the RFC 1071 example header", checksum(new Uint8Array([0x45, 0,
 }
 
 {
-  const h = { delivered: [], heard: [] };
+  const h = { heard: [] };
   const adapter = { router_ip: new Uint8Array(GATEWAY), router_mac: ROUTER_MAC, send() {}, receive(f) { h.heard.push(f); }, fetch() {} };
   attach(adapter);
   fetchAnswer = "resolve";
