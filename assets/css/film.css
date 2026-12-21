@@ -18,7 +18,7 @@
 
   Stacking contract, because this page shares a stylesheet with the site chrome. Owned by
   portfolio-v2.css: header 30, style panel 40, skip link 45, cursor canvas 999. Owned here:
-  stage 0, act numeral 0 within its pin, document content 2, chapter chrome 25. Nothing here
+  stage 0, document content 2, chapter chrome 25. Nothing here
   goes above 25, so the header, the style panel and the cursor trail all stay on top.
 */
 
@@ -94,7 +94,6 @@
   */
   --t-h2-wide: clamp(2rem, min(5.2vw, 6.2vh), 4.4rem);
   --t-h1: clamp(2.5rem, min(8.2vw, 11.4vh), 7rem);
-  --t-numeral: clamp(16rem, 42vw, 40rem);
 
   /* Fixed chrome heights, so acts can treat them as gutters instead of guessing. */
   --film-header-h: 65px;
@@ -152,12 +151,6 @@ body.film {
   */
   --stage-perspective: 620px;
   --stage-lift: 0px;
-
-  /* The empty band outside the container, once --max has capped the container width. It is
-     the only part of the frame guaranteed to hold no text at any scroll position. It is
-     declared here rather than at :root for the reason above: nothing in this file resolves a
-     var() at :root, so that the rule has no exceptions to remember. */
-  --film-gutter: max(var(--film-inset), calc((100vw - var(--max)) / 2));
 
   --scene-line: var(--line);
   --scene-line-strong: color-mix(in srgb, var(--cyan) 72%, transparent);
@@ -399,7 +392,7 @@ body.film [data-frame] {
   It carries a white 115 degree diagonal and a repeating 80px vertical ruling. Behind an act the
   scene covers both; below the last act the canvas has faded to nothing and they are the only
   thing in the right half of the frame, which is a white band across the comment column and a
-  ruling down the page. Same reason the site's 54px grid is suppressed above: two grids at two
+  ruling down the page. Same reason the site's 54px grid is suppressed below: two grids at two
   scales read as neither, and this one is answering nothing on a chapter.
 
   The glow layers either side of it keep their backgrounds, because a wash of the theme's own
@@ -1099,8 +1092,7 @@ body.film .style-panel {
   border: var(--film-rule) solid var(--scene-line);
 }
 
-body.film .style-panel label,
-body.film .style-panel .style-label {
+body.film .style-panel label {
   font-family: var(--face-mono);
   text-transform: uppercase;
   letter-spacing: 0.16em;
@@ -1122,7 +1114,6 @@ body.film [data-frame="single"] > .eyebrow {
   margin-bottom: var(--s4);
 }
 
-body.film [data-comments] h2,
 body.film [data-comments] h3 {
   font-family: var(--face-display);
   font-weight: 700;
@@ -1178,7 +1169,6 @@ body.film [data-comments] textarea:focus-visible {
 }
 
 body.film .comment-item,
-body.film .comment-empty,
 body.film [data-comments] > * {
   border-radius: 0;
   border-color: var(--scene-line);
@@ -1765,11 +1755,6 @@ body.is-playing .film-play-icon {
 
 
   /*
-    The numeral is what the pin transforms. It drifts across the frame and grows as the act
-    runs, so being held in place still shows the reader something moving, which was the whole
-    point of pinning. A pin that transforms nothing is a stuck page.
-  */
-  /*
     What a pin transforms is the space, not an object in it. The floor and ceiling keep
     rushing past while the copy is held still, and the key light swells as an act runs, so
     being held in place still reads as travelling forward. Rejected alternative: a graphic
@@ -1852,17 +1837,6 @@ body.is-playing .film-play-icon {
     height: auto;
   }
 
-  /* A display headline half dissolved through a translucent bar reads as a rendering fault
-     rather than as content scrolling behind chrome. On a phone the bar is solid, and the
-     matte below it is long enough to dissolve a line of display type rather than clip it. */
-  body.film .site-header {
-    background: var(--bg-deep);
-  }
-
-  body.film .act .act-pin {
-    min-height: 100svh;
-  }
-
   body.film .act-pin {
     position: static;
     min-height: 0;
@@ -1926,11 +1900,6 @@ body.is-playing .film-play-icon {
 
   body.film [data-frame="title"] > .case-metrics {
     margin-top: var(--s6);
-  }
-
-  body.film .act-pin::before {
-    font-size: clamp(9rem, 30vw, 16rem);
-    opacity: 0.7;
   }
 
 }
@@ -2113,8 +2082,8 @@ body.film[data-scene="strata"] .film-stage-glow {
 /*
   The header's backdrop blur costs nothing over a static page and a great deal over a canvas
   that repaints every frame: the blur is recomputed across the full width of the header on
-  each of them. Its own background is already 95% opaque, so it was buying five per cent of
-  translucency for a per-frame full-width filter.
+  each of them. Its own background is already opaque, so the blur shows nothing through it
+  and still costs a per-frame full-width filter.
 */
 body.film.scene-live .site-header {
   backdrop-filter: none;
