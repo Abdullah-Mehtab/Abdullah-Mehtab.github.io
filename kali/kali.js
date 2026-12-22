@@ -36,9 +36,9 @@
   // MB as the browser and GTK print sizes: millions of bytes.
   const mib = (bytes) => `${Math.round(bytes / 1000000)} MB`;
   const pad = (n) => String(n).padStart(2, "0");
-  const timeText = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const timeText = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   // Xfce's panel clock in Kali is "%_H:%M": a one-digit hour is padded with a space.
-  const panelTime = (d = new Date()) => `${String(d.getHours()).padStart(2, " ")}:${pad(d.getMinutes())}`;
+  const panelTime = (d) => `${String(d.getHours()).padStart(2, " ")}:${pad(d.getMinutes())}`;
   // The mark before a menu item that is switched on.
   const tick = (on) => (on ? "✓ " : "");
 
@@ -866,8 +866,7 @@
       ["Move", () => followPointer(win, "move"), null, !win.maximised && !win.fullscreen],
       ["Resize", () => followPointer(win, "resize"), null, whole && !win.maximised && !win.fullscreen && !win.shaded],
       "-",
-      win.above ? ["Same as Other Windows", () => { win.above = false; focusWindow(win); }, null, !win.fullscreen]
-        : ["Always on Top", () => { win.above = true; focusWindow(win); }, null, !win.fullscreen],
+      [win.above ? "Same as Other Windows" : "Always on Top", () => { win.above = !win.above; focusWindow(win); }, null, !win.fullscreen],
       [win.shaded ? "Roll Window Down" : "Roll Window Up", () => {
         win.shaded = !win.shaded;
         win.el.classList.toggle("is-shaded", win.shaded);
@@ -1591,7 +1590,6 @@
     const { holder, group } = entry;
     const lastInWindow = holder.groups.length === 1 && group.terms.length === 1;
     if (lastInWindow) {
-      if (fromBox) terminals.delete(entry.id);
       closeWindow(holder.win, fromBox);
       return;
     }
@@ -1819,7 +1817,7 @@
       // first, so that it is seen.
       await mux.sync(1500);
     }
-    return exists(wanted) || Boolean(lookUp(wanted));
+    return exists(wanted);
   }
   const namesIn = (path) => (inMemory(path) ? memoryNodes.get(path)?.names : emulator.fs9p.read_dir(path)) || [];
 
@@ -2111,7 +2109,7 @@
 
   // Create Document lists ~/Templates as Thunar does, with Empty File after them.
   function documentMenu(folder, owner) {
-    const templates = exists(`${HOME}/Templates`) ? listDir(`${HOME}/Templates`, false).filter((e) => !e.isDir) : [];
+    const templates = listDir(`${HOME}/Templates`, false).filter((e) => !e.isDir);
     const items = templates.length
       ? templates.map((t) => [t.name, () => createItem(folder, "touch", "New Document", t.name, owner, t.path), t.icon])
       : [["No templates installed", () => {}, null, false]];
@@ -5523,7 +5521,7 @@
   // Files made from a terminal appear on the desktop too, as xfdesktop's folder monitor shows them, and the editor in
   // front asks about its file when something else changed it, as Mousepad's file monitor does.
   setInterval(async () => {
-    if (!loaded || rebooting || $("desktop").hidden || !mux) return;
+    if (!loaded || rebooting || $("desktop").hidden) return;
     await mux.sync(1500);
     renderDesktopFiles();
     for (const ed of editorWindows) if (ed.win.el.classList.contains("is-active")) checkOnDisk(ed);
@@ -5535,7 +5533,7 @@
   document.addEventListener("dragstart", () => { draggingFiles = true; }, true);
   for (const type of ["dragend", "drop"]) document.addEventListener(type, () => { draggingFiles = false; }, true);
   setInterval(async () => {
-    if (followingFolders || !loaded || rebooting || $("desktop").hidden || !mux || document.hidden) return;
+    if (followingFolders || !loaded || rebooting || $("desktop").hidden || document.hidden) return;
     // A redraw would take the item under an open menu or under a drag away from it.
     if (!$("context-menu").hidden || draggingFiles || document.body.classList.contains("is-moving-window")) return;
     const open = [...fileViews].filter((view) => !view.win.minimised && view.win.workspace === workspace);

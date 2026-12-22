@@ -66,7 +66,7 @@
     try {
       for (const root of roots) {
         let id = 0;
-        for (const part of root.split("/").filter(Boolean)) id = id === undefined ? undefined : childOf(id, part);
+        for (const part of root.split("/").filter(Boolean)) id = childOf(id, part);
         if (id !== undefined && ((inodes[id]?.[0] ?? 0) & S_IFMT) === S_IFDIR) walk(id, root);
       }
     } catch {
