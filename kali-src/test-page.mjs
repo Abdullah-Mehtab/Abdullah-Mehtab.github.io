@@ -193,6 +193,16 @@ try {
   check("with the network on, the power card says before power on whose address the machine's traffic comes from",
     await page.$eval("#power-network", (e) => !e.hidden && e.textContent.includes("contacted from your own address")));
   await page.screenshot({ path: resolve(shots, "1-power.png") });
+  // The pointer over Power on lights the round icon only: the buttons' shared hover colour once painted a box behind
+  // the icon and its label. The icon's own change shows the pointer was over the button.
+  const powerLook = () => page.$eval("#power-button", (b) => ({ box: getComputedStyle(b).backgroundColor, icon: getComputedStyle(b.querySelector("svg")).backgroundColor }));
+  const powerAtRest = await powerLook();
+  await page.hover("#power-button");
+  await wait(400);
+  const powerHovered = await powerLook();
+  check("the pointer over Power on lights the icon and paints no box behind it",
+    powerHovered.icon !== powerAtRest.icon && powerHovered.box === powerAtRest.box, `${JSON.stringify(powerAtRest)} -> ${JSON.stringify(powerHovered)}`);
+  await page.mouse.move(10, 500);
 
   // A start that fails while GRUB has the keyboard: the retry must leave the keyboard working.
   failState = true;
@@ -566,6 +576,10 @@ try {
   await clickFile("crlf (copy 1).txt");
   check("the Trash has Thunar's bar, and Restore Selected Items waits for a selection",
     barBefore === "Restore Selected Items:off|Empty Trash:on" && (await trashBar()) === "Restore Selected Items:on|Empty Trash:on", `${barBefore} -> ${await trashBar()}`);
+  // F2 on a file in the Trash renames nothing, as in Thunar, whose rename returns at once there.
+  await page.keyboard.press("F2");
+  await wait(600);
+  check("F2 opens no rename dialog in the Trash", (await page.$$(".window.is-dialog")).length === 0, (await dialogTexts()).join(" | "));
   const trashBox = await (await page.$(".window:not([hidden]) .files-grid")).boundingBox();
   await page.mouse.click(trashBox.x + trashBox.width - 30, trashBox.y + trashBox.height - 30, { button: "right" });
   check("the Trash's own menu offers Empty Trash too", (await page.$$eval("#context-menu button", (b) => b.map((x) => x.textContent.trim()))).includes("Empty Trash"));
@@ -577,6 +591,55 @@ try {
   await focusTask("kali@kali");
   await run(0, "clear; ls -d ~/renamed-here; ls -A ~/.local/share/Trash/files | wc -l");
   check("Restore put the folder back home and Empty Trash emptied it", (await termText(0)).includes("/home/kali/renamed-here") && await lineIs(0, "0")());
+
+  // Cut and Paste in the Trash, as in Thunar: a copied file is refused there, a cut one is trashed with the record
+  // Restore needs, and a file can be cut out of it. The Edit menu does what the keys do.
+  await run(0, "clear; echo copied > ~/bin-copied.txt; echo cut > ~/bin-cut.txt");
+  const openPlace = (name) => page.evaluate((n) => [...document.querySelectorAll(".window:not([hidden]) .files-places button")].find((b) => b.textContent === n).click(), name);
+  const listed = (name) => async () => (await fileNames()).includes(name);
+  const gone = (name) => async () => !(await fileNames()).includes(name);
+  await focusTask("Thunar");
+  await openPlace("kali");
+  await waitUntil("the two new files at home", async () => await listed("bin-copied.txt")() && await listed("bin-cut.txt")(), 20);
+  await clickFile("bin-copied.txt");
+  await press("Control", "KeyC");
+  await openPlace("Trash");
+  await waitUntil("the empty Trash", async () => (await fileNames()).length === 0, 15);
+  const emptyTrashGrid = await (await page.$(".window:not([hidden]) .files-grid")).boundingBox();
+  await page.mouse.click(emptyTrashGrid.x + emptyTrashGrid.width - 30, emptyTrashGrid.y + emptyTrashGrid.height - 30);
+  await press("Control", "KeyV");
+  await dialogAnswer('Failed to copy "bin-copied.txt".Operation not supported', "Close");
+  await wait(1500);
+  check("a copied file pasted into the Trash is refused", (await fileNames()).length === 0, (await fileNames()).join(", "));
+  await openPlace("kali");
+  await waitUntil("home, to cut from", listed("bin-cut.txt"), 15);
+  await clickFile("bin-cut.txt");
+  await press("Control", "KeyX");
+  await openPlace("Trash");
+  await waitUntil("the Trash, still empty", async () => (await fileNames()).length === 0, 15);
+  await menuItem("Trash - Thunar", "Edit", "Paste");
+  await waitUntil("Edit > Paste puts the cut file in the Trash", listed("bin-cut.txt"), 20);
+  await rightClickFile("bin-cut.txt");
+  await contextItem("Restore");
+  await waitUntil("Restore takes it out of the Trash", gone("bin-cut.txt"), 20);
+  await openPlace("kali");
+  await waitUntil("the restored file at home", listed("bin-cut.txt"), 20);
+  log("ok   a cut file pasted into the Trash can be restored");
+  await clickFile("bin-cut.txt");
+  await page.keyboard.press("Delete");
+  await waitUntil("Delete moves it to the Trash", gone("bin-cut.txt"), 20);
+  await openPlace("Trash");
+  await waitUntil("the file in the Trash", listed("bin-cut.txt"), 20);
+  await clickFile("bin-cut.txt");
+  await menuItem("Trash - Thunar", "Edit", "Cut");
+  await openPlace("kali");
+  await waitUntil("home, to paste into", listed("bin-copied.txt"), 15);
+  await clickFile("bin-copied.txt");
+  await press("Control", "KeyV");
+  await waitUntil("the file cut out of the Trash at home", listed("bin-cut.txt"), 20);
+  await focusTask("kali@kali");
+  await run(0, "clear; cat ~/bin-cut.txt; ls -A ~/.local/share/Trash/files | wc -l; rm -f ~/bin-copied.txt ~/bin-cut.txt ~/.local/share/Trash/info/bin-cut.txt.trashinfo");
+  check("a file cut in the Trash with Edit > Cut moves out of it", await lineIs(0, "cut")() && await lineIs(0, "0")(), (await termText(0)).split("\n").slice(0, 2).join(" | "));
 
   // Thunar: its statusbar with nothing selected, List View, the Bookmarks menu and Make Link.
   await focusTask("Thunar");
@@ -1487,6 +1550,56 @@ try {
   await page.click("#clock");
   await page.screenshot({ path: resolve(shots, "13-calendar.png") });
   await page.keyboard.press("Escape");
+
+  // Alt+F2 with exo-open --launch WebBrowser is the Web Browser launcher typed by hand: the same error, and no terminal.
+  const panesBeforeRun = await paneCount();
+  await press("Alt", "F2");
+  await page.waitForSelector(".is-dialog input");
+  await page.keyboard.type("exo-open --launch WebBrowser");
+  await page.evaluate(() => [...document.querySelectorAll(".window.is-dialog .dialog-buttons button")].find((b) => b.textContent === "Launch").click());
+  await wait(1500);
+  check("exo-open --launch WebBrowser in the run dialog fails as the Web Browser launcher does and opens no terminal",
+    (await dialogTexts()).some((t) => t.includes("Failed to execute default Web Browser.")) && (await paneCount()) === panesBeforeRun,
+    `dialogs: ${(await dialogTexts()).length}; terminals ${panesBeforeRun} -> ${await paneCount()}`);
+  await dialogAnswer("Failed to execute default Web Browser.", "Close");
+
+  // Find and Replace in a document of its own. A plain text search puts "Replace with" in as typed, dollar signs
+  // included; a regular expression that does not parse is no match, with text selected or not.
+  await page.click('.panel button[data-open="editor"]');
+  await waitUntil("an editor window in front", () => page.evaluate(() => Boolean(document.querySelector(".window.is-active .editor-docs"))), 15);
+  await page.evaluate(() => {
+    window.__replaceArea = [...document.querySelectorAll(".window.is-active .editor-docs textarea")].find((area) => area.offsetParent !== null);
+    window.__replaceArea.focus();
+  });
+  await page.keyboard.type("it costs 5 and (x");
+  await press("Control", "KeyR");
+  await page.waitForSelector('.is-dialog [data-field="find"]');
+  const replaceField = (name, text) => page.$eval(`.is-dialog [data-field="${name}"]`, (el, t) => { el.value = t; el.dispatchEvent(new Event("input", { bubbles: true })); }, text);
+  const replaceOption = (name, on) => page.$eval(`.is-dialog [data-option="${name}"]`, (el, want) => { if (el.checked !== want) el.click(); }, on);
+  const replaceText = () => page.evaluate(() => window.__replaceArea.value);
+  const replaceOptionsBefore = await page.$$eval(".is-dialog [data-option]", (all) => all.filter((el) => el.type === "checkbox").map((el) => [el.dataset.option, el.checked]));
+  await replaceOption("regex", false);
+  await replaceOption("replaceAll", true);
+  await replaceField("find", "5");
+  await replaceField("with", "$$9 or $&");
+  await page.click('.is-dialog [data-act="replace"]');
+  await wait(500);
+  check("a plain text replace puts the typed text in as typed, dollar signs included", (await replaceText()) === "it costs $$9 or $& and (x", await replaceText());
+  await replaceOption("regex", true);
+  await replaceOption("replaceAll", false);
+  await replaceField("find", "(");
+  await replaceField("with", "y");
+  await page.evaluate(() => window.__replaceArea.setSelectionRange(0, 2));
+  const errorsBeforeReplace = errors.length;
+  await page.click('.is-dialog [data-act="replace"]');
+  await wait(500);
+  check("Replace with a regular expression that does not parse and text selected changes nothing and throws nothing",
+    errors.length === errorsBeforeReplace && (await replaceText()) === "it costs $$9 or $& and (x", errors.slice(errorsBeforeReplace).join(" | ").slice(0, 160));
+  // The search options are shared by every editor window, so they go back as they were.
+  for (const [name, on] of replaceOptionsBefore) await replaceOption(name, on);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => document.querySelector(".window.is-active .close").click());
+  await dialogAnswer("Do you want to save the changes before closing?", "Don't Save");
 
   // reboot from the terminal: a real restart (the uptime starts again and /tmp is empty), files kept.
   await focusTask("kali@kali");

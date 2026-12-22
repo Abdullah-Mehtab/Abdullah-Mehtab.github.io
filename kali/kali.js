@@ -2051,7 +2051,16 @@
     if (!fileClipboard) return;
     const { cut, paths } = fileClipboard;
     if (cut) fileClipboard = null;
-    transfer(paths, folder, cut, owner);
+    if (!isTrash(folder)) {
+      transfer(paths, folder, cut, owner);
+    } else if (cut) {
+      // Trashed, not moved: a plain move leaves no .trashinfo, and without one Restore cannot put the file back.
+      trashItems(paths.filter((path) => !isTrash(parentOf(path))), owner);
+    } else {
+      // Nothing can be written to trash:///, so Thunar's copy fails there with this reason.
+      const what = paths.length === 1 ? `"${paths[0].split("/").pop()}"` : `${paths.length} files`;
+      askDialog({ owner, title: "Error", message: `Failed to copy ${what}.`, detail: "Operation not supported", buttons: [["Close", null]] });
+    }
   }
 
   async function trashItems(paths, owner = null) {
@@ -2962,7 +2971,8 @@
       else if (ctrl && ["Digit1", "Digit2", "Digit3"].includes(code)) take(() => setThunarPref("view", { Digit1: "icon", Digit2: "list", Digit3: "compact" }[code]));
       else if (key === "Escape" && selected.size) take(unselectAll);
       else if (key === "Delete") take(() => removeSelected(event.shiftKey));
-      else if (key === "F2") take(() => { if (selection().length === 1) renameItem(selection()[0], win); });
+      // Thunar's rename returns at once in the Trash (thunar_action_manager_action_rename, Thunar 4.20).
+      else if (key === "F2") take(() => { if (selection().length === 1 && !inTrash()) renameItem(selection()[0], win); });
       else if (key === "F4") take(() => terminalHere(current()));
       else if (key === "F5") take(() => render(current()));
       else if (key === "F9") take(() => setThunarPref("sidePane", !thunarPrefs.sidePane));
@@ -3008,10 +3018,12 @@
         ["Close Window", "Ctrl+Q", () => closeWindow(win)],
       ]],
       ["Edit", () => [
-        { label: "Cut", shortcut: "Ctrl+X", act: cut, enabled: selection().length > 0 && !inTrash() },
+        // Cut and Paste stay on in the Trash, where Thunar counts the folder as writable; Duplicate, Make Link and
+        // Rename test for the Trash by name and go grey.
+        { label: "Cut", shortcut: "Ctrl+X", act: cut, enabled: selection().length > 0 },
         { label: "Copy", shortcut: "Ctrl+C", act: copy, enabled: selection().length > 0 },
         ...(selectedFolder() ? [{ label: "Paste Into Folder", act: () => paste(selectedFolder(), win), enabled: Boolean(fileClipboard) }] : []),
-        { label: "Paste", shortcut: "Ctrl+V", act: () => paste(current(), win), enabled: Boolean(fileClipboard) && !inTrash() },
+        { label: "Paste", shortcut: "Ctrl+V", act: () => paste(current(), win), enabled: Boolean(fileClipboard) },
         "-",
         { label: "Move to Trash", act: () => removeSelected(false), enabled: selection().length > 0 && !inTrash() },
         "-",
@@ -3986,6 +3998,12 @@
       showPosition(ed);
       refresh();
     };
+    // A plain text search puts "Replace with" in as typed. Handed over as a string, String.replace would read $$, $& and
+    // $1 in it as patterns of its own, so it is handed over as a function, whose result is taken as it is.
+    const replacement = () => {
+      const typed = field("with").value;
+      return editorSearch.regex ? typed : () => typed;
+    };
     // The shown document changes through the text box's own editing, so Undo takes it back; a document in a background
     // tab is hidden, cannot take the focus that editing needs, and has its text set directly.
     const replaceIn = (doc, from, to) => {
@@ -3993,7 +4011,7 @@
       if (!re) return;
       const target = doc.area;
       const part = target.value.slice(from, to);
-      const replaced = part.replace(re, field("with").value);
+      const replaced = part.replace(re, replacement());
       if (replaced === part) return;
       if (doc === ed.active) {
         replaceText(target, from, to, replaced, from, from + replaced.length);
@@ -4023,9 +4041,10 @@
       const re = searchPattern(field("find").value);
       const selected = text.value.slice(text.selectionStart, text.selectionEnd);
       const whole = re && new RegExp(`^(?:${re.source})$`, re.flags.replace("g", ""));
-      if (selected && whole.test(selected)) {
+      // No pattern (a regular expression that does not parse) is no match, as it is for Find.
+      if (selected && whole?.test(selected)) {
         const start = text.selectionStart;
-        const replaced = selected.replace(whole, field("with").value);
+        const replaced = selected.replace(whole, replacement());
         replaceText(text, start, text.selectionEnd, replaced, start + replaced.length);
       }
       find();
@@ -5243,7 +5262,9 @@
     if (!command) return;
     const [program, ...rest] = command.split(/\s+/);
     const argument = rest.join(" ");
-    if (["qterminal", "x-terminal-emulator", "xfce4-terminal", "exo-open"].includes(program) && !argument.includes("--launch FileManager")) openTerminal();
+    // exo-open --launch WebBrowser is what the Web Browser launcher runs, so it ends the same way.
+    if (program === "exo-open" && argument.includes("--launch WebBrowser")) launchWebBrowser();
+    else if (["qterminal", "x-terminal-emulator", "xfce4-terminal", "exo-open"].includes(program) && !argument.includes("--launch FileManager")) openTerminal();
     else if (program === "thunar" || argument.includes("--launch FileManager")) openFiles(argument && program === "thunar" ? resolveUserPath(argument, HOME) : HOME);
     else if (program === "mousepad") openEditor(argument ? resolveUserPath(argument, HOME) : null);
     else openTerminal({ kind: "run", command });
