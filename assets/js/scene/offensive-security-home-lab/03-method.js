@@ -208,7 +208,6 @@ export function buildMethod(palette) {
 
   // ---------- on the target: its ports, the meter and the pin ----------
   const ink = palette.lightRoom ? "#0b0f14" : "#f2f7fb";
-  const accentCss = "#" + ACCENT.getHexString();
   const textPlane = (w, h, draw) => {
     const texture = painted(Math.round(w * 20), Math.round(h * 20), draw);
     texture.colorSpace = THREE.SRGBColorSpace;

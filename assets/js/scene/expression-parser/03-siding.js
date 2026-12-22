@@ -66,7 +66,7 @@ export function buildSiding(palette) {
   stop.rotation.y = end.angle;
   group.add(stop);
 
-  // ——— the wagons and the moves they make ———
+  // --- the wagons and the moves they make ---
   const cars = TOKENS.map((token) => wagon(token.kind, token.text, token.type, palette, accent));
   const byText = Object.fromEntries(TOKENS.map((token, i) => [token.text, cars[i]]));
   cars.forEach((car, i) => {
@@ -124,7 +124,7 @@ export function buildSiding(palette) {
   group.add(bead);
   const spot = new THREE.Vector3();
 
-  // ——— the stack table ———
+  // --- the stack table ---
   // Right of the siding, in the set's own units, so the yard and its table stack up the frame. Large enough that its rows read: at 46
   // by 25 they were 8 to 9px on screen (critic round 1), against the 12px floor labels keep. On the ground and forward of the
   // siding's end: lifted, or further back, its top rows went under the page's header as the camera closed in.
@@ -160,7 +160,7 @@ export function buildSiding(palette) {
   screen.position.set(0, BOARD.lift + BOARD.h / 2, 0.05);
   boardNode.add(screen);
 
-  // ——— the words ———
+  // --- the words ---
   const stepPlates = [
     nameplate("01 Push and pop", "a goes in and out, 2 stays", accent, palette.deep, 44, true),
     nameplate("02 Operators wait", "* waits on top of +", accent, palette.deep, 44, true),

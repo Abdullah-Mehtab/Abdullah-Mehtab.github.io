@@ -54,7 +54,7 @@ export function buildDeparture(palette) {
   // board's last line. The lit way ahead says the same thing.
   const ahead = railLight(group, palette, accent);
 
-  // ——— the departure board ———
+  // --- the departure board ---
   const texture = painted(TEX_W, TEX_H, () => {});
   const paintBoard = (count) => {
     const g = texture.image.getContext("2d");
@@ -82,7 +82,7 @@ export function buildDeparture(palette) {
   screen.position.set(0, BOARD.lift + BOARD.h / 2, 0.05);
   boardNode.add(screen);
 
-  // ——— the words ———
+  // --- the words ---
   const trainPlate = nameplate("The train out", "one wagon per instruction", accent, palette.deep, 40, true);
   trainPlate.userData.primary = true;
   // On the ground in front of the train, under its middle.

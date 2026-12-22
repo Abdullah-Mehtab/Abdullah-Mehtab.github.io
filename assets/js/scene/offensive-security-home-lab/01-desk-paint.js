@@ -169,7 +169,7 @@ function vmWin(x, y, w, h, title, look, body) {
   sg.fillStyle = "#0a0f1a"; sg.fillRect(x, y, w, h);
   sg.fillStyle = look.bar; sg.fillRect(x, y, w, 30);
   sg.fillStyle = look.ink; sg.font = `600 17px ${SANS}`; sg.textBaseline = "middle"; sg.textAlign = "left"; sg.fillText(title, x + 12, y + 16);
-  sg.save(); sg.beginPath(); sg.rect(x + 2, y + 31, w - 4, h - 33); sg.clip(); body(x + 2, y + 31, w - 4, h - 33); sg.restore();
+  sg.save(); sg.beginPath(); sg.rect(x + 2, y + 31, w - 4, h - 33); sg.clip(); body(x + 2, y + 31); sg.restore();
   sg.strokeStyle = look.bar; sg.lineWidth = 2; sg.strokeRect(x + 1, y + 1, w - 2, h - 2);
 }
 // busy is 0 to 1: how hard the host is working. The machines in the scan show it in their graphs.

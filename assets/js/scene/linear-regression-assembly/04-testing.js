@@ -54,7 +54,7 @@ export function buildTesting(palette) {
   const colours = paperColours(palette, accent);
   const random = seeded(47);
 
-  // ——— the console ———
+  // --- the console ---
   const texture = painted(TEX_W, TEX_H, () => {});
   const paintConsole = (count) => {
     const g = texture.image.getContext("2d");
@@ -91,7 +91,7 @@ export function buildTesting(palette) {
   const unit = CONSOLE.w / TEX_W;
   const lineTop = (i) => CONSOLE.h / 2 - (TITLE_H + 28 + i * LINE_H) * unit;
 
-  // ——— the line, close, where x is 9 ———
+  // --- the line, close, where x is 9 ---
   const from = atXY(8.7, INTERCEPT + SLOPE * 8.7), to = atXY(9.35, INTERCEPT + SLOPE * 9.35);
   const run = to.clone().sub(from);
   const bar = new THREE.Mesh(new THREE.BoxGeometry(run.length(), 1.4, 0.4), new THREE.MeshBasicMaterial({ color: accent }));
@@ -126,7 +126,7 @@ export function buildTesting(palette) {
   miss.position.copy(atXY(9, (98 + ANSWER) / 2)).setZ(0.5);
   group.add(miss);
 
-  // ——— the words ———
+  // --- the words ---
   const anchor = new THREE.Group();
   // Under the console: above it, beside the close view, the three names crowded the act rail at the frame's right edge.
   anchor.position.set(-CONSOLE.w / 2 + 12, -CONSOLE.h / 2 - 6, 6);
@@ -145,7 +145,7 @@ export function buildTesting(palette) {
   answerPlate.position.copy(atXY(9, ANSWER)).add(new THREE.Vector3(18, -6, 8));
   group.add(answerPlate);
 
-  // ——— air ———
+  // --- air ---
   const dust = [];
   for (let i = 0; i < 360; i++) dust.push((random() - 0.5) * 220, -70 + random() * 150, (random() - 0.5) * 200);
   const air = motes(dust, accent, 1.2, palette.lightRoom ? 0.3 : 0.38);

@@ -137,7 +137,7 @@ export function buildProgram(palette, program) {
 
   const colours = paperColours(palette, accent);
 
-  // ——— the printout ———
+  // --- the printout ---
   const lines = program.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
   const perSheet = Math.ceil(lines.length / SHEETS);
@@ -159,7 +159,7 @@ export function buildProgram(palette, program) {
   }
   const BOTTOM = edgeY;
 
-  // ——— the data file ———
+  // --- the data file ---
   const card = paintDataFile(colours);
   const CARD_W = 17;
   const CARD_H = (CARD_W * card.height) / card.width;
@@ -175,7 +175,7 @@ export function buildProgram(palette, program) {
   const rowY = cardAt.y + CARD_H / 2 - ((116 + ROW_98 * 56 + 22) / card.height) * CARD_H;
   const rowX = cardAt.x - CARD_W / 2 + ((40 + 28) / card.width) * CARD_W;
 
-  // ——— the "9" and the "8" ———
+  // --- the "9" and the "8" ---
   const glyphs = ["9", "8"].map((char, i) => {
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(14, 14),
@@ -189,11 +189,11 @@ export function buildProgram(palette, program) {
     return mesh;
   });
 
-  // ——— the words ———
+  // --- the words ---
   const plates = [
     { mesh: nameplate("The program", "1,000 lines of MIPS assembly", accent, palette.deep, 44), pos: [SHEET_W / 2 + 10, TOP - 4, 8], at: 0.5 },
     { mesh: nameplate("test.csv", "ten rows of data, read as text", accent, palette.deep, 44), pos: [cardAt.x - 16, cardAt.y - CARD_H / 2 + 4, cardAt.z + 6], at: 0.6 },
-    { mesh: nameplate("\"9\" and \"8\"", "two characters, not yet a number", accent, palette.deep, 44), pos: [cardAt.x - 16, cardAt.y + CARD_H / 2 + 26, cardAt.z + 10], at: 0 }
+    { mesh: nameplate("\"9\" and \"8\"", "two characters, not yet a number", accent, palette.deep, 44), pos: [cardAt.x - 16, cardAt.y + CARD_H / 2 + 26, cardAt.z + 10] }
   ];
   for (const plate of plates) {
     plate.mesh.position.set(plate.pos[0], plate.pos[1], plate.pos[2]);
@@ -201,7 +201,7 @@ export function buildProgram(palette, program) {
   }
   plates[0].mesh.userData.primary = true;
 
-  // ——— air ———
+  // --- air ---
   // Dust, and a few loose slips of paper: the printout's own offcuts, not shapes from somewhere else.
   const dust = [];
   for (let i = 0; i < 420; i++) dust.push((random() - 0.5) * 240, -60 + random() * 150, (random() - 0.5) * 200);

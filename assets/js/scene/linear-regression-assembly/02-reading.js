@@ -42,7 +42,7 @@ export function buildReading(palette) {
   const colours = paperColours(palette, accent);
   const random = seeded(23);
 
-  // ——— the register: its name, and the value being built in it ———
+  // --- the register: its name, and the value being built in it ---
   const register = repaintable(768, Math.round((768 * REGISTER.h) / REGISTER.w));
   const paintRegister = (value) => register.paint((g, w, h) => {
     g.fillStyle = colours.paper;
@@ -87,7 +87,7 @@ export function buildReading(palette) {
   slipSheet.position.set(0, SLIP.y, 0);
   group.add(slipSheet);
 
-  // ——— the "9" and the "8", where act one left them, apart and above ———
+  // --- the "9" and the "8", where act one left them, apart and above ---
   const valueAt = new THREE.Vector3(REGISTER.w / 2 - 8, REGISTER.y, 1);
   const glyphs = ["9", "8"].map((char, i) => {
     const mesh = new THREE.Mesh(
@@ -100,7 +100,7 @@ export function buildReading(palette) {
     return mesh;
   });
 
-  // ——— the coin: a 0 on one face and a 1 on the other ———
+  // --- the coin: a 0 on one face and a 1 on the other ---
   const paintFace = (digit) => painted(256, 256, (g, w, h) => {
     g.clearRect(0, 0, w, h);
     g.fillStyle = colours.paper;
@@ -129,7 +129,7 @@ export function buildReading(palette) {
   coin.position.set(0, COIN.y, COIN.z);
   group.add(coin);
 
-  // ——— the rows: each painted once, the 98 row marked ———
+  // --- the rows: each painted once, the 98 row marked ---
   const slots = { train: 0, test: 0 };
   const rows = ROWS.map(([y, x, train], i) => {
     const texture = painted(512, Math.round((512 * ROW.h) / ROW.w), (g, w, h) => {
@@ -182,7 +182,7 @@ export function buildReading(palette) {
   const from = new THREE.Vector3(0, REGISTER.y, 1);
   const atCoin = new THREE.Vector3(0, COIN.y, COIN.z + 1.5);
 
-  // ——— the words ———
+  // --- the words ---
   const plates = [
     // Under the coin, where the rows will land, until they start to: beside the register it stood on the act rail at the frame's
     // right edge.
@@ -197,7 +197,7 @@ export function buildReading(palette) {
   }
   plates[1].mesh.userData.primary = true;
 
-  // ——— air ———
+  // --- air ---
   const dust = [];
   for (let i = 0; i < 360; i++) dust.push((random() - 0.5) * 220, -70 + random() * 150, (random() - 0.5) * 200);
   const air = motes(dust, accent, 1.2, palette.lightRoom ? 0.3 : 0.38);

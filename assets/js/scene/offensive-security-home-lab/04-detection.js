@@ -523,7 +523,7 @@ export function buildDetection(palette) {
       brute.material.opacity = 0.35 * (1 - clamp01((bruteK - 0.9) / 0.1));
       // The try at Cowrie: the line to the door, keys thrown into it, and each one kept on the wall.
       attempt.visible = cowrie > 0;
-      drawn(attempt, cowrie > 0 ? ease(clamp01(cowrie / 0.15)) : 0);
+      drawn(attempt, ease(clamp01(cowrie / 0.15)));
       keys.forEach((key, i) => {
         if (bruteK > 0 && bruteK < 1) throwKey(key, bruteCurve, bruteK * 1.6 - i * 0.2);
         else if (cowrie > 0 && cowrie < 1) throwKey(key, tryCurve, cowrie * 1.6 - 0.15 - i * 0.2);
@@ -543,7 +543,7 @@ export function buildDetection(palette) {
       // The lamps: lit by the scan as it reaches them, flickering at each brute force try on .23, and sending their reports to the
       // Manager while the address is confirmed.
       agentHosts.forEach((h, i) => {
-        const seen = scan >= 1 || reach(h) <= furthest ? 1 : 0;
+        const seen = reach(h) <= furthest ? 1 : 0;
         const flicker = h === probed && bruteK > 0 && bruteK < 1 ? 0.5 + 0.5 * Math.sin(t * 14) : 0;
         // A lit lamp breathes slowly, each on its own beat, so the watched machines read as watching while the reader stops.
         const breath = seen * (0.5 + 0.5 * Math.sin(t * 1.6 + i * 2.1));

@@ -202,21 +202,14 @@ export function signalBox(view, scale) {
   const half = (distance) => distance * Math.tan((view.fov * Math.PI) / 360) * 1.6;
   return {
     camera(p) {
-      // Two values close in evenly through the hold; three close in to the middle one by view.leanAt of the hold, then on to the
-      // last, so a set can be read at one size and then be arrived at.
-      const lean = view.lean || [1.06, 1];
-      const at = view.leanAt || 0.7;
-      const k = clamp01(p);
-      const factor = lean.length > 2
-        ? (k < at ? lerp(lean[0], lean[1], ease(k / at)) : lerp(lean[1], lean[2], ease((k - at) / (1 - at))))
-        : lerp(lean[0], lean[1], ease(k));
+      const factor = lerp(view.lean[0], view.lean[1], ease(clamp01(p)));
       const distance = view.distance * factor;
       const lookX = view.at[0] - view.across * half(distance);
       pose.look.set(lookX, view.at[1], view.at[2]);
       pose.position.set(lookX, view.at[1] + distance * Math.sin(view.pitch), view.at[2] + distance * Math.cos(view.pitch));
       return pose;
     },
-    mod: () => ({ dx: 0, dy: 0, dz: (view.at[2] + view.distance * (view.lean || [1.06])[0] * Math.cos(view.pitch)) * scale - 78, df: 0 })
+    mod: () => ({ dx: 0, dy: 0, dz: (view.at[2] + view.distance * view.lean[0] * Math.cos(view.pitch)) * scale - 78, df: 0 })
   };
 }
 
@@ -372,10 +365,10 @@ export function row(cars, gap, centre = 0) {
 // Act one's camera: low enough to read the wagons' sides, closing in while the title is read so the train grows and the lower right
 // of the frame fills. At the engine's own resting distance the train was a strip in the middle right (critic round 1).
 const TRAIN_SCALE = 1.05;
-// Closes in to 0.9 while the title is read (at 0.84 the brake van reached the act rail at the frame's right edge by 30% of the act),
-// then, once the opening words are scrolling away, on to 0.68, so the reader arrives at the train before the flight to act two.
-// Arriving earlier, at 55% of the act, put the train under the opening paragraph; held at 0.9 to the end, the flight left from across
-// the room and the train slid off the frame's edge (audit-set-approach, 2.53 at 72%; critic rounds 1 and 2).
+// Closes in to 0.9 while the title is read (at 0.84 the brake van reached the act rail at the frame's right edge by 30% of the act)
+// and holds there to the end of the act. A last close-in to 0.68, once the opening words were scrolling away, was taken out on
+// 2026-11-15. Arriving earlier, at 55% of the act, put the train under the opening paragraph; held at 0.9 to the end, the flight left
+// from across the room and the train slid off the frame's edge (audit-set-approach, 2.53 at 72%; critic rounds 1 and 2).
 const TRAIN_VIEW = { at: [6, 6, 0], distance: 175, lean: [1, 0.9], pitch: 0.45, fov: 40, across: 0.5 };
 
 export function buildTrain(palette) {
@@ -402,7 +395,7 @@ export function buildTrain(palette) {
   lamp.userData.ambient = true;
   cars[5].hub.add(lamp);
 
-  // ——— the words ———
+  // --- the words ---
   const tokenPlate = nameplate("The tokens", "a+b*c$, cut into six", accent, palette.deep, 40, true);
   tokenPlate.userData.primary = true;
   tokenPlate.position.copy(plan(-14, 0, 18));

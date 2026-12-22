@@ -57,7 +57,7 @@ export function buildFitting(palette) {
     new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity, depthWrite: false })
   );
 
-  // ——— the points ———
+  // --- the points ---
   const pointTexture = dot(colours.label, 16, colours.paper);
   const points = TRAIN.map(([y, x]) => {
     const mesh = flat(pointTexture, 4.2);
@@ -73,7 +73,7 @@ export function buildFitting(palette) {
     return mesh;
   });
 
-  // ——— the middle of the data, and each point's value travelling into it ———
+  // --- the middle of the data, and each point's value travelling into it ---
   const middle = flat(painted(160, 160, (g, w, h) => {
     g.clearRect(0, 0, w, h);
     g.strokeStyle = colours.label;
@@ -99,7 +99,7 @@ export function buildFitting(palette) {
   });
   const centre = new THREE.Vector3(0, 0, 1);
 
-  // ——— the table: each point's x distance times its y distance from the middle, as a rectangle ———
+  // --- the table: each point's x distance times its y distance from the middle, as a rectangle ---
   const rectangles = TRAIN.map(([y, x]) => {
     const corner = at(x, y);
     const geometry = new THREE.PlaneGeometry(Math.max(0.01, Math.abs(corner.x)), Math.max(0.01, Math.abs(corner.y)));
@@ -111,7 +111,7 @@ export function buildFitting(palette) {
     return { mesh, edge };
   });
 
-  // ——— the line: a flat bar turning about the middle until it settles at the slope ———
+  // --- the line: a flat bar turning about the middle until it settles at the slope ---
   const pivot = new THREE.Group();
   const lineFrom = (LINE_FROM - MEAN.x) * SX / Math.cos(DRAWN_SLOPE);
   const lineTo = (LINE_TO - MEAN.x) * SX / Math.cos(DRAWN_SLOPE);
@@ -135,7 +135,7 @@ export function buildFitting(palette) {
   );
   group.add(misses);
 
-  // ——— the working slip under the points, rewritten at each step ———
+  // --- the working slip under the points, rewritten at each step ---
   const slipTexture = painted(1024, Math.round((1024 * SLIP.h) / SLIP.w), () => {});
   const paintSlip = (text) => {
     const g = slipTexture.image.getContext("2d");
@@ -156,7 +156,7 @@ export function buildFitting(palette) {
   slip.position.set(2, SLIP.y, 0);
   group.add(slip);
 
-  // ——— the words ———
+  // --- the words ---
   const stepPlates = [
     nameplate("01 Averages", "the middle of the eight rows", accent, palette.deep, 44, true),
     nameplate("02 The table", "how x and y move together", accent, palette.deep, 44, true),
@@ -174,7 +174,7 @@ export function buildFitting(palette) {
   rowPlate.position.copy(at(9, 98)).add(new THREE.Vector3(-12, 9, 8));
   group.add(rowPlate);
 
-  // ——— air ———
+  // --- air ---
   const dust = [];
   for (let i = 0; i < 360; i++) dust.push((random() - 0.5) * 220, -70 + random() * 150, (random() - 0.5) * 200);
   const air = motes(dust, accent, 1.2, palette.lightRoom ? 0.3 : 0.38);

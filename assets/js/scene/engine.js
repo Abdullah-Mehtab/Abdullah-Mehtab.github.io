@@ -388,7 +388,7 @@ function headingRects(now) {
   return headingCache;
 }
 
-// ——— the scene behind the words ———
+// --- the scene behind the words ---
 //
 // A wireframe behind a paragraph is legible by the numbers and still busy: act three's
 // cylinder rings run through its four step captions and act two's cabinet edges through its
@@ -561,7 +561,7 @@ function typePixels(node, camera, probe, height) {
   return node.userData.typeShare * (Math.abs(top - probe.y) / 2) * height;
 }
 
-function keepNameplatesLegible(stations, camera, probe, plates, narrow, width, height, now, laneEdge, frameTop = 1) {
+function keepNameplatesLegible(stations, camera, probe, plates, narrow, width, height, now, laneEdge, frameTop) {
   plates.length = 0;
   // A phone has no art lane: the copy is the whole width, so any nameplate can land on the
   // page's own heading. Dropping all of them fixed that and cost every act its specificity:
@@ -862,7 +862,6 @@ function buildTrackAmbience(scene, palette, stationCount) {
   // Log rows. Each is three or four bars of unequal length, the shape a line of a log file
   // makes when you stop being able to read it.
   const rowPoints = [];
-  const rows = [];
   for (let i = 0; i < 90; i++) {
     const side = random() < 0.5 ? -1 : 1;
     const ox = side * (34 + random() * 150);
@@ -874,7 +873,6 @@ function buildTrackAmbience(scene, palette, stationCount) {
       const y = oy + l * 2.4;
       rowPoints.push(ox, y, oz, ox + length, y, oz);
     }
-    rows.push({ x: ox, y: oy, z: oz });
   }
   const logs = new THREE.LineSegments(
     new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(rowPoints, 3)),
@@ -1301,7 +1299,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
   }
 
   function buildWorld() {
-    stations = buildStations(palette, THREE);
+    stations = buildStations(palette);
     stations.forEach((station, i) => {
       checkStationHold(station, i);
       station.group.position.set(offsets[i] || 0, lifts[i] || 0, -i * STATION_GAP);
@@ -1350,7 +1348,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
 
   buildWorld();
 
-  // ——— sizing ———
+  // --- sizing ---
   let width = 0;
   let height = 0;
   let chapterBottom = 0;
@@ -1453,7 +1451,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
     measure();
   }, { passive: true });
 
-  // ——— pointer ———
+  // --- pointer ---
   let pointerX = 0;
   let pointerY = 0;
   let smoothPointerX = 0;
@@ -1464,7 +1462,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
     pointerY = (event.clientY / height) * 2 - 1;
   }, { passive: true });
 
-  // ——— theme ———
+  // --- theme ---
   // Rebuilding the sets is heavier than re-tinting them, and it is the only version that
   // cannot leave one forgotten material on last month's palette. A theme change is a click,
   // not a frame.
@@ -1478,7 +1476,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
   });
   themeWatcher.observe(body, { attributes: true, attributeFilter: ["data-theme", "class"] });
 
-  // ——— the loop ———
+  // --- the loop ---
   const roomColour = new THREE.Color();
   // The act's own colour, handed to the document so the page furniture is painted in it.
   //
@@ -1760,12 +1758,12 @@ export function mountFilm({ canvas, buildStations, stage }) {
     // rather than snapping at the act boundary.
     roomColour.copy(palette.rooms[index]).lerp(palette.rooms[Math.min(index + 1, last)], blend);
     renderer.setClearColor(roomColour, 1);
-    if (scene.fog) scene.fog.color.copy(roomColour);
+    scene.fog.color.copy(roomColour);
     // A chapter may thin the fog while the camera flies, so the set it is flying to shows from the start of the flight rather
     // than out of the fog in its last stretch. At the home lab's 0.003 the map was 22% to 37% there as the flight into it began,
     // and the house was 5% to 8% there as the flight into it began. It thins over the first sixth of a flight and thickens over
     // the last, so a resting set keeps its own room and the set behind it stays in the fog while it is read.
-    if (scene.fog && stageOptions.flightFog !== null) {
+    if (stageOptions.flightFog !== null) {
       scene.fog.density = lerp(stageOptions.fog, stageOptions.flightFog, clamp01(arc * 2));
     }
 

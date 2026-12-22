@@ -86,7 +86,7 @@ export function buildRoutes(palette) {
     signals[reading] = signal;
   }
 
-  // ——— the levels board ———
+  // --- the levels board ---
   const BOARD = { w: 22, h: 20 };
   const boardNode = new THREE.Group();
   // Behind the back track, square to the reader: turned with the track it was read edge on.
@@ -135,7 +135,7 @@ export function buildRoutes(palette) {
   title.position.set(0, 5 + BOARD.h - 0.7 - (BOARD.h - 1.4) * 0.1, 0.3);
   boardNode.add(title);
 
-  // ——— the words ———
+  // --- the words ---
   const twentyPlate = nameplate("(2+3)×4 = 20", "by the course's grammar", accent, palette.deep, 48, true, 34);
   // High over the back train: at 17 it stood on the roof of its b.
   twentyPlate.position.copy(plan(36, BACK_Z - 4, 24, TURN));
