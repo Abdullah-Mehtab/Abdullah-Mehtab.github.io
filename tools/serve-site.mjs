@@ -26,9 +26,18 @@ const mimeTypes = new Map([
 ]);
 
 createServer(async (request, response) => {
-  const url = new URL(request.url || '/', `http://127.0.0.1:${port}`);
-  const pathname = url.pathname.endsWith('/') ? `${url.pathname}index.html` : url.pathname;
-  const filePath = resolve(root, `.${decodeURIComponent(pathname)}`);
+  let url;
+  let filePath;
+  try {
+    url = new URL(request.url || '/', `http://127.0.0.1:${port}`);
+    const pathname = url.pathname.endsWith('/') ? `${url.pathname}index.html` : url.pathname;
+    filePath = resolve(root, `.${decodeURIComponent(pathname)}`);
+  } catch {
+    // new URL throws on // and decodeURIComponent on /%E0. Thrown out of this handler, either ends the server.
+    response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+    response.end('Bad request');
+    return;
+  }
 
   // Refuse anything that escapes the repository, so a crafted path cannot read the wider disk.
   if (filePath !== root && !filePath.startsWith(root)) {

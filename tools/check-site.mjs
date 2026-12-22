@@ -1625,7 +1625,9 @@ async function measureFocusRing(page) {
     const cs = getComputedStyle(el);
     return { inHeader: Boolean(el.closest(".site-header")), text: (el.innerText || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30), box: { x: r.x, y: r.y, width: r.width, height: r.height }, reach: parseFloat(cs.outlineOffset) + parseFloat(cs.outlineWidth) };
   });
-  if (!target || target.box.width < 2 || target.box.bottom < 0) return target && { ...target, skipped: true };
+  // An item off the screen is measured, not skipped. Its ring changes no pixels, and that is the fault to report: the
+  // keyboard is somewhere the visitor cannot see, such as a skip link that never comes into view.
+  if (!target || target.box.width < 2) return target && { ...target, skipped: true };
   const withRing = await page.screenshot({ encoding: "base64", captureBeyondViewport: false });
   const hide = await page.addStyleTag({ content: "*:focus-visible { outline-color: transparent !important; }" });
   const withoutRing = await page.screenshot({ encoding: "base64", captureBeyondViewport: false });
@@ -4874,6 +4876,61 @@ async function smokeTestRoutes(baseUrl) {
   }
 }
 
+// A port nothing is listening on: the system picks it for a server that is closed again at once.
+function findFreePort() {
+  return new Promise((resolvePort, rejectPort) => {
+    const probe = createServer();
+    probe.once('error', rejectPort);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolvePort(port));
+    });
+  });
+}
+
+// npm run dev:site, the server pages are looked at on before they are pushed. An error thrown out of its request handler
+// ends the process, so one mistyped address can take the preview away from every open page. Two addresses it cannot read
+// are asked for, because they fail in different places: /%E0 cannot be decoded, and // is not an address at all.
+//
+// The server's text is read here and run from standard input, in the folder it lives in, so that --prove can hand it a
+// doctored copy. Starting the file by name would always run the one on disk.
+async function checkPreviewServerKeepsServing() {
+  const text = await readFile(resolve(repoRoot, 'tools/serve-site.mjs'), 'utf8');
+  const port = await findFreePort();
+  const child = spawn(process.execPath, ['--input-type=module', '-'], { cwd: scriptDir, env: { ...process.env, PORT: String(port) } });
+  let said = '';
+  child.stderr.on('data', (chunk) => { said += chunk; });
+  // A server that ends before it has read its text breaks this pipe. That is reported below as a server that did not
+  // start; without a listener here it would end the whole site check.
+  child.stdin.once('error', () => {});
+  const ended = new Promise((done) => { child.once('close', done); child.once('error', done); });
+  const started = new Promise((done) => {
+    child.stdout.on('data', (chunk) => { said += chunk; done(true); });
+    child.once('close', () => done(false));
+    child.once('error', (error) => { said += error.message; done(false); });
+    setTimeout(() => done(false), 15000).unref();
+  });
+  // The status, or null when the connection was dropped or refused.
+  const statusOf = (address) => fetch(`http://127.0.0.1:${port}${address}`, { signal: AbortSignal.timeout(5000) }).then((response) => response.status, () => null);
+  try {
+    child.stdin.end(text);
+    if (!await started || await statusOf('/robots.txt') !== 200) {
+      failures.push(`The local preview server (tools/serve-site.mjs) did not start and serve /robots.txt, so it was not tested with an address it cannot read. It said: ${said.match(/^\w*Error\b.*$/m)?.[0] || said.trim().slice(0, 200) || 'nothing'}`);
+      return;
+    }
+    for (const address of ['/%E0', '//']) {
+      const status = await statusOf(address);
+      const next = await statusOf('/robots.txt');
+      if (status === 400 && next === 200) continue;
+      failures.push(`The local preview server (tools/serve-site.mjs) answered ${address} with ${status ?? 'nothing'} and the request after it with ${next ?? 'nothing'}. An address it cannot read gets 400, and the server goes on serving.`);
+      if (next !== 200) return;
+    }
+  } finally {
+    child.kill();
+    await ended;
+  }
+}
+
 // Every page a check opens may load from the local copy of the site and from nowhere else.
 // Without this the browser runs the page exactly as a visitor's would: it asks the live Supabase
 // project for comments, fetches a library from a CDN, and once a page has been open about six
@@ -6408,6 +6465,8 @@ const CHECKS = [
     fault: { breaks: 'the home page shows a picture that does not exist', file: 'index.html', find: '</body>', replace: '<img src="assets/images/planted-missing.png" alt=""></body>', says: 'references missing assets/images/planted-missing.png' } },
   { run: smokeTestRoutes, served: true, guarantees: "Every protected route, plus /admin.html and /classic/index.html, answers with a success status from the local server.",
     fault: { breaks: 'robots.txt is gone', missing: 'robots.txt', says: 'Smoke route /robots.txt returned HTTP 404' } },
+  { run: checkPreviewServerKeepsServing, guarantees: "The local preview server, npm run dev:site, answers an address it cannot read with 400 and goes on serving.",
+    fault: { breaks: 'an address it cannot read ends the preview server', file: 'tools/serve-site.mjs', find: "response.end('Bad request');", replace: "throw new Error('planted');", says: 'answered /%E0 with nothing and the request after it with nothing' } },
   { run: checkFilmFrameFit, served: true, guarantees: "On every film, no pinned act is taller than a 1440x900, 1366x768 or 1280x720 screen, with the scene running or refused.",
     fault: { breaks: 'every pinned film frame is made taller than the screen', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .act-pin { min-height: 130vh !important; }\nbody.film {', says: 'more than a 1440x900 screen is tall' } },
   { run: checkFilmEdgeChrome, served: true, guarantees: "On every film, the header is opaque, the rail, running head and play control hug their edges, and each is visibly drawn.",
