@@ -4831,10 +4831,11 @@ function routeToFile(pathname) {
   return isInsideRepo(filePath) ? filePath : null;
 }
 
-function startStaticServer() {
+// swaps: site paths answered with another file of the repository, for a check that needs the site with one file exchanged.
+function startStaticServer(swaps = {}) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url || '/', 'http://127.0.0.1');
-    const filePath = routeToFile(url.pathname);
+    const filePath = routeToFile(swaps[url.pathname] || url.pathname);
     if (!filePath) {
       response.writeHead(400);
       response.end('Bad request');
@@ -5026,8 +5027,9 @@ async function settleFrozenFilm(page) {
 // it in the settings panel, unless the check is about the film playing and asks for it with autoplay: true.
 const pagesWithAutoplayOff = new WeakSet();
 
-async function openPage(page, url, { scene = false, autoplay = false } = {}) {
+async function openPage(page, url, { scene = false, autoplay = false, heldClock = false } = {}) {
   await guardPage(page, new URL(url).origin);
+  if (heldClock) await page.evaluateOnNewDocument(holdPageClock);
   if (!autoplay && !pagesWithAutoplayOff.has(page)) {
     pagesWithAutoplayOff.add(page);
     await page.evaluateOnNewDocument(() => { try { localStorage.setItem('abdullah-portfolio-autoplay', 'off'); } catch (error) { /* no storage: autoplay stays on */ } });
@@ -5038,13 +5040,60 @@ async function openPage(page, url, { scene = false, autoplay = false } = {}) {
     await page.evaluate(() => document.fonts.ready.then(() => true));
     if (!scene) return;
     try {
-      await page.waitForFunction(() => Boolean(window.chapterFilm), { timeout: 30000 });
+      // Asked once a frame. A page whose frames are held has none until the check runs one, so there it is asked every 100ms.
+      await page.waitForFunction(() => Boolean(window.chapterFilm), { timeout: 30000, polling: heldClock ? 100 : 'raf' });
     } catch (error) {
       if (error?.name !== 'TimeoutError') throw error;
     }
   } finally {
     spent.sceneWaitMs += Date.now() - loaded;
   }
+}
+
+// Runs in a page before its own scripts, for openPage's heldClock. It takes the clock, the date and the frames away from the page
+// and moves them only when the check calls heldClock.run, so every load of a film goes through the same moments. Left to itself no
+// load does: the scenery drifts with the time, the labels re-read the page's words on a timer and are placed by what they find, and
+// a monitor in the home lab shows the visitor's own time of day.
+//
+// The frames a run passes through are worked out and not painted, only the last one is. In software, painting is most of what a
+// frame costs.
+function holdPageClock() {
+  let clock = 0;
+  let waiting = [];
+  let lastId = 0;
+  let painting = true;
+  const browserFrame = window.requestAnimationFrame.bind(window);
+  const RealDate = window.Date;
+  const began = new RealDate(2026, 0, 1, 12, 0).getTime();
+  window.Date = class extends RealDate {
+    constructor(...given) { super(...(given.length > 0 ? given : [began + clock])); }
+    static now() { return began + clock; }
+  };
+  performance.now = () => clock;
+  window.requestAnimationFrame = (call) => { waiting.push([++lastId, call]); return lastId; };
+  window.cancelAnimationFrame = (id) => { waiting = waiting.filter(([other]) => other !== id); };
+  for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+    const draw = WebGL2RenderingContext.prototype[name];
+    WebGL2RenderingContext.prototype[name] = function paintIfAsked(...given) { if (painting) draw.apply(this, given); };
+  }
+  window.heldClock = {
+    run(count) {
+      for (let i = 1; i <= count; i++) {
+        painting = i === count;
+        clock += 1000 / 60;
+        const due = waiting;
+        waiting = [];
+        for (const [, call] of due) call(clock);
+      }
+    },
+    // Waits until the page has been told where the reader has scrolled to. Its copy arrives through an IntersectionObserver, and the
+    // engine fades the scene behind the copy that has arrived, so a frame run too early on a busy machine would be another frame.
+    // Observers are told in the order they were made, so once this one hears, the page's own have heard.
+    settle: () => new Promise((done) => browserFrame(() => {
+      const last = new IntersectionObserver(() => { last.disconnect(); done(); });
+      last.observe(document.documentElement);
+    }))
+  };
 }
 
 // The browser the checks drive. CHROME_PATH names it. On Windows nothing else is tried: a
@@ -5068,11 +5117,15 @@ function findChromeExecutable() {
 //   plain   the browser's defaults: page structure, text and behaviour
 //   steady  software drawing with a fixed colour profile, so two captures of one screen differ
 //           only where something changed: the pixel comparisons of ordinary pages
-//   scene   WebGL drawn in software, which is how every CI runner draws it: the film checks
+//   scene   WebGL drawn by whatever the machine has: its graphics card, or software where there is none, as on a CI
+//           runner. The film checks were tuned with it
+//   software  WebGL drawn in software and 2D canvases painted on the processor, where two drawings of one moment come out the
+//           same in every pixel. The other kinds do not promise that: see checkFilmEngineMatchesReference
 const BROWSER_DRAWING = {
   plain: [],
   steady: ['--disable-gpu', '--force-color-profile=srgb'],
-  scene: ['--enable-unsafe-swiftshader', '--use-gl=angle']
+  scene: ['--enable-unsafe-swiftshader', '--use-gl=angle'],
+  software: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--disable-accelerated-2d-canvas']
 };
 
 // The one place a check opens a browser. main() has already refused to run a browser check
@@ -6354,6 +6407,142 @@ async function checkFilmContextRecovery(baseUrl) {
   }
 }
 
+// Every film is drawn by the same two files, assets/js/scene/engine.js and kit.js, so one edit to them can change films nobody was
+// working on. The other film checks each measure one property, and pass a film that has simply come out looking different. This one
+// draws each film with the live engine and again with the copy in tools/film-engine-reference, everything else the same, and
+// compares the two pixel for pixel.
+//
+// It allows no difference at all, which holds for three reasons, each measured on 2026-12-23 by loading one film several times with
+// one engine:
+//   the page's clock and date are held, see holdPageClock, so both drawings are of the same moments;
+//   the scene is drawn in software. On a graphics card two loads differed by up to 202 pixels of 1,296,000, each by 1 or 2 of 255;
+//   the words on labels and boards, which are 2D canvases, are painted on the processor. On the browser's accelerated path about
+//   half of the Expression Parser's 31 came out different on each load, enough to move 1 to 5 pixels of a frame by 1 of 255.
+//
+// Rejected: comparing against stored pictures. Two systems draw the same letters differently, and a tolerance wide enough for that
+// would hide the changes this is for. Drawing both sides in one run needs none, on any machine.
+const REFERENCE_ENGINE = {
+  '/assets/js/scene/engine.js': '/tools/film-engine-reference/engine.js',
+  '/assets/js/scene/kit.js': '/tools/film-engine-reference/kit.js'
+};
+// Where in each act the film is looked at, as shares of the act, and how many frames it runs on the way to each: ten, because the
+// engine reads the page's words again every 140ms and each moment should be drawn behind its own. The camera trails the scroll, so
+// most of these are of a camera on the move. Light mode is switched on without leaving the page, which also covers the rebuild of
+// every set that a theme change makes.
+const FILM_LOOK = { shares: [0.1, 0.3, 0.5, 0.65, 0.8, 0.95], lightShares: [0.3, 0.75], framesPerMoment: 10, square: 90 };
+
+// Runs in the page. Scrolls to one moment of one act, runs the film to it and reads the canvas back before the browser takes the
+// frame away. A moment is, for every square of the frame, a number that changes if any pixel in it does, and its mean brightness,
+// which is only for saying how large a difference is.
+async function readFilmMoment(act, share, look) {
+  const section = document.querySelectorAll('main > .act')[act];
+  const top = section.getBoundingClientRect().top + window.scrollY;
+  window.scrollTo(0, Math.round(top + (Number(section.dataset.stationSpan) || section.offsetHeight) * share));
+  await window.heldClock.settle();
+  window.heldClock.run(look.framesPerMoment);
+
+  const canvas = document.getElementById('chapter-scene');
+  const gl = canvas.getContext('webgl2');
+  const width = gl.drawingBufferWidth;
+  const height = gl.drawingBufferHeight;
+  const pixels = new Uint8Array(width * height * 4);
+  gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  const whole = new Int32Array(pixels.buffer);
+  const across = Math.ceil(width / look.square);
+  const count = across * Math.ceil(height / look.square);
+  const squares = new Int32Array(count).fill(17);
+  const light = new Float64Array(count);
+  for (let y = 0, i = 0; y < height; y++) {
+    const row = Math.floor(y / look.square) * across;
+    for (let x = 0; x < width; x++, i++) {
+      const square = row + Math.floor(x / look.square);
+      squares[square] = Math.imul(squares[square] ^ whole[i], 0x01000193);
+      light[square] += pixels[i * 4] + pixels[i * 4 + 1] + pixels[i * 4 + 2];
+    }
+  }
+  return {
+    squares: [...squares],
+    light: [...light].map((sum) => sum / (look.square * look.square * 3)),
+    page: `opacity ${canvas.style.opacity}, accent ${document.body.style.getPropertyValue('--scene-accent')}`,
+    unread: gl.getError() !== gl.NO_ERROR
+  };
+}
+
+// Every moment of one film. Asked for one at a time, because a browser call that runs for three minutes is given up on, and a whole
+// film in one call would be on its way there on a slow machine.
+async function readFilmLook(browser, url) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error?.message || error)));
+  const moments = [];
+  try {
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    await openPage(page, url, { scene: true, heldClock: true });
+    await page.waitForNetworkIdle({ idleTime: 500, timeout: 20000 }).catch(() => {});
+    await page.addStyleTag({ content: 'html { scroll-behavior: auto !important; } *, *::before, *::after { animation: none !important; transition: none !important; }' });
+    const acts = await page.evaluate(() => (window.chapterFilm ? document.querySelectorAll('main > .act').length : 0));
+    for (const [theme, shares] of [['', FILM_LOOK.shares], [' in Light mode', FILM_LOOK.lightShares]]) {
+      if (theme) await page.evaluate(() => { document.body.dataset.theme = 'light'; });
+      for (let act = 0; act < acts; act++) {
+        for (const share of shares) {
+          moments.push({ where: `act ${act + 1} at ${Math.round(share * 100)}%${theme}`, ...await page.evaluate(readFilmMoment, act, share, FILM_LOOK) });
+        }
+      }
+    }
+    return { moments, error: errors[0] };
+  } finally {
+    await page.close();
+  }
+}
+
+// Why these moments cannot be compared, or null. Two empty canvases are the same in every pixel, and so are two films that never ran.
+function whyLookIsUnusable({ moments, error }) {
+  if (moments.length === 0) return `never started its scene${error ? ` (${error})` : ''}`;
+  const unread = moments.find((moment) => moment.unread);
+  if (unread) return `could not be read back from the canvas in ${unread.where}`;
+  const empty = moments.find((moment) => new Set(moment.squares).size < 2);
+  if (empty) return `drew an empty frame in ${empty.where}`;
+  const seen = new Set(moments.map((moment) => moment.squares.join())).size;
+  if (seen < moments.length * 0.9) return `drew only ${seen} different frames in ${moments.length} moments, so it was hardly running`;
+  return null;
+}
+
+async function checkFilmEngineMatchesReference(baseUrl) {
+  const routes = await filmRoutes();
+  if (routes.length === 0) {
+    failures.push('The film engine reference check found no page carrying the film body class, so it measured nothing.');
+    return;
+  }
+  const reference = await startStaticServer(REFERENCE_ENGINE);
+  const browser = await launchTestBrowser('software');
+  try {
+    for (const route of routes) {
+      const live = await readFilmLook(browser, `${baseUrl}${route}?scene-debug`);
+      const kept = await readFilmLook(browser, `${reference.baseUrl}${route}?scene-debug`);
+      const unusable = [['the live engine', live], ['the copy in tools/film-engine-reference', kept]]
+        .map(([engine, look]) => [engine, whyLookIsUnusable(look)]).filter(([, why]) => why);
+      if (unusable.length > 0 || live.moments.length !== kept.moments.length) {
+        failures.push(`${route} was not compared with the film engine's reference copy: ${unusable.map(([engine, why]) => `with ${engine} it ${why}`).join('; ') || 'the two engines were not read at the same moments'}.`);
+        continue;
+      }
+      const changed = [];
+      live.moments.forEach((moment, i) => {
+        const before = kept.moments[i];
+        const squares = moment.squares.filter((number, square) => number !== before.squares[square]).length;
+        if (squares === 0 && moment.page === before.page) return;
+        const most = Math.max(...moment.light.map((mean, square) => Math.abs(mean - before.light[square])));
+        changed.push({ where: moment.where, squares, of: moment.squares.length, most, page: moment.page === before.page ? '' : `, and the page has ${moment.page} where it had ${before.page}` });
+      });
+      if (changed.length === 0) continue;
+      const worst = changed.reduce((a, b) => (b.most > a.most || (b.most === a.most && b.squares > a.squares) ? b : a));
+      failures.push(`${route} is drawn differently by assets/js/scene/engine.js and kit.js than by the copies in tools/film-engine-reference, at ${changed.length} of ${live.moments.length} moments. The largest change is in ${worst.where}: ${worst.squares} of ${worst.of} squares of the frame, one of them by ${worst.most.toFixed(2)} of 255 on average${worst.page}. A look option has to leave every film as it was until a film turns it on. If all films are meant to change and the owner has approved how they look, tools/film-engine-reference/README.md says how to replace the copies.`);
+    }
+  } finally {
+    await browser.close();
+    await new Promise((resolveClose) => reference.server.close(resolveClose));
+  }
+}
+
 // The engine takes a stage object so a chapter can be staged differently from the first one. Its
 // defaults are the first chapter's values, and an option it does not know, or a value of the wrong
 // kind, has to stop the scene from mounting: ignoring a misspelt option would stage a chapter as the
@@ -6523,6 +6712,8 @@ const CHECKS = [
     fault: { breaks: 'the page says its scene is live whether or not it is', file: 'assets/js/film.js', find: 'body.classList.add("is-choreographed");', replace: 'body.classList.add("is-choreographed", "scene-live");', says: 'claims its scene is live when the browser has no WebGL' } },
   { run: checkFilmContextRecovery, served: true, guarantees: "On every film, the scene redraws identically after the browser takes its WebGL context away and gives it back.",
     fault: { breaks: 'the scene is hidden once its graphics context comes back', file: 'assets/js/scene/engine.js', find: 'const osReducedMotion = window.matchMedia(', replace: 'canvas.addEventListener("webglcontextrestored", () => { canvas.style.display = "none"; });\n  const osReducedMotion = window.matchMedia(', says: 'does not come back after the context is restored' } },
+  { run: checkFilmEngineMatchesReference, served: true, guarantees: "The film engine draws every film, in the default theme and in Light mode, pixel for pixel as the copy in tools/film-engine-reference does.",
+    fault: { breaks: "every film's fog is a three hundredth thicker", file: 'assets/js/scene/engine.js', find: 'fog: 0.003,', replace: 'fog: 0.00301,', says: 'is drawn differently by assets/js/scene/engine.js' } },
   { run: checkFilmStageOptions, served: true, guarantees: "The film engine accepts valid stage options and throws on unknown or invalid ones, so a misspelt option cannot pass silently.",
     fault: { breaks: 'the engine takes a stage option it does not know', file: 'assets/js/scene/engine.js', find: 'if (!(key in STAGE_DEFAULTS)) throw', replace: 'if (false) throw', says: 'The engine accepted an option the engine does not know' } },
   { run: checkThemeLife, served: true, guarantees: "Each theme's life starts when picked, hands index.html and projects.html back exactly as written, and never loads on a film page.",
