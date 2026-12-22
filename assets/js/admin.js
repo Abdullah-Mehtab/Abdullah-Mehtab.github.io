@@ -16,7 +16,12 @@
     if (!supabaseClientPromise) {
       supabaseClientPromise = import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm")
         .then(({ createClient }) => createClient(config.supabaseUrl, config.supabaseAnonKey))
-        .catch(() => null);
+        .catch(() => {
+          // A load that failed is not kept as the answer: the next call tries again, so Refresh on
+          // the health panel can find the client once the network is back.
+          supabaseClientPromise = null;
+          return null;
+        });
     }
     return supabaseClientPromise;
   }
@@ -344,18 +349,15 @@
 
     if (emailInput && config.adminEmailHint) emailInput.placeholder = config.adminEmailHint;
 
-    // Before the early return on purpose: a client that will not load is exactly the outage this
-    // panel exists to show, and returning first would leave it stuck on its placeholder.
-    if (refreshHealth) refreshHealth.addEventListener("click", checkHealth);
-    await checkHealth();
-
-    if (!supabase) {
-      setStatus("Supabase config is missing.");
-      return;
-    }
-
+    // Attached before the health checks, which take seconds. Until the form has a handler, its
+    // button submits it the browser's own way: the page reloads with the typed address in the URL
+    // and no link is sent.
     login.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (!supabase) {
+        setStatus("Supabase config is missing.");
+        return;
+      }
       const email = new FormData(login).get("email");
       const { error } = await supabase.auth.signInWithOtp({
         email,
@@ -369,6 +371,16 @@
       });
       setStatus(error ? "That address cannot sign in here." : "If that address can moderate, a sign-in link is on its way.");
     });
+
+    // Before the early return on purpose: a client that will not load is exactly the outage this
+    // panel exists to show, and returning first would leave it stuck on its placeholder.
+    if (refreshHealth) refreshHealth.addEventListener("click", checkHealth);
+    await checkHealth();
+
+    if (!supabase) {
+      setStatus("Supabase config is missing.");
+      return;
+    }
 
     refresh.addEventListener("click", loadComments);
     refreshVisitors.addEventListener("click", loadVisitors);

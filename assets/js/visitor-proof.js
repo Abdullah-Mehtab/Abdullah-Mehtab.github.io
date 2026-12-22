@@ -21,36 +21,38 @@
     return `${prefix}_${id}`;
   }
 
-  function readStorage(storage, key) {
+  // The store is named, not passed in: where a browser blocks site data, reading window.localStorage
+  // itself throws, and that has to happen inside the try.
+  function readStorage(storeName, key) {
     try {
-      return storage.getItem(key);
+      return window[storeName].getItem(key);
     } catch (_) {
       return "";
     }
   }
 
-  function writeStorage(storage, key, value) {
+  function writeStorage(storeName, key, value) {
     try {
-      storage.setItem(key, value);
+      window[storeName].setItem(key, value);
     } catch (_) {
       // Analytics should not break strict privacy or storage-restricted sessions.
     }
   }
 
   function getPersistentId() {
-    let id = readStorage(localStorage, visitorKey);
+    let id = readStorage("localStorage", visitorKey);
     if (!id) {
       id = randomId("visitor");
-      writeStorage(localStorage, visitorKey, id);
+      writeStorage("localStorage", visitorKey, id);
     }
     return clean(id, 80);
   }
 
   function getSessionId() {
-    let id = readStorage(sessionStorage, sessionKey);
+    let id = readStorage("sessionStorage", sessionKey);
     if (!id) {
       id = randomId("session");
-      writeStorage(sessionStorage, sessionKey, id);
+      writeStorage("sessionStorage", sessionKey, id);
     }
     return clean(id, 80);
   }

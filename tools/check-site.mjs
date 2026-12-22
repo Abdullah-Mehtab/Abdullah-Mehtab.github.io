@@ -1477,6 +1477,143 @@ async function checkCommentFailureSaysWhatNext(browser, baseUrl) {
   }
 }
 
+// Served in place of the Supabase library's CDN file. The checks reach nothing outside this
+// machine, so the real library and the real project are both out of reach, and without a stand-in
+// no check could tell a comment that was saved from one that was not. It answers the calls
+// comments.js and admin.js make, keeps what it was sent on window.__sentToBackend, and waits
+// window.__backendDelayMs before each answer.
+const STAND_IN_SUPABASE_LIBRARY = [
+  'const answer = (value) => new Promise((resolve) => setTimeout(() => resolve(value), window.__backendDelayMs || 0));',
+  'const sent = (window.__sentToBackend = window.__sentToBackend || { comments: [], signIns: [] });',
+  'function rows() {',
+  '  const query = { then: (onDone, onFail) => answer({ data: [], error: null, count: 0 }).then(onDone, onFail) };',
+  '  for (const step of ["select", "eq", "order", "limit", "update"]) query[step] = () => query;',
+  '  query.insert = (row) => { sent.comments.push(row); return answer({ error: null }); };',
+  '  return query;',
+  '}',
+  'export function createClient() {',
+  '  return {',
+  '    from: () => rows(),',
+  '    auth: {',
+  '      getSession: () => answer({ data: { session: null } }),',
+  '      signInWithOtp: ({ email }) => { sent.signIns.push(email); return answer({ error: null }); },',
+  '      signOut: () => answer({ error: null })',
+  '    }',
+  '  };',
+  '}'
+].join('\n');
+
+// Opens a page that may load from the local copy and gets the stand-in library for the CDN's.
+// While network.libraryDown is true the library request fails, as it does on a dropped connection.
+async function openWithStandInBackend(browser, baseUrl, path, network, beforePageScripts) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1440, height: 900 });
+  if (beforePageScripts) await page.evaluateOnNewDocument(beforePageScripts);
+  await page.setRequestInterception(true);
+  page.on('request', (request) => {
+    if (request.isInterceptResolutionHandled()) return;
+    const target = request.url();
+    if (target === baseUrl || target.startsWith(`${baseUrl}/`) || /^(data|blob|about):/.test(target)) {
+      request.continue();
+    } else if (target.includes('/@supabase/supabase-js') && !network.libraryDown) {
+      request.respond({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: STAND_IN_SUPABASE_LIBRARY });
+    } else {
+      request.abort('blockedbyclient');
+    }
+  });
+  await page.goto(`${baseUrl}${path}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  return page;
+}
+
+// Four ways a visitor's comment or the owner's sign-in was lost with nothing on the page saying so,
+// each reproduced on 2026-12-22 before it was fixed:
+//   - a browser that refuses to save site data was told a comment that had been saved did not send,
+//     with the text left in the box to be sent again;
+//   - a browser that blocks site data got no answer at all to Post comment;
+//   - one failed load of the library was kept as the answer, so every later post failed until a reload;
+//   - the admin form had no handler until the health checks finished, so pressing its button in
+//     those seconds reloaded the page with the typed address in the URL and sent no link.
+async function checkCommentsAndSignInSurviveFaults(baseUrl) {
+  const refuseWrites = () => {
+    Storage.prototype.setItem = function refuse() { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); };
+  };
+  const denyStorage = () => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Access is denied for this document.', 'SecurityError'); } });
+  };
+  const typed = 'A comment for the stand-in backend.';
+  const openThread = async (page) => {
+    await page.evaluate(() => document.querySelector('[data-comments]').scrollIntoView());
+    await page.waitForFunction(() => document.querySelector('[data-comments] .comment-list')?.textContent.trim(), { timeout: 20000 });
+  };
+  const postComment = async (page) => {
+    await page.type('[data-comments] input[name="author_name"]', 'Check');
+    await page.type('[data-comments] textarea[name="body"]', typed);
+    await page.click('[data-comments] button[type="submit"]');
+    await page.waitForFunction(() => { const t = document.querySelector('[data-comments] .comment-status').textContent; return t && !/^Posting/.test(t); }, { timeout: 8000 }).catch(() => {});
+    return page.evaluate(() => ({
+      status: document.querySelector('[data-comments] .comment-status').textContent,
+      saved: (window.__sentToBackend?.comments || []).length,
+      kept: document.querySelector('[data-comments] textarea[name="body"]').value
+    }));
+  };
+  const judgeComment = (when, result) => {
+    if (result.saved !== 1) failures.push(`${when}, Post comment on the home page saved ${result.saved} comments and answered "${result.status}". The comment has to be sent once.`);
+    else if (!/^Sent/.test(result.status)) failures.push(`${when}, a comment that was saved was answered with "${result.status}". The visitor is told it failed and sends it again.`);
+    else if (result.kept) failures.push(`${when}, a comment was saved and the box still holds its text, ready to be sent twice.`);
+  };
+
+  const browser = await launchTestBrowser('plain');
+  try {
+    // The library case goes last: it is the one that can save the time of a post, and that time
+    // would hold back the next case's post for 25 seconds.
+    for (const [when, before] of [['In a browser that refuses to save site data', refuseWrites], ['In a browser that blocks site data', denyStorage]]) {
+      const page = await openWithStandInBackend(browser, baseUrl, '/index.html', { libraryDown: false }, before);
+      try {
+        await openThread(page);
+        judgeComment(when, await postComment(page));
+      } finally {
+        await page.close();
+      }
+    }
+
+    const network = { libraryDown: true };
+    const page = await openWithStandInBackend(browser, baseUrl, '/index.html', network);
+    try {
+      await openThread(page);
+      const offline = await page.evaluate(() => document.querySelector('[data-comments] .comment-list').textContent.trim());
+      if (!/not loading/i.test(offline)) {
+        failures.push(`The comment check could not set up a failed library load: the thread says "${offline}" where it should say comments are not loading, so the retry was not tested.`);
+      } else {
+        network.libraryDown = false;
+        judgeComment('After the comment library failed to load once and the network came back', await postComment(page));
+      }
+    } finally {
+      await page.close();
+    }
+
+    const admin = await openWithStandInBackend(browser, baseUrl, '/admin.html', { libraryDown: false }, () => { window.__backendDelayMs = 1500; });
+    try {
+      await admin.waitForSelector('.health-state.is-checking', { timeout: 20000 });
+      await admin.type('[data-admin-login] input[name="email"]', 'someone@example.com');
+      const stillChecking = await admin.evaluate(() => Boolean(document.querySelector('.health-state.is-checking')));
+      await admin.click('[data-admin-login] button[type="submit"]');
+      await admin.waitForFunction(() => document.querySelector('[data-admin-status]')?.textContent || window.location.search, { timeout: 8000 }).catch(() => {});
+      await new Promise((resolveWait) => setTimeout(resolveWait, 500));
+      const seen = await admin.evaluate(() => ({
+        search: window.location.search,
+        status: document.querySelector('[data-admin-status]')?.textContent || '',
+        asked: (window.__sentToBackend?.signIns || []).length
+      }));
+      if (!stillChecking) failures.push('The admin sign-in check could not press the button while the health rows were still checking, so it did not test those seconds.');
+      else if (seen.search.includes('email=')) failures.push('On admin.html, Send magic link pressed while the health rows were still checking reloaded the page with the typed address in the URL and asked for no link.');
+      else if (seen.asked !== 1 || !/sign-in link/.test(seen.status)) failures.push(`On admin.html, Send magic link pressed while the health rows were still checking asked for ${seen.asked} links and answered "${seen.status}".`);
+    } finally {
+      await admin.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}
 
 // The ring is every pixel that changes when the outline is hidden. Each is compared with the
 // pixel that shows through in its place.
@@ -1606,7 +1743,9 @@ async function checkVisitCounting(baseUrl) {
   const cases = [
     { name: 'the local copy as served, in a browser that does not report automation', published: false, automated: false, expectVisit: false },
     { name: 'the local copy presented as the published host, in an automated browser', published: true, automated: true, expectVisit: false },
-    { name: 'the local copy presented as the published host, in a browser that does not report automation', published: true, automated: false, expectVisit: true }
+    { name: 'the local copy presented as the published host, in a browser that does not report automation', published: true, automated: false, expectVisit: true },
+    // Reading window.localStorage throws where a browser blocks site data. The visit still counts: reproduced lost on 2026-12-22.
+    { name: 'the local copy presented as the published host, in a browser that blocks site data and does not report automation', published: true, automated: false, storageDenied: true, expectVisit: true }
   ];
 
   for (const testCase of cases) {
@@ -1623,6 +1762,11 @@ async function checkVisitCounting(baseUrl) {
             get: () => held,
             set: (value) => { held = { ...value, visitorProofHost: window.location.hostname }; }
           });
+        });
+      }
+      if (testCase.storageDenied) {
+        await page.evaluateOnNewDocument(() => {
+          Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Access is denied for this document.', 'SecurityError'); } });
         });
       }
       await openPage(page, `${baseUrl}/`);
@@ -6330,7 +6474,9 @@ const CHECKS = [
     fault: { breaks: 'Light mode writes its paragraphs in pale grey', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="light"] {', replace: 'body[data-theme="light"] main p { color: #cccccc !important; }\nbody[data-theme="light"] {', says: 'In the light theme, ' } },
   { run: checkKeyboardAndAssistive, served: true, guarantees: "Visitors get a visible focus ring in every theme, spoken labels, reduced motion without script, and comment errors saying what to do.",
     fault: { breaks: 'the menu no longer tells a screen reader which page is open', file: 'assets/js/portfolio-v2.js', find: 'link.setAttribute("aria-current", "page");', replace: '', says: 'marks the current page for the eye but not for a screen reader' } },
-  { run: checkVisitCounting, served: true, guarantees: "The visitor counter stays silent for local previews and automated browsers, yet tries to record a real visitor on the published host.",
+  { run: checkCommentsAndSignInSurviveFaults, served: true, guarantees: "A comment still sends, once, when the browser refuses storage or the library failed to load once, and the admin sign-in works before the health rows settle.",
+    fault: { breaks: 'a comment saved in a browser that refuses storage is reported as not sent', file: 'assets/js/comments.js', find: 'rememberPostTime();', replace: 'localStorage.setItem(localPrefix + "last-post", String(Date.now()));', says: 'a comment that was saved was answered with' } },
+  { run: checkVisitCounting, served: true, guarantees: "The visitor counter stays silent for local previews and automated browsers, yet tries to record a real visitor on the published host, with or without storage.",
     fault: { breaks: 'the visitor counter counts visits to a local preview', file: 'assets/js/site-config.js', find: 'visitorProofHost: "abdullah-mehtab.github.io"', replace: 'visitorProofHost: "127.0.0.1"', says: 'the visitor counter tried to record a visit' } },
 ];
 

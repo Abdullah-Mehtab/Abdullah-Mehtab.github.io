@@ -77,7 +77,12 @@
     if (!supabaseClientPromise) {
       supabaseClientPromise = import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm")
         .then(({ createClient }) => createClient(config.supabaseUrl, config.supabaseAnonKey))
-        .catch(() => null);
+        .catch(() => {
+          // A load that failed is not kept as the answer: the next call tries again, so a comment
+          // can still send once the network is back, without a reload.
+          supabaseClientPromise = null;
+          return null;
+        });
     }
     return supabaseClientPromise;
   }
@@ -88,6 +93,24 @@
       return comments.map(sanitizeComment).filter((comment) => comment.body);
     } catch (_) {
       return [];
+    }
+  }
+
+  // The time of the last post is kept in storage so the 25 second gap survives a reload. A browser
+  // that refuses storage gets no gap. It must not lose the comment, or be told a sent one failed.
+  function readLastPostTime() {
+    try {
+      return Number(localStorage.getItem(localPrefix + "last-post") || 0);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function rememberPostTime() {
+    try {
+      localStorage.setItem(localPrefix + "last-post", String(Date.now()));
+    } catch (_) {
+      // Without storage there is no gap to keep.
     }
   }
 
@@ -227,8 +250,7 @@
       const data = new FormData(form);
       if (data.get("website")) return;
 
-      const lastPost = Number(localStorage.getItem(localPrefix + "last-post") || 0);
-      if (Date.now() - lastPost < 25000) {
+      if (Date.now() - readLastPostTime() < 25000) {
         status.textContent = "Slow down a bit. The internet will survive 25 seconds.";
         return;
       }
@@ -242,7 +264,7 @@
       status.textContent = "Posting...";
       try {
         const result = await saveComment(key, payload);
-        localStorage.setItem(localPrefix + "last-post", String(Date.now()));
+        rememberPostTime();
         form.reset();
         status.textContent = wasCleaned
           ? `${result.message} Unsafe markup was removed before saving.`
