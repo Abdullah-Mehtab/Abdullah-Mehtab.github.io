@@ -458,31 +458,54 @@ float textClearAmount() {
 // them the dark rows of boards and screens came out pale grey in Light mode (the Expression Parser's stack table, Cyber Sentinel's
 // Kibana panel, 2026-10-30). The dark themes were tuned by eye under both and keep them. A texture a set already gave a colour
 // space, the nameplates' included, is the set's own decision and is left alone.
-function settlePaintedType(group) {
-  group.traverse((node) => {
-    const materials = Array.isArray(node.material) ? node.material : node.material ? [node.material] : [];
-    for (const material of materials) {
-      const map = material.map;
-      if (!map || !map.isCanvasTexture || map.colorSpace !== THREE.NoColorSpace) continue;
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.needsUpdate = true;
-      material.fog = false;
-      material.needsUpdate = true;
-    }
-  });
+function settlePaintedType(material) {
+  const map = material.map;
+  if (!map || !map.isCanvasTexture || map.colorSpace !== THREE.NoColorSpace) return;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.needsUpdate = true;
+  material.fog = false;
+  material.needsUpdate = true;
 }
 
-// Patches every material in a group except the nameplates, which have their own pass for
-// staying off the words. A material that blends loses opacity; one that does not is mixed
+// Fades one material behind the page's words. One that blends loses opacity; one that does not is mixed
 // toward the room's colour, which is what the fog already does with distance. Decided when the
 // material compiles: a material that changes its blending afterwards keeps its first answer.
+function clearBehindText(material) {
+  if (material.userData.clearsBehindText) return;
+  material.userData.clearsBehindText = true;
+  const blends = material.transparent;
+  // A set may already patch its own material's shader, as a keyboard whose key edges go down with their keys does. Its patch
+  // runs first and this one is added after it, and the compiled program is keyed on both, so neither replaces the other.
+  const own = material.userData.ownShader ? material.onBeforeCompile : null;
+  const ownKey = own ? material.customProgramCacheKey() : "";
+  material.onBeforeCompile = (shader, renderer) => {
+    if (own) own.call(material, shader, renderer);
+    Object.assign(shader.uniforms, textClearUniforms);
+    // The shaders of points and sprites have no such line, so nothing is added to them: dust and glows carry the mark above and are
+    // not faded. A material drawn by any other shader without it would slip through the same way.
+    shader.fragmentShader = TEXT_CLEAR_DECLARATIONS + shader.fragmentShader.replace(
+      "#include <dithering_fragment>",
+      "#include <dithering_fragment>\n" + (blends
+        ? "gl_FragColor.a *= 1.0 - textClearAmount();"
+        : "gl_FragColor.rgb = mix(gl_FragColor.rgb, uTextRoom, textClearAmount());")
+    );
+  };
+  material.customProgramCacheKey = () => ownKey + (blends ? "clearBehindTextBlend" : "clearBehindTextMix");
+  material.needsUpdate = true;
+}
+
+// Everything the engine changes about how a finished set is drawn, in one walk over it. A set is built by its own file, which knows
+// none of this. Called once for each set and for each piece of scenery between them, whenever the world is built.
 //
-// Two kinds of thing are left whole, by owner decision 2026-10-05. A screen keeps its content:
+//   keepsBodies  the set declares itself contained, so its solid bodies are not faded behind the words
+//   lightRoom    the theme's rooms are pale, so the type painted into the set's canvases needs its colour settled
+//
+// Two kinds of thing are left whole behind the words, by owner decision 2026-10-05. A screen keeps its content:
 // the closing act's Kibana title faded with the Outcome column it passes behind at the end of
 // the act. And a set that declares itself contained keeps its solid bodies, because it is meant
 // to be seen whole: act one's board faded at the corner where it meets the opening paragraph.
 // Their lines and the scenery around them still fade.
-function clearBehindText(group, keepsBodies) {
+function prepareMaterials(group, { keepsBodies = false, lightRoom = false } = {}) {
   const isScenery = (node) => {
     for (let n = node; n && n !== group.parent; n = n.parent) {
       if (n.userData && n.userData.ambient) return true;
@@ -490,34 +513,24 @@ function clearBehindText(group, keepsBodies) {
     return false;
   };
   group.traverse((node) => {
-    if (!node.material || (node.userData && node.userData.caption)) return;
+    if (!node.material) return;
+    const materials = Array.isArray(node.material) ? node.material : [node.material];
+    if (lightRoom) materials.forEach(settlePaintedType);
+    // A nameplate is drawn over the set rather than inside it. A caption half behind a monitor stand is a
+    // fragment, and depth-sorting a label against the thing it names never ends well. It is not faded: keepNameplatesLegible
+    // keeps it off the words.
+    if (node.userData && node.userData.caption) {
+      node.material.depthTest = false;
+      node.renderOrder = 12;
+      return;
+    }
     // A screen the set marks `fadesBehindText` is faded like the rest: one a camera tour pans behind the words, where leaving it bright
     // would put lit content behind a heading (owner ruling for the Offensive Security Home Lab, 2026-10-18).
     if (node.userData && node.userData.screen && !node.userData.fadesBehindText) return;
     // The same mark on a solid body of a contained set fades it too: one a camera tour passes behind the words, where the close shots
     // of a touring closing act put parts of the set behind the copy (owner ruling for the Offensive Security Home Lab, 2026-10-19).
     if (keepsBodies && node.isMesh && !isScenery(node) && !(node.userData && node.userData.fadesBehindText)) return;
-    for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
-      if (material.userData.clearsBehindText) continue;
-      material.userData.clearsBehindText = true;
-      const blends = material.transparent;
-      // A set may already patch its own material's shader, as a keyboard whose key edges go down with their keys does. Its patch
-      // runs first and this one is added after it, and the compiled program is keyed on both, so neither replaces the other.
-      const own = material.userData.ownShader ? material.onBeforeCompile : null;
-      const ownKey = own ? material.customProgramCacheKey() : "";
-      material.onBeforeCompile = (shader, renderer) => {
-        if (own) own.call(material, shader, renderer);
-        Object.assign(shader.uniforms, textClearUniforms);
-        shader.fragmentShader = TEXT_CLEAR_DECLARATIONS + shader.fragmentShader.replace(
-          "#include <dithering_fragment>",
-          "#include <dithering_fragment>\n" + (blends
-            ? "gl_FragColor.a *= 1.0 - textClearAmount();"
-            : "gl_FragColor.rgb = mix(gl_FragColor.rgb, uTextRoom, textClearAmount());")
-        );
-      };
-      material.customProgramCacheKey = () => ownKey + (blends ? "clearBehindTextBlend" : "clearBehindTextMix");
-      material.needsUpdate = true;
-    }
+    materials.forEach(clearBehindText);
   });
 }
 
@@ -617,12 +630,6 @@ function keepNameplatesLegible(stations, camera, probe, plates, narrow, width, h
       if (node.parent && node.parent !== station.group && nodeIsBehindAnother(node.parent, station.group, camera)) {
         node.material.opacity = 0;
         return;
-      }
-      // Drawn over the set rather than inside it. A caption half behind a monitor stand is a
-      // fragment, and depth-sorting a label against the thing it names never ends well.
-      if (node.material.depthTest) {
-        node.material.depthTest = false;
-        node.renderOrder = 12;
       }
       plates.push({ node, box, range: node.userData.range, primary: Boolean(node.userData.primary) });
     });
@@ -1308,15 +1315,14 @@ export function mountFilm({ canvas, buildStations, stage }) {
       // time the window is measured again.
       station.group.userData.baseScale = station.group.scale.x || 1;
       scene.add(station.group);
-      if (palette.lightRoom) settlePaintedType(station.group);
+      prepareMaterials(station.group, { keepsBodies: Boolean(station.contained), lightRoom: palette.lightRoom });
     });
     ambience = buildTrackAmbience(scene, palette, stations.length);
-    for (const station of stations) clearBehindText(station.group, Boolean(station.contained));
-    for (const part of [ambience.field, ambience.logs, ambience.ticks]) clearBehindText(part);
+    for (const part of [ambience.field, ambience.logs, ambience.ticks]) prepareMaterials(part);
     if (stageOptions.cable !== false) {
       cable = buildCable(stageOptions.cable, palette);
       scene.add(cable.group);
-      clearBehindText(cable.group);
+      prepareMaterials(cable.group);
     }
     renderer.setClearColor(palette.rooms[0], 1);
     // The fog is what makes an act a place, and it is also what hid the next set during a

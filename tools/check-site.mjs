@@ -5672,16 +5672,16 @@ async function checkFilmTextClearKeepsWhole(baseUrl) {
       if (found.screens === 0) failures.push(`${route} marks no screens, so whether the text fade leaves them whole was not checked.`);
       if (found.bodies === 0) failures.push(`${route} has no contained set with a solid body, so whether the text fade leaves them whole was not checked.`);
       for (const item of found.screensNotFaded.slice(0, 4)) {
-        failures.push(`${route} marks ${item} to fade behind the page's words and it does not. See fadesBehindText in clearBehindText in engine.js.`);
+        failures.push(`${route} marks ${item} to fade behind the page's words and it does not. See fadesBehindText in prepareMaterials in engine.js.`);
       }
       for (const item of found.bodiesNotFaded.slice(0, 4)) {
-        failures.push(`${route} marks ${item} of a contained set to fade behind the page's words and it does not. See fadesBehindText in clearBehindText in engine.js.`);
+        failures.push(`${route} marks ${item} of a contained set to fade behind the page's words and it does not. See fadesBehindText in prepareMaterials in engine.js.`);
       }
       for (const item of found.screensFaded.slice(0, 4)) {
-        failures.push(`${route} fades ${item} behind the page's words. A screen's content stays whole: see clearBehindText in engine.js.`);
+        failures.push(`${route} fades ${item} behind the page's words. A screen's content stays whole: see prepareMaterials in engine.js.`);
       }
       if (found.bodiesFaded.length) {
-        failures.push(`${route} fades ${found.bodiesFaded.length} solid bodies of a contained set behind the page's words (${found.bodiesFaded.slice(0, 4).join(', ')}). A set meant to be seen whole keeps its bodies whole: see clearBehindText in engine.js.`);
+        failures.push(`${route} fades ${found.bodiesFaded.length} solid bodies of a contained set behind the page's words (${found.bodiesFaded.slice(0, 4).join(', ')}). A set meant to be seen whole keeps its bodies whole: see prepareMaterials in engine.js.`);
       }
       if (found.scenery > 0 && found.sceneryFaded === 0) {
         failures.push(`${route} fades none of its ${found.scenery} pieces of scenery behind the page's words, so the fade is not running at all.`);
