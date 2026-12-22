@@ -108,7 +108,7 @@
     const file = (window.location.pathname.split("/").pop() || "index.html").toLowerCase();
     document.querySelectorAll(".nav-links a, .mobile-nav a").forEach((link) => {
       const href = (link.getAttribute("href") || "").toLowerCase();
-      if (href === file || (file === "" && href === "index.html")) {
+      if (href === file) {
         link.classList.add("active");
         link.setAttribute("aria-current", "page");
       }
@@ -331,7 +331,6 @@
     if (!buttons.length || !cards.length) return;
 
     const labels = {
-      all: "all projects",
       security: "security projects",
       devops: "DevOps projects",
       fullstack: "FullStack projects",
@@ -553,7 +552,7 @@
     }, { threshold: 0.16 });
 
     targets.forEach((target, index) => {
-      target.style.transitionDelay = `${Math.min(index % 6, 5) * 55}ms`;
+      target.style.transitionDelay = `${(index % 6) * 55}ms`;
       observer.observe(target);
     });
   }

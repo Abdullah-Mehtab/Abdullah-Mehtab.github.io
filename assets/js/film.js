@@ -63,7 +63,6 @@
   if (jumpable.length > 1) {
     const rail = document.createElement("nav");
     rail.className = "film-act-nav";
-    rail.dataset.actNav = "";
     rail.setAttribute("aria-label", "Jump to a part of this page");
     for (const act of jumpable) {
       const link = document.createElement("a");
@@ -87,7 +86,6 @@
   // The first screen is a title card, and a title card looks finished. This says it is not.
   const scrollCue = document.createElement("div");
   scrollCue.className = "film-scroll-cue";
-  scrollCue.dataset.scrollCue = "";
   scrollCue.setAttribute("aria-hidden", "true");
   const cueWord = document.createElement("span");
   cueWord.textContent = "Scroll";
@@ -108,13 +106,11 @@
   const play = document.createElement("button");
   play.type = "button";
   play.className = "film-play";
-  play.dataset.filmPlay = "";
   play.setAttribute("aria-label", "Play through the page");
   const playIcon = document.createElement("span");
   playIcon.className = "film-play-icon";
   playIcon.setAttribute("aria-hidden", "true");
   const playWord = document.createElement("span");
-  playWord.className = "film-play-word";
   playWord.textContent = "Play";
   play.append(playIcon, playWord);
   body.appendChild(play);
@@ -272,7 +268,7 @@
       // A wheel or key event on the window has the window as its target, which is not a Node,
       // and Node.contains throws on it rather than returning false.
       const from = e.target instanceof Node ? e.target : null;
-      const onControl = Boolean(from) && (from === play || play.contains(from));
+      const onControl = Boolean(from) && play.contains(from);
       // The control is exempt only from what leads to its own click, and not from everything a
       // reader does while the pointer happens to be over it or the button happens to hold focus.
       //
@@ -484,9 +480,7 @@
 
     // Past the last act the copy goes back to the full measure, because there is no set left
     // for it to be leaving room for: the canvas has faded out by then.
-    if (body.classList.contains("past-chapter") !== pastChapter) {
-      body.classList.toggle("past-chapter", pastChapter);
-    }
+    body.classList.toggle("past-chapter", pastChapter);
 
     // The rooms end with the chapter. Past the last act the page is a comment thread and a
     // footer, and perspective rays behind a form read as lines through its placeholder.

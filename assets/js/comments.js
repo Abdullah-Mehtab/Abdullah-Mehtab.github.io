@@ -148,10 +148,7 @@
         created_at: new Date().toISOString()
       });
       writeLocal(key, comments.slice(0, 50));
-      return {
-        mode: "local",
-        message: "Saved."
-      };
+      return { message: "Saved." };
     }
 
     const { error } = await supabase.from("comments").insert({
@@ -162,10 +159,7 @@
     });
 
     if (error) throw error;
-    return {
-      mode: "supabase",
-      message: "Sent. It will appear after review."
-    };
+    return { message: "Sent. It will appear after review." };
   }
 
   function render(root, result) {
@@ -254,7 +248,7 @@
           ? `${result.message} Unsafe markup was removed before saving.`
           : result.message;
         loadComments(key).then((loaded) => render(root, loaded));
-      } catch (error) {
+      } catch (_) {
         status.textContent = "Comment did not send. The server is not reachable right now, so nothing was saved. Your text is still in the box: try again in a minute.";
       }
     });
@@ -266,7 +260,7 @@
 
     roots.forEach((root) => {
       if (root.dataset.ready === "true" || root.innerHTML.trim()) return;
-      root.innerHTML = '<div class="comment-shell comment-shell-lazy"><p class="comment-note">Comments load when this section is nearby.</p></div>';
+      root.innerHTML = '<div class="comment-shell"><p class="comment-note">Comments load when this section is nearby.</p></div>';
     });
 
     if (!("IntersectionObserver" in window)) {

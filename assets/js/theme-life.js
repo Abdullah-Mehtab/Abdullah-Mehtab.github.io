@@ -200,7 +200,6 @@
       // 6. Strips of tape hold the photo and the cards that are pinned rather than laid flat.
       const taped = [...document.querySelectorAll(".profile-panel, .about-snapshot, .download-card, .todo-column")];
       taped.forEach((card) => {
-        card.classList.add("paper-taped");
         ["left", "right"].forEach((side) => {
           const tape = document.createElement("span");
           tape.className = `paper-tape paper-tape-${side}`;
@@ -210,7 +209,6 @@
         });
       });
       undo.push(() => taped.forEach((card) => {
-        unmark(card, "paper-taped");
         card.querySelectorAll(":scope > .paper-tape").forEach((tape) => tape.remove());
       }));
 

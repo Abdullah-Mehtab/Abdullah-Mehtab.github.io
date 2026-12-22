@@ -72,7 +72,7 @@
       hash ^= text.charCodeAt(index);
       hash = Math.imul(hash, 16777619);
     }
-    return Math.abs(hash >>> 0).toString(16);
+    return (hash >>> 0).toString(16);
   }
 
   function getPageSlug() {
