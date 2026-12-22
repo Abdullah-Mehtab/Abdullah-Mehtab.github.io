@@ -17,9 +17,9 @@
      static rendering is the real design.
 
   Stacking contract, because this page shares a stylesheet with the site chrome. Owned by
-  portfolio-v2.css: header 30, style panel 40, skip link 45, cursor canvas 999. Owned here:
-  stage 0, document content 2, chapter chrome 25. Nothing here
-  goes above 25, so the header, the style panel and the cursor trail all stay on top.
+  portfolio-v2.css: header 30, style panel 40, cursor canvas 45, skip link 999. Owned here:
+  stage 0, document content 2, chapter chrome 20 to 27. Nothing here
+  goes above 27, so the header, the style panel and the cursor trail all stay on top.
 */
 
 @font-face {
@@ -432,8 +432,8 @@ body.film .site-footer {
 
   The strip itself is not touched and is not ours to touch: it stays exactly as it is on every
   page including this one, by owner ruling of 2026-09-14, and the mountains, the hills, the
-  trees and the truck are all left alone. Only the 3px #000 it inherits from animations.css is
-  restated here, scoped to this page, because animations.css is shared with five others.
+  trees and the truck are all left alone. Only the 3px border it inherits from animations.css is
+  restated here, scoped to this page, because animations.css is shared with the other pages.
 
   Worth recording that this is subtler than it was reported: a reviewer found it by reading the
   stylesheet and said plainly that no frame it was given reached that far down the page. Looked
@@ -1363,7 +1363,7 @@ body.film .chapter-close-links {
 }
 
 /*
-  ?still. A debug mode, and the only place on this site that reaches for !important: the point
+  ?still. A debug mode, and one that reaches for !important on everything: the point
   of it is that nothing is allowed to still be arriving, so it has to beat every transition on
   the page including ones written after it.
 */

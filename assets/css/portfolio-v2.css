@@ -4625,7 +4625,7 @@ body[data-cursor="reticle"] .cursor-reticle {
   color: var(--muted);
 }
 
-/* Every page puts the nav, five links and the style controls before the content, so without
+/* Every page puts the nav, its links and the style controls before the content, so without
    this a keyboard or screen-reader user tabs through all of it on every page. Hidden off-screen
    until focused rather than display:none, which would take it out of the tab order entirely. */
 .skip-link {
