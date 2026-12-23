@@ -15,7 +15,7 @@
 //   The pointer moves the camera's look target, not the page. Nothing on screen is attached to
 //   the cursor, and yet the frame answers it. That is the whole trick.
 import * as THREE from "../../vendor/three/three.module.min.js";
-import { clamp01, lerp, ease, motes, seeded } from "./kit.js";
+import { addToShader, clamp01, lerp, ease, motes, seeded } from "./kit.js";
 import { buildRun, lightSet } from "./lit.js";
 
 // How far apart the sets sit along the track.
@@ -121,6 +121,8 @@ const ROOM_LIFT = [0, 0.034, 0.014, 0.05];
 //              between its sets in place of the streaks and log rows. See lit.js.
 //   aside      how far to the left of its target the camera looks at the middle of the flight out of each act, in world units. It
 //              carries the next set to the right of the frame, clear of this act's words while they scroll away. 0 looks straight at it.
+//   between    null, or a function that makes what a lit film has on the ground between its sets in place of the cable. A film whose
+//              story travels from set to set brings its own. See buildRun in lit.js.
 const STAGE_DEFAULTS = {
   fov: BASE_FOV,
   fog: 0.003,
@@ -134,7 +136,8 @@ const STAGE_DEFAULTS = {
   lifts: [10, 6, 8, 6],
   cable: false,
   lit: false,
-  aside: [0]
+  aside: [0],
+  between: null
 };
 
 // An option the engine does not know, or a value of the wrong kind, stops the scene from mounting.
@@ -159,6 +162,9 @@ function resolveStage(stage) {
     throw new Error("mountFilm: stage option 'cable' must be false or a colour from 0x000000 to 0xffffff");
   }
   if (typeof options.lit !== "boolean") throw new Error("mountFilm: stage option 'lit' must be true or false");
+  if (options.between !== null && !(typeof options.between === "function" && options.lit)) {
+    throw new Error("mountFilm: stage option 'between' must be null, or a function on a film that is lit");
+  }
   for (const key of ["hueShifts", "roomLift", "offsets", "lifts", "aside"]) {
     if (!isNumbers(options[key])) throw new Error("mountFilm: stage option '" + key + "' must be a list of numbers");
   }
@@ -476,36 +482,29 @@ function settlePaintedType(material) {
   material.needsUpdate = true;
 }
 
-// Adds something to a material's shader after whatever is there already: a set may patch its own material, as a keyboard whose key
-// edges go down with their keys does, and more than one thing here may be added to the same one. The compiled program is keyed on
-// all of them, so none replaces another.
-function addToShader(material, name, add) {
-  const earlier = material.userData.ownShader ? material.onBeforeCompile : null;
-  const earlierName = earlier ? material.customProgramCacheKey() : "";
-  material.onBeforeCompile = (shader, renderer) => {
-    if (earlier) earlier.call(material, shader, renderer);
-    add(shader);
-  };
-  material.customProgramCacheKey = () => earlierName + name;
-  material.userData.ownShader = true;
-  material.needsUpdate = true;
-}
-
 // Fades one material behind the page's words. One that blends loses opacity; one that does not is mixed
 // toward the room's colour, which is what the fog already does with distance. Decided when the
 // material compiles: a material that changes its blending afterwards keeps its first answer.
 //
 // after: the line of the shader the fade is added behind. The shaders of points and sprites do not have the usual one, so unless they
 // are given another, nothing is added to them: dust and glows then carry the mark below and are not faded.
+//
+// A set may say how much of the fade a material takes, as material.userData.behindText, { value } from 0 to 1: for a thing that goes by
+// behind the words while the camera is still on its way to the set, and stands clear of them once it is there. Where one answer will not
+// do for all of it, { value, per } names a function of the material's own shader that gives one for each dot, and takes that much of it.
 function clearBehindText(material, after = "#include <dithering_fragment>") {
   if (material.userData.clearsBehindText) return;
   material.userData.clearsBehindText = true;
   const blends = material.transparent;
-  addToShader(material, blends ? "clearBehindTextBlend" : "clearBehindTextMix", (shader) => {
-    Object.assign(shader.uniforms, textClearUniforms);
-    shader.fragmentShader = TEXT_CLEAR_DECLARATIONS + shader.fragmentShader.replace(after, after + "\n" + (blends
-      ? "gl_FragColor.a *= 1.0 - textClearAmount();"
-      : "gl_FragColor.rgb = mix(gl_FragColor.rgb, uTextRoom, textClearAmount());")
+  const share = material.userData.behindText;
+  const amount = ["textClearAmount()", ...(share ? ["uBehindText"] : []), ...(share && share.per ? [share.per] : [])].join(" * ");
+  // Everything that makes one of these unlike another is in its name: materials of one name are drawn with one program, the first that was
+  // compiled. With `after` left out, the glows of a lit set were drawn with the dust's, which has no fade in it.
+  addToShader(material, ["clearBehindText", blends ? "Blend" : "Mix", amount, after].join(" "), (shader) => {
+    Object.assign(shader.uniforms, textClearUniforms, share && { uBehindText: share });
+    shader.fragmentShader = (share ? "uniform float uBehindText;\n" : "") + TEXT_CLEAR_DECLARATIONS + shader.fragmentShader.replace(after, after + "\n" + (blends
+      ? `gl_FragColor.a *= 1.0 - ${amount};`
+      : `gl_FragColor.rgb = mix(gl_FragColor.rgb, uTextRoom, ${amount});`)
     );
   });
 }
@@ -1364,7 +1363,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
       prepareMaterials(cable.group);
     }
     if (stageOptions.lit) {
-      run = buildRun(palette, palette.accents[1 % palette.accents.length], addToShader);
+      run = buildRun(palette, palette.accents[1 % palette.accents.length], addToShader, stageOptions.between);
       scene.add(run.group);
       prepareMaterials(run.group, { light: run.light });
       clearBehindText(run.fades);
@@ -1577,10 +1576,9 @@ export function mountFilm({ canvas, buildStations, stage }) {
   const lookTarget = new THREE.Vector3();
   const tourHere = { position: new THREE.Vector3(), look: new THREE.Vector3(), fov: 0 };
   const tourNext = { position: new THREE.Vector3(), look: new THREE.Vector3(), fov: 0 };
-  // A toured set's camera at progress p through its hold, in world units, with the pointer's sway and the opening settle applied the
-  // same way the frame loop applies them to any other camera.
-  function tourPose(station, p, out) {
-    const pose = station.camera(p);
+  // A camera a set hands back, stood in the world, with the pointer's sway and the opening settle applied the same way the frame loop
+  // applies them to any other camera.
+  function tourPose(station, pose, out) {
     station.group.updateMatrixWorld(true);
     out.position.copy(pose.position).applyMatrix4(station.group.matrixWorld);
     out.look.copy(pose.look).applyMatrix4(station.group.matrixWorld);
@@ -1605,7 +1603,8 @@ export function mountFilm({ canvas, buildStations, stage }) {
     window.requestAnimationFrame(frame);
     if (document.hidden) return;
 
-    const time = frozen ? 0 : (now - start) / 1000;
+    // A frame carries the moment the browser began it, and the first one was begun before the film was built, about 150ms before `start`.
+    const time = frozen ? 0 : Math.max(0, now - start) / 1000;
     const y = window.scrollY;
     smoothScroll = Math.abs(y - smoothScroll) < 0.1 || frozen ? y : lerp(smoothScroll, y, SCROLL_DAMPING);
     intro = intro < 0.001 ? 0 : intro * 0.94;
@@ -1801,14 +1800,25 @@ export function mountFilm({ canvas, buildStations, stage }) {
     // looks and its field of view, in the set's own units, for how far through its hold the reader is. The flight then carries the
     // camera from the end of that tour to the next set's resting place exactly as it would from any other set, and a flight into a
     // set that tours ends where its tour begins, so neither end jumps. The pointer moves a toured camera the way it moves this one.
-    if (stations[index].camera) {
-      tourPose(stations[index], held, tourHere);
+    //
+    // A set may drive the camera on the way out of it as well, as `ride`, for how much of the flight is done and how wide the window is
+    // for its height. Both ends are then the set's to keep: it has to leave from where its own tour ended and arrive where the next
+    // set's begins. On a page opened part of the way through a flight it is asked before the set's first `update`, so it may not go by
+    // anything that only an update puts in place.
+    const ride = blend > 0 && stations[index].ride;
+    if (ride) {
+      tourPose(stations[index], ride(blend, camera.aspect), tourHere);
+      camera.position.copy(tourHere.position);
+      lookTarget.copy(tourHere.look);
+      fov = tourHere.fov;
+    } else if (stations[index].camera) {
+      tourPose(stations[index], stations[index].camera(held), tourHere);
       camera.position.lerpVectors(tourHere.position, camera.position, blend);
       lookTarget.lerpVectors(tourHere.look, lookTarget, blend);
       fov = lerp(tourHere.fov, fov, blend);
     }
-    if (!atLast && stations[index + 1].camera) {
-      tourPose(stations[index + 1], 0, tourNext);
+    if (!ride && !atLast && stations[index + 1].camera) {
+      tourPose(stations[index + 1], stations[index + 1].camera(0), tourNext);
       camera.position.lerp(tourNext.position, blend);
       lookTarget.lerp(tourNext.look, blend);
       fov = lerp(fov, tourNext.fov, blend);
@@ -1864,15 +1874,23 @@ export function mountFilm({ canvas, buildStations, stage }) {
       ambience.ticks.material.opacity = Math.min(streakCap, 0.26 + Math.sin(time * 2.4) * 0.1 + arc * 0.22) * stageOptions.streaks;
     }
     if (cable) runCable(cable, time);
-    if (run) run.update(time);
 
     // Only the sets within reach of the camera run or draw. Everything else is one visible
     // flag away and costs nothing, which is most of the draw-call budget.
+    //
+    // Each is also told how far the camera has gone past it, counted in sets: under nought while it is still ahead, nought while the
+    // camera is parked at it, one when it has reached the next. A set whose subject leaves with the camera moves it by this. The last
+    // set has no next, and for it the count goes a little over nought as the camera closes in on it. With motion off nothing leaves, so
+    // it is told null, which counts as nought, and every set is shown finished: as it is at the end of its act, or, where its subject is
+    // gone by then, at the share of the act it gives as `finished`.
     for (let i = 0; i < stations.length; i++) {
       const near = Math.abs(i - along) < 1.6;
       stations[i].group.visible = near;
-      if (near) stations[i].update(time, reduced ? 1 : stationProgress(i), camera);
+      const { finished = 1 } = stations[i];
+      if (near) stations[i].update(time, reduced ? finished : stationProgress(i), camera, reduced ? null : along - i);
     }
+    // After the sets, because it may go by where they have just put things.
+    if (run) run.update(time, reduced ? null : along);
 
     keepNameplatesLegible(stations, lights, camera, nameplateProbe, nameplates, narrow, width, height, now, copyLaneEdge, frameTop);
     lights.forEach((light, i) => { if (stations[i].group.visible) light.update(camera, width, height); });

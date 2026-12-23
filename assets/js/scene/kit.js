@@ -59,6 +59,21 @@ export const LAYER = {
   plate: 4     // nameplates, which are in front of anything
 };
 
+// Adds something to a material's shader after whatever is there already: a set may patch its own material, as a keyboard whose key
+// edges go down with their keys does, and the engine and the lit drawing add to the same ones. The compiled program is keyed on
+// all of them, so none replaces another.
+export function addToShader(material, name, add) {
+  const earlier = material.userData.ownShader ? material.onBeforeCompile : null;
+  const earlierName = earlier ? material.customProgramCacheKey() : "";
+  material.onBeforeCompile = (shader, renderer) => {
+    if (earlier) earlier.call(material, shader, renderer);
+    add(shader);
+  };
+  material.customProgramCacheKey = () => earlierName + name;
+  material.userData.ownShader = true;
+  material.needsUpdate = true;
+}
+
 export function solid(geometry, color, opacity) {
   return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
     color,
@@ -116,23 +131,6 @@ export function motes(positions, color, size, opacity) {
   }));
   points.renderOrder = LAYER.traffic;
   return points;
-}
-
-// A line through a list of points, used for every cable and every data path.
-export function thread(points, color, opacity) {
-  const line = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints(points),
-    new THREE.LineBasicMaterial({
-      color,
-      transparent: true,
-      opacity: opacity === undefined ? 0.5 : opacity,
-      // A cable is a line with no thickness. Writing depth from one lets it cut a hole in the
-      // traffic running along it, which the reader sees as the traffic blinking.
-      depthWrite: false
-    })
-  );
-  line.renderOrder = LAYER.path;
-  return line;
 }
 
 // Text and diagrams are painted into a canvas at load and uploaded once. It is the only way

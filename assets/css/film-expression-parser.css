@@ -25,6 +25,30 @@ body.film .run-output {
   }
 }
 
+/* Act three plays eleven rows of a table, and act four's train has to come in, be named and leave. At the shared 240vh a row had 95px of
+   scroll, less than one notch of a wheel, and the act went by before it could be read (owner, 2026-12-23: slower, and not too slow). At
+   440vh a row has two notches, and enough is left for the ride out of the act to go no faster than the other two. */
+@media (min-width: 901px) and (min-height: 641px) and (prefers-reduced-motion: no-preference) {
+  body.film #descent { height: 440vh; }
+  body.film #assembly { height: 300vh; }
+
+  /* The words of acts three and four stand lower than the middle of the window, by half of what is added here: the road runs across the
+     picture from the top left down to the right, and what stands on it is over the words. From the middle, the line across act three's
+     steps ran through a wagon, and the rule over act four's second column through the engine, in a window 1366 wide or less (2026-12-23). */
+  body.film.scene-live #descent .act-pin {
+    padding-top: calc(var(--film-header-h) + var(--s5) + 4rem);
+  }
+  body.film.scene-live #assembly .act-pin {
+    padding-top: calc(var(--film-header-h) + var(--s5) + 8rem);
+  }
+
+  /* The line across the steps stops at the fourth. Past it the road is in its way, in every window. */
+  body.film.scene-live #descent .case-flow::before {
+    right: 18%;
+    background: linear-gradient(to right, var(--scene-line), var(--scene-line) 92%, transparent);
+  }
+}
+
 /* The program's last line opens the closing address, across the whole row, before the words "More work". */
 body.film [data-frame="coda"] > .last-line {
   grid-column: 1 / -1;
@@ -32,12 +56,10 @@ body.film [data-frame="coda"] > .last-line {
 }
 
 /* The four stat cards end where the paragraph above them ends. The shared layout lets them run a column wider than the copy, and on
-   this page that column is where the train's first wagon stands. The copy starts to scroll away at 58% of the act and the train stays
-   parked until 75%, so the fourth card crossed the first wagon on its way up: the wagon was faded behind "Assembly" at about 72%, and
-   the "The tokens" plate was pushed off its train at 76%. Seven camera settings were tried on 2026-11-01 and each traded this for
-   another overlap, because the card was in the train's place wherever the train went. Still four cards in one row (owner ruling,
-   2026-11-01: not two rows of two). Rejected: 400vh of scroll for the act, so the copy holds as long as the camera does. It cleared
-   the train and put act two's arriving set behind the same cards instead. */
+   this page that column is where the train is while the cards scroll away. Measured on 2026-12-23: laid out that way, the fourth card
+   runs into the first wagon at 76% of the act on a 1440x900, a 1366x768 and a 1280x720 screen. As they are, the train passes every word
+   of the act at least 50px, 58px and 14px clear.
+   Still four cards in one row (owner ruling, 2026-11-01: not two rows of two). */
 @media (min-width: 901px) {
   body.film.scene-live [data-frame="title"] > .case-metrics {
     grid-column: 1 / span 7;

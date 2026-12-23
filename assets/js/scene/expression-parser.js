@@ -11,8 +11,9 @@ const canvas = document.getElementById("chapter-scene");
 if (canvas && canvas.getContext("webgl2", { antialias: true, powerPreference: "high-performance" })) {
   Promise.all([
     import("./engine.js"),
-    import("./expression-parser/01-train.js"),
-    import("./expression-parser/02-routes.js"),
+    import("./expression-parser/yard.js"),
+    import("./expression-parser/01-arrival.js"),
+    import("./expression-parser/02-junction.js"),
     import("./expression-parser/03-siding.js"),
     import("./expression-parser/04-departure.js"),
     // The sets paint characters into canvases once, when they are built, so the faces have to be loaded first or the paint falls
@@ -21,14 +22,14 @@ if (canvas && canvas.getContext("webgl2", { antialias: true, powerPreference: "h
     // The plates' second lines are this weight.
     document.fonts.load("400 30px 'IBM Plex Mono'"),
     document.fonts.load("600 46px Archivo")
-  ]).then(([{ mountFilm }, { buildTrain }, { buildRoutes }, { buildSiding }, { buildDeparture }]) => {
+  ]).then(([{ mountFilm }, { lineBetweenYards }, { buildArrival }, { buildJunction }, { buildSiding }, { buildDeparture }]) => {
     const film = mountFilm({
       canvas,
-      // The first chapter's log rows and streaks are that chapter's travel matter and mean nothing here.
-      stage: { logRows: false, streaks: 0, offsets: [62, 54, 78, 74] },
+      // Drawn lit, and what lies between its yards is the line itself. The first chapter's log rows and streaks mean nothing here.
+      stage: { logRows: false, streaks: 0, lit: true, between: lineBetweenYards, flightFog: 0.0012, roomLift: [0.022, 0.034, 0.014, 0.05], offsets: [60, -168, -384, -665], lifts: [-12.5, -12.5, -12.5, -12.5] },
       buildStations: (palette) => [
-        buildTrain(palette),
-        buildRoutes(palette),
+        buildArrival(palette),
+        buildJunction(palette),
         buildSiding(palette),
         buildDeparture(palette)
       ]

@@ -1,224 +1,257 @@
-// ABOUTME: Act three's set for the Expression Parser Compiler: the second program's stack table played as shunting, one Push or Pop
-// ABOUTME: per row. Wagons are pushed into a dead end siding and popped back out onto the main line, with the table on a board.
+// ABOUTME: Act three's set for the Expression Parser Compiler: the program's stack table played as shunting, one push or pop for each row.
+// ABOUTME: The wagons go off the line into a dead end, which is the stack, and come out of it on the other side.
 //
-// The rows are the fixed program's own for a+b*c$ with a, b, c = 2, 3, 4 (run 2026-10-29, scratchpad epc/fixed2.exe): the stack
-// column top first, the input left to read, the action and the values. The siding is the stack; the brake van already at its buffers
-// is the $ the stack starts with. A name goes in and straight back out, leaving its value; + and * wait, * on top. The wagons leave
-// for the right in the order a, b, c, *, +, which is the order the third program writes their instructions in act four.
-import { THREE, clamp01, ease, edged, glow, lerp, nameplate, painted } from "../kit.js";
-import { MONO, TOKENS, air, bend, board, hex, railPath, seat, signalBox, track, wagon } from "./01-train.js";
+// The rows are the program's own for a+b*c$ with a, b and c set to 2, 3 and 4. The stack column is written top first, and so is the stack:
+// its top is the wagon nearest the line. A name goes in and straight back out, leaving its value; + and * wait, * on top. The wagons leave
+// in the order a, b, c, *, +, which is the order the third program writes their instructions in act four.
+//
+// Every row of wagons reads the way the table does, left to right: the line of text still to come, the stack, and what has left.
+import { THREE, clamp01, ease, lerp } from "../kit.js";
+import { BESIDE, BEYOND, NEARER, at, bufferStop, goesBehindWords, lightFrom, over, overlook, railLights, rideBeside, semaphore, straight, track, ways, yardGround, yardLamps } from "./yard.js";
+import { TOKENS, crateColour, depart, outer, seat, shadowsUnder, wagons } from "./wagons.js";
+import { labeller, rollBoard } from "./signs.js";
 
-// The act holds on this set longer than the engine's usual share, so each of the table's rows has room to be seen.
-const HOLD = 0.6;
 const TABLE = [
   ["$", "a+b*c$", "", ""],
-  ["a$", "+b*c$", "Push", "2"],
-  ["$", "+b*c$", "Pop", "2"],
-  ["+$", "b*c$", "Push", "2"],
-  ["b+$", "*c$", "Push", "2 3"],
-  ["+$", "*c$", "Pop", "2 3"],
-  ["*+$", "c$", "Push", "2 3"],
-  ["c*+$", "$", "Push", "2 3 4"],
-  ["*+$", "$", "Pop", "2 3 4"],
-  ["+$", "$", "Pop", "2 12"],
-  ["$", "$", "Pop", "14"],
+  ["a$", "+b*c$", "Push", "| 2"],
+  ["$", "+b*c$", "Pop", "| 2"],
+  ["+$", "b*c$", "Push", "| 2"],
+  ["b+$", "*c$", "Push", "| 2 3"],
+  ["+$", "*c$", "Pop", "| 2 3"],
+  ["*+$", "c$", "Push", "| 2 3"],
+  ["c*+$", "$", "Push", "| 2 3 4"],
+  ["*+$", "$", "Pop", "| 2 3 4"],
+  ["+$", "$", "Pop", "| 2 12"],
+  ["$", "$", "Pop", "| 14"],
   ["$", "$", "Accepted", ""]
 ];
-// Row r of the table (from 1) is played between these shares of the act.
-const FIRST = 0.04, EACH = 0.044;
-const windowOf = (r) => [FIRST + (r - 1) * EACH, FIRST + r * EACH];
-// The four steps on the page: the first name in and out, everything to the last push and pop of c, the two operators out, accepted.
-const STEPS = [[windowOf(1)[0], windowOf(3)[0]], [windowOf(3)[0], windowOf(9)[0]], [windowOf(9)[0], windowOf(11)[0]], [windowOf(11)[0], 1.01]];
+// The wagon each row after the first moves. It goes in the first time it is named and comes out the second.
+const MOVES = ["a", "a", "+", "b", "b", "*", "c", "c", "*", "+"];
 
-// Where the input waits on the main line, left of the junction, a nearest it.
-const QUEUE = [-18, -28, -38, -48, -58, -67.5];
-// Where each wagon stands once it has left for the right: the first out goes furthest.
-// The + is last out, after the last push, so it may stand where the pushes turned.
-const OUT = { a: 52, b: 42, c: 32, "*": 22, "+": 12 };
-// How far past the junction a wagon runs before it backs into the siding.
-const PAST = 12;
-// Distance along the siding from the junction to each depth of the stack: 0 is the $ at the buffers.
-const SLOT = [60, 50.5, 40.5, 30.5];
-// The main line runs from here, so a place on it at x is x - MAIN_FROM along it.
-const MAIN_FROM = -74;
-// This yard is turned further into the distance than the others: it is the widest, and at their turn its waiting wagons and its
-// siding stood behind the page's steps.
-const TURN = -1.0;
-const SCALE = 0.66;
-// The tour's frame: the yard's middle in the set's units, how far the camera stands from it, how steeply it looks down, its field of
-// view, and how far right of the frame's middle the yard lands, as a share of half the frame's width.
-const VIEW = { at: [10, 4, -8], distance: 190, lean: [1.04, 0.9], pitch: 0.66, fov: 40, across: 0.4 };
+// When each row is played, as shares of the act: the first begins at FIRST, and each has EACH to itself, of which the wagon moves for all
+// but the last part, so there is a moment to read the row before the next.
+const FIRST = 0.0286;
+const EACH = 0.0543;
+const MOVING = 0.86;
+const startOf = (row) => FIRST + (row - 1) * EACH;
+const goesIn = (text) => startOf(MOVES.indexOf(text) + 1);
+const comesOut = (text) => startOf(MOVES.lastIndexOf(text) + 1);
+const CLOSES = startOf(MOVES.length + 1);
+// The page's own words stay up until 0.77 of the act, so the reader has them for every row. What is left is the ride, which is the longest
+// of the three and needs the most scroll to go no faster than the others.
+const HOLD = 0.675;
+// The four steps on the page, each under its own name while it is played, from the moves it tells of: a caption never says that a wagon waits
+// before it does. The second is in two parts, because nothing waits on top of + until * goes in.
+const STEPS = [
+  ["01 Push and pop", "a goes in and out, 2 stays", 0.012, goesIn("+")],
+  ["02 Operators wait", "+ stays on the stack", goesIn("+"), goesIn("*")],
+  ["02 Operators wait", "* waits on top of +", goesIn("*"), comesOut("*")],
+  ["03 Back out", "3*4 is 12, then 2+12 is 14", comesOut("*"), CLOSES],
+  ["04 Accepted", "$ against $", CLOSES, HOLD - 0.03]
+];
+
+// This yard's stretch of the line, along it from where the dead end leaves it.
+const FROM = -120;
+const TO = 112;
+// The dead end turns off the line at this radius on both sides, and ends this far from it.
+const RADIUS = 14;
+const DEAD_END = 68;
+// The light that walks the way of the move being played, there and back: how wide it is, how high it hangs, and how long it takes.
+const WALKS = { reach: 24, high: 13, seconds: 6 };
+// From the middle of the three ways to the nearest buffers of the wagons standing on each, and the room between two on the stack.
+const NEAR = 15.7;
+const APART = 0.6;
+
+const quarter = (place) => Array.from({ length: 13 }, (_, i) => at(...place((i / 12) * (Math.PI / 2))));
 
 export function buildSiding(palette) {
   const group = new THREE.Group();
   const accent = palette.accents[2];
 
-  const main = railPath([[MAIN_FROM, 0], [60, 0]], TURN);
-  const sidingPoints = [...bend([0, 0], [-10, 0], [-19, -6.3])];
-  const away = new THREE.Vector2(-9, -6.3).normalize();
-  sidingPoints.push([-19 + away.x * 46, -6.3 + away.y * 46]);
-  const siding = railPath(sidingPoints, TURN);
-  group.add(track([main, siding], palette, accent));
-  // The buffer stop at the siding's dead end.
-  const end = siding.at(siding.length - 0.8);
-  const stop = edged(new THREE.BoxGeometry(1.6, 2.6, 6).translate(0, 1.3, 0), palette.face.clone(), accent, 0.8);
-  stop.position.copy(end.position);
-  stop.rotation.y = end.angle;
-  group.add(stop);
+  // --- the roads ---
+  const main = straight(FROM, TO);
+  const turnsIn = quarter((a) => [RADIUS * (Math.sin(a) - 1), RADIUS * (1 - Math.cos(a))]);
+  const turnsOut = quarter((a) => [RADIUS * (1 - Math.cos(a)), RADIUS * (1 - Math.sin(a))]);
+  const deadEnd = Array.from({ length: 14 }, (_, i) => at(0, lerp(RADIUS, DEAD_END, (i + 1) / 14)));
+  const lamps = [[...at(76, BESIDE), BEYOND], [...at(-68, 15), BEYOND], [...at(-4, DEAD_END + 10), BEYOND]];
+  const light = lightFrom(lamps, palette);
+  const roads = [main, ways([...turnsIn, ...deadEnd]), ways(turnsOut)];
+  const stop = bufferStop([...at(0, DEAD_END), NEARER], palette);
+  group.add(track(roads, palette, light), yardLamps(lamps, palette, accent).group, stop);
+  // The way in, from far enough back to hold the wagon that is next, and the way out.
+  const [BACK, OFF] = [-50, 50];
+  const wayIn = ways([at(BACK), ...turnsIn, ...deadEnd]);
+  const wayOut = ways([...[...deadEnd].reverse(), ...turnsOut, at(OFF)]);
 
-  // --- the wagons and the moves they make ---
-  const cars = TOKENS.map((token) => wagon(token.kind, token.text, token.type, palette, accent));
-  const byText = Object.fromEntries(TOKENS.map((token, i) => [token.text, cars[i]]));
-  cars.forEach((car, i) => {
-    car.home = { path: main, s: QUEUE[i] - MAIN_FROM };
-    car.moves = [];
-    group.add(car.node);
-  });
-  const stackEnd = wagon("end", "$", "sentinel", palette, accent);
-  stackEnd.home = { path: siding, s: SLOT[0] };
-  stackEnd.moves = [];
-  group.add(stackEnd.node);
+  // --- the wagons, and where each stands after every row ---
+  const train = wagons(TOKENS, palette, accent);
+  const [stackEnd] = wagons([{ text: "$", kind: "end" }], palette, accent);
+  const cars = [...train, stackEnd];
+  for (const { node } of cars) group.add(node);
+  const shadows = shadowsUnder(cars, palette);
+  group.add(shadows.mesh);
 
-  // A push runs right past the junction and backs into the siding to the top of the stack; a pop runs out of the siding and on to
-  // the right. Each move is one path from where the wagon stands to where it ends.
-  const reversed = [...sidingPoints].reverse();
-  const push = (r, text, depth) => {
-    const car = byText[text];
-    const from = car.home.s + MAIN_FROM;
-    const path = railPath([[from, 0], [PAST, 0], ...sidingPoints], TURN);
-    car.moves.push({ path, from: 0, to: (PAST - from) + PAST + SLOT[depth], window: windowOf(r) });
-    car.depth = depth;
-  };
-  const pop = (r, text) => {
-    const car = byText[text];
-    const path = railPath([...reversed, [OUT[text], 0]], TURN);
-    car.moves.push({ path, from: siding.length - SLOT[car.depth], to: siding.length + OUT[text], window: windowOf(r) });
-  };
-  push(1, "a", 1); pop(2, "a");
-  push(3, "+", 1);
-  push(4, "b", 2); pop(5, "b");
-  push(6, "*", 2);
-  push(7, "c", 3); pop(8, "c");
-  pop(9, "*"); pop(10, "+");
-  // Accepted: the input's own $ comes up to the junction, facing the stack's $.
-  const inputEnd = cars[5];
-  inputEnd.moves.push({ path: main, from: inputEnd.home.s, to: -12 - MAIN_FROM, window: windowOf(11) });
-  const moves = [...cars, stackEnd].flatMap((car) => car.moves);
-
-  // Built where they end up, so the engine weighs the set as the reader sees it at the end of the act.
-  const place = (car, p) => {
-    let at = car.home;
-    for (const move of car.moves) {
-      const [start, stopAt] = move.window;
-      if (p <= start) break;
-      at = { path: move.path, s: lerp(move.from, move.to, ease(clamp01((p - start) / (stopAt - start)))) };
-      if (p < stopAt) break;
-    }
-    seat(car, at.path, at.s);
-  };
-  for (const car of [...cars, stackEnd]) place(car, 1);
-
-  // Traffic, by the clock: while a move is being made, a light runs along the rails of its route, ahead of and under the wagon.
-  const bead = glow(accent, 3.4, 0);
-  if (palette.lightRoom) bead.material.blending = THREE.NormalBlending;
-  group.add(bead);
-  const spot = new THREE.Vector3();
-
-  // --- the stack table ---
-  // Right of the siding, in the set's own units, so the yard and its table stack up the frame. Large enough that its rows read: at 46
-  // by 25 they were 8 to 9px on screen (critic round 1), against the 12px floor labels keep. On the ground and forward of the
-  // siding's end: lifted, or further back, its top rows went under the page's header as the camera closed in.
-  const BOARD = { w: 56, h: 31, x: 44, z: -60, lift: 0.5 };
-  const TEX_W = 1280, TEX_H = Math.round((TEX_W * BOARD.h) / BOARD.w);
-  const texture = painted(TEX_W, TEX_H, () => {});
-  const COLUMNS = [56, 340, 640, 930];
-  const paintTable = (shown) => {
-    const g = texture.image.getContext("2d");
-    g.fillStyle = hex(palette.face);
-    g.fillRect(0, 0, TEX_W, TEX_H);
-    g.fillStyle = hex(accent);
-    g.fillRect(0, 100, TEX_W, 5);
-    g.textBaseline = "middle";
-    g.font = `600 56px ${MONO}`;
-    ["Stack", "Input", "Action", "| values"].forEach((head, i) => g.fillText(head, COLUMNS[i], 52));
-    g.font = `500 64px ${MONO}`;
-    const from = Math.max(0, shown - 5);
-    TABLE.slice(from, shown).forEach((cells, i) => {
-      g.fillStyle = from + i === shown - 1 ? hex(accent) : hex(palette.ink);
-      const values = cells[3] ? "| " + cells[3] : "";
-      [cells[0], cells[1], cells[2], values].forEach((cell, c) => g.fillText(cell, COLUMNS[c], 166 + i * 112));
+  // The distances from the middle of the three ways of wagons standing on one of them, the nearest first.
+  const lined = (row, gap) => {
+    let edge = NEAR;
+    return row.map((car) => {
+      const middle = edge + outer(car.kind) / 2;
+      edge += outer(car.kind) + gap;
+      return middle;
     });
-    texture.needsUpdate = true;
   };
-  const boardNode = new THREE.Group();
-  // Square to the reader, not turned with the track: turned, it was read edge on.
-  boardNode.position.set(BOARD.x, 0, BOARD.z);
-  group.add(boardNode);
-  boardNode.add(board(BOARD.w, BOARD.h, BOARD.lift, palette, accent));
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(BOARD.w, BOARD.h), new THREE.MeshBasicMaterial({ map: texture, transparent: true }));
-  screen.userData.screen = "the stack table";
-  screen.position.set(0, BOARD.lift + BOARD.h / 2, 0.05);
-  boardNode.add(screen);
+  const placesOf = (rows) => new Map(Object.entries(rows).flatMap(([on, row]) => lined(row, on === "stack" ? APART : 0).map((far, i) => [row[i], { on, far }])));
+  let rows = { line: train, stack: [stackEnd], left: [] };
+  const after = [placesOf(rows)];
+  for (const text of MOVES) {
+    const car = train.find((one) => one.text === text);
+    rows = rows.line.includes(car)
+      ? { ...rows, line: rows.line.slice(1), stack: [car, ...rows.stack] }
+      : { ...rows, stack: rows.stack.slice(1), left: [car, ...rows.left] };
+    after.push(placesOf(rows));
+  }
+  const leaving = [...rows.left].reverse();
+
+  const stand = (car, { on, far }) => {
+    if (on === "line") seat(car, main, -far - FROM);
+    else if (on === "left") seat(car, main, far - FROM);
+    else seat(car, wayIn, wayIn.length - (DEAD_END - far));
+  };
+  // The way each row's wagon takes, and from where to where along it. It comes out rear end first: a wagon is the same from both ends, so it
+  // can stand either way round once it is out.
+  const taken = MOVES.map((text, row) => {
+    const car = train.find((one) => one.text === text);
+    const [here, there] = [after[row].get(car), after[row + 1].get(car)];
+    return there.on === "stack"
+      ? { car, line: wayIn, from: -here.far - BACK, to: wayIn.length - (DEAD_END - there.far), backing: false }
+      : { car, line: wayOut, from: DEAD_END - here.far, to: wayOut.length - (OFF - there.far), backing: true };
+  });
+  // One row's move, k of the way through it. The wagons behind the one that goes close up as it leaves, and the ones it comes to make room
+  // as it arrives.
+  const play = (row, k) => {
+    const [was, is] = [after[row], after[Math.min(row + 1, MOVES.length)]];
+    for (const car of cars) {
+      const [here, there] = [was.get(car), is.get(car)];
+      if (here.on === there.on) {
+        const share = there.far < here.far ? k / 0.6 : (k - 0.4) / 0.6;
+        stand(car, { on: here.on, far: lerp(here.far, there.far, ease(clamp01(share))) });
+      } else if (k >= 1) {
+        stand(car, there);
+      } else {
+        const { line, from, to, backing } = taken[row];
+        seat(car, line, lerp(from, to, ease(k)), backing);
+      }
+    }
+  };
+
+  // As the act opens, which is how the engine weighs the set when it decides where to put it.
+  play(0, 0);
+
+  // --- the board, and the signal that lets the train go ---
+  const board = rollBoard({
+    width: 74, row: 5.8, legs: 5, shown: 5, what: "the stack table",
+    columns: [["Stack", 0.035], ["Input", 0.245], ["Action", 0.475], ["| values", 0.76]], rows: TABLE
+  }, palette, accent);
+  board.node.position.set(8, 0, -54);
+  group.add(board.node);
+  const signal = semaphore([...at(94, 5.5), BEYOND], palette, accent);
+  group.add(signal.node);
+  const passing = goesBehindWords(board.node, signal.node, stop, ...cars.map(({ node }) => node));
+  // They run the way this row's wagon takes, under it and on to where it stops; between two moves, the way of the next; and with the table
+  // done, the way the train will go.
+  const running = railLights(palette, accent, { most: 5, apart: 36, wide: 17 });
+  group.add(running.mesh);
 
   // --- the words ---
-  const stepPlates = [
-    nameplate("01 Push and pop", "a goes in and out, 2 stays", accent, palette.deep, 44, true),
-    nameplate("02 Operators wait", "* waits on top of +", accent, palette.deep, 44, true),
-    nameplate("03 Back out", "3*4 is 12, then 2+12 is 14", accent, palette.deep, 44, true),
-    nameplate("04 Accepted", "$ against $", accent, palette.deep, 44, true)
-  ];
-  for (const plate of stepPlates) {
-    // Right of the main line's middle, under the stack's name and clear of the wagons. Over the siding's entrance it covered the
-    // wagons turning in, and placed behind the waiting wagons it was dropped for type under the engine's size floor.
-    plate.position.set(40, 6, -6);
-    plate.userData.primary = true;
-    group.add(plate);
-  }
-  const stackPlate = nameplate("The stack", "a dead end: last in, first out", accent, palette.deep, 40, true);
-  stackPlate.position.set(20, 5, -36);
-  group.add(stackPlate);
+  const label = labeller(group, palette, accent);
+  // The step being played is one caption whose words change. It goes along with the reader, so it keeps its place in the picture, below the
+  // wagons and clear of the page's own steps, and comes up as the wagons on the way in run out. Its place is given from the point the
+  // reader looks at.
+  const CAPTION = { from: [30, 39], to: [47, 20] };
+  const steps = STEPS.map(([words, sub, from, to]) => ({ from, to, plate: label(words, sub, new THREE.Vector3(), { primary: true }) }));
+  const stack = label("The stack", "a dead end: last in, first out", over(-26, 34, 2));
 
-  const dust = air(group, accent, palette, 240, 37);
-
-  group.rotation.y = -0.2;
-  group.scale.setScalar(SCALE);
-  let rowsPainted = -1;
-
-  // The camera looks down on the yard the way a signal box does, so the siding that runs away from the main line shows as a track
-  // and not a stub. From the engine's usual height it was seen nearly level.
-  const view = signalBox(VIEW, SCALE);
-
-  return {
+  const home = crateColour(accent, palette);
+  // The reader goes along with the story, from the line of text still to come to the wagons that have left, and rises on the way: the yard
+  // empties from its near end, and seen from one height what is left of it would slide up the picture. It starts where both end marks are
+  // in the picture and comes to rest as the table's last row is printed.
+  const ALONG = 0.93;
+  const view = overlook({ look: [-14, 10, 14], then: [[ALONG, [-55, 25, 6]]], distance: 150, lean: [1, 0.97], pitch: 0.44 });
+  const lamp = { at: new THREE.Vector3(), reach: 34, strength: 1, colour: new THREE.Color() };
+  const arrival = { stands: train.map((car) => -after[0].get(car).far - FROM), lampAt: over(-30, -4, 24), lampReach: 34 };
+  const parked = leaving.map((car) => after[MOVES.length].get(car).far - FROM);
+  // After the last move it walks the train that has left, from its end to its front.
+  const walked = [...taken, { line: main, from: parked[parked.length - 1], to: parked[0] }];
+  const walks = new THREE.Vector3();
+  const walksNext = new THREE.Vector3();
+  const station = {
     group,
     contained: true,
     aimFollow: 0.35,
     hold: HOLD,
+    floor: 0,
+    ground: yardGround([[-70, -95], [95, 100]], roads, palette, 53),
+    lamp,
+    lamps,
+    main,
+    arrival,
+    leaves: parked,
     camera: view.camera,
-    update(t, p) {
-      for (const car of [...cars, stackEnd]) place(car, p);
-      dust.rotation.y = t * 0.02;
+    mod: view.mod,
+    update(t, p, camera, past) {
+      const flown = clamp01(past);
+      const here = past >= 0 && past < 1;
+      const played = clamp01((p - FIRST) / (EACH * MOVES.length)) * MOVES.length;
+      const row = Math.min(MOVES.length, Math.floor(played));
+      const k = clamp01((played - row) / MOVING);
+      play(row, k);
+      passing(past);
+      board.show(past);
 
-      let rows = 1;
-      TABLE.forEach((_, r) => { if (r > 0 && p >= windowOf(r)[0]) rows = r + 1; });
-      if (rows !== rowsPainted) {
-        rowsPainted = rows;
-        paintTable(rows);
-      }
+      // The board prints a row as its wagon sets off.
+      const accepted = clamp01((p - CLOSES) / (EACH * MOVING));
+      board.print(row + ease(clamp01(k / 0.55)) + ease(clamp01(accepted / 0.55)));
+      const signalClear = ease(clamp01((accepted - 0.4) / 0.6));
+      signal.set(signalClear);
 
-      const active = moves.find((move) => p > move.window[0] && p < move.window[1]);
-      bead.visible = Boolean(active);
-      if (active) {
-        const k = (t / 1.4) % 1;
-        active.path.at(lerp(active.from, active.to, k), spot);
-        bead.position.set(spot.x, 0.6, spot.z);
-        bead.material.opacity = Math.sin(Math.PI * k) * 0.95;
-      }
+      const way = k < 1 ? taken[row] : taken[row + 1];
+      const lights = k < 1 ? 1 - ease(clamp01((k - 0.9) / 0.1)) : ease(clamp01((played - row - MOVING) / (1 - MOVING)));
+      const open = 1 - clamp01(flown / 0.05);
+      running.run(t, [way ? { ...way, strength: lights * open } : { line: main, from: -NEAR - FROM, to: main.length, strength: signalClear * open }]);
 
-      stepPlates.forEach((plate, i) => {
-        plate.material.opacity = p >= STEPS[i][0] && p < STEPS[i][1] ? 0.95 : 0;
+      // The light walks the way of this row's move, and goes over to the next one's in the moment there is between two.
+      const there = t > 0 ? 0.5 - 0.5 * Math.cos((t / WALKS.seconds) * Math.PI * 2) : 0.5;
+      const walk = ({ line, from, to }, out) => line.on(lerp(from, to, there), out);
+      walk(walked[row], walks);
+      if (k === 1 && row < MOVES.length) walks.lerp(walk(walked[row + 1], walksNext), ease(clamp01((played - row - MOVING) / (1 - MOVING))));
+      walks.y = WALKS.high;
+      const begun = ease(clamp01(p / FIRST));
+      lamp.at.lerpVectors(arrival.lampAt, walks, begun);
+      lamp.reach = lerp(arrival.lampReach, WALKS.reach, begun);
+      lamp.colour.copy(accent).multiplyScalar(palette.lightRoom ? 1 : 1 + begun);
+
+      cars.forEach((car) => {
+        car.node.visible = car === stackEnd || (past >= 0 && (car.kind === "end" || here));
+        car.shine(light(car.node.position.x, car.node.position.z));
+        car.tint(home, accent);
       });
-      stackPlate.material.opacity = 0.95;
-    },
-    mod: view.mod
+      if (flown > 0 && here && station.onward) depart(station, leaving, parked, flown, palette, accent);
+      shadows.follow();
+
+      const shown = here && flown < 0.02;
+      const held = clamp01(p / HOLD);
+      const { look } = view.camera(held);
+      const [x, z] = CAPTION.from.map((from, i) => lerp(from, CAPTION.to[i], ease(clamp01(held / ALONG))));
+      for (const { from, to, plate } of steps) {
+        plate.position.set(look.x + x, 2, look.z + z);
+        plate.show(shown && p >= from && p < to);
+      }
+      stack.show(shown && p < startOf(5));
+    }
   };
+  // Down beside the wheels, with the engine ahead.
+  return Object.assign(station, rideBeside(station, {
+    views: [{ turn: 0.12, pitch: 0.24, distance: 136, inset: [26, -8] }, { turn: 0.18, pitch: 0.12, distance: 88, inset: [35, 0] }],
+    by: [0.38, 0.77], long: 58, lag: 0.05
+  }));
 }

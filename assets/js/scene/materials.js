@@ -1,6 +1,6 @@
-// ABOUTME: What the things in this film are made of: one set of colours worked out from the theme, shared by its sets.
+// ABOUTME: What the things in a lit film are made of: one set of colours worked out from the theme, shared by its sets.
 // ABOUTME: A board, a rack and a desk that name the same material come out the same in every room.
-import { THREE } from "../kit.js";
+import { THREE } from "./kit.js";
 
 // In a dark room metal catches the light and everything else sits near the room's own colour. On a pale one metal is near the paper and
 // the dark parts are inked in, because a socket is dark whatever the room is. Rejected: one set of steps turned the other way round for

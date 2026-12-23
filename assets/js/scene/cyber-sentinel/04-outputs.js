@@ -9,7 +9,7 @@
 // The three machines are the last three of the act before, on the same bases with the same rings, so a reader arrives at something
 // they have just seen from above and not at a new place.
 import { THREE, assembled, clamp01, ease, motes, nameplate, painted, pasted, roundedShape, seeded } from "../kit.js";
-import { hex, materials, readyPicture } from "./materials.js";
+import { hex, materials, readyPicture } from "../materials.js";
 
 // Scratch for the screen lighting, which asks every frame how far the camera is.
 const screenProbe = new THREE.Vector3();

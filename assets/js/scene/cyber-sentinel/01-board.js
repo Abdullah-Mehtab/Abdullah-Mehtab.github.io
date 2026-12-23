@@ -8,7 +8,7 @@
 // Places and sizes are read off Raspberry Pi's mechanical drawing of the board and its product brief for the Active Cooler, both on
 // datasheets.raspberrypi.com. Its logo is left off, being its own.
 import { LIGHT_FROM, THREE, assembled, clamp01, ease, glow, motes, nameplate, painted, pasted, roundedPlate, roundedShape, seeded } from "../kit.js";
-import { hex, materials, readyPicture } from "./materials.js";
+import { hex, materials, readyPicture } from "../materials.js";
 
 const BOARD_W = 85;
 const BOARD_D = 56;

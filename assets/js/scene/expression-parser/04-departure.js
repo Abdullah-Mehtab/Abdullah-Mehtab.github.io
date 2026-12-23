@@ -1,128 +1,139 @@
-// ABOUTME: Act four's set for the Expression Parser Compiler: the five wagons that left the siding, coupled behind an engine, each
-// ABOUTME: given its register as the third program writes its line on the departure board, assembly_code.asm. Then the way is lit.
+// ABOUTME: Act four's set for the Expression Parser Compiler: the five wagons come up to an engine, and each is given its register as the
+// ABOUTME: board beside the line turns up the instruction it stands for. Then the engine takes the train away.
 //
-// The instructions are the fixed program's output for a+b*c$, run 2026-10-28: a load for each name into R0, R1 and R2, then MUL R3,
-// R1, R2 and ADD R4, R0, R3. They come in the order the wagons left the siding in act three, a, b, c, *, +, so the train reads left to
-// right as the file reads top to bottom, with the engine at the front, heading left.
-import { THREE, clamp01, ease, glow, nameplate, painted } from "../kit.js";
-import { MONO, YARD_TURN, air, board, hex, plan, railLight, railPath, row, track, wagon, COUPLED } from "./01-train.js";
+// The instructions are the program's own output for a+b*c$: a load for each name into R0, R1 and R2, then MUL R3, R1, R2 and ADD R4, R0, R3.
+// They come in the order the wagons left the stack in act three, a, b, c, *, +, so the train reads left to right as the file reads top to
+// bottom.
+import { THREE, clamp01, ease, lerp } from "../kit.js";
+import { BESIDE, BEYOND, at, goesBehindWords, lightFrom, over, overlook, railLights, road, track, ways, yardGround, yardLamps } from "./yard.js";
+import { SHOWS, TOKENS, crateColour, outer, seat, shadowsUnder, standing, wagons } from "./wagons.js";
+import { ENGINE_LENGTH, shunter } from "./shunter.js";
+import { labeller, slatBoard } from "./signs.js";
 
-const LINES = ["LI R0, a", "LI R1, b", "LI R2, c", "MUL R3, R1, R2", "ADD R4, R0, R3"];
-// Each wagon, the register its line gives it, and the instruction's name.
-const CARS = [
-  ["name", "a", "identifier", "R0", "LI a"],
-  ["name", "b", "identifier", "R1", "LI b"],
-  ["name", "c", "identifier", "R2", "LI c"],
-  ["operator", "*", "operator", "R3", "MUL"],
-  ["operator", "+", "operator", "R4", "ADD"]
-];
-// How many lines are written by each share of the act.
-const PRINTED = [[0, 0], [0.05, 1], [0.1, 2], [0.15, 3], [0.21, 4], [0.28, 5]];
-// Large, because the chapter closes on it: at 52 by 24 the closing set filled 14% of the last frame against a floor of 25%.
-const BOARD = { w: 60, h: 32, z: -18, lift: 12 };
-const TEX_W = 1280;
-const TEX_H = Math.round((TEX_W * BOARD.h) / BOARD.w);
+const LINES = [["LI", "R0, a"], ["LI", "R1, b"], ["LI", "R2, c"], ["MUL", "R3, R1, R2"], ["ADD", "R4, R0, R3"]];
+const ORDER = ["a", "b", "c", "*", "+"];
+
+// This yard's stretch of the line, along it from the yard's middle, and where the train's last buffers stand on it. Past the yard the line
+// bends to the reader's left, from BENDS, and goes on that way: a train that leaves goes by over the page's words and out of the picture.
+const FROM = -120;
+const BENDS = 90;
+const BEND = { radius: 70, turn: 0.83 };
+const GOES_ON = 330;
+const BUFFERS = -11;
+const bent = (turn, on = 0) => at(
+  BENDS + BEND.radius * Math.sin(turn) + on * Math.cos(turn),
+  BEND.radius * (Math.cos(turn) - 1) - on * Math.sin(turn)
+);
+
+// The shares of the act: each line is written over WRITING, the first at FIRST and one every EACH, and with the last one written the train
+// leaves. It has to be gone by the end of the act: that is when the page's words let go and scroll up through where it went.
+const FIRST = 0.05;
+const EACH = 0.095;
+const WRITING = 0.055;
+const LEAVES = 0.52;
+// How far the train goes, which is out of the picture on a wide window too, and the slack in each coupling, taken up one wagon after
+// another.
+const GOES = 260;
+const SLACK = 0.28;
+const through = ([from, to], p) => ease(clamp01((p - from) / (to - from)));
 
 export function buildDeparture(palette) {
   const group = new THREE.Group();
   const accent = palette.accents[3];
 
-  // Starting just ahead of the engine and ending just past the last wagon: longer to the left, it ran behind the act's second column
-  // of words; longer to the right, it ran 3.8% of the frame's width past the right edge at the chapter's last frame.
-  const line = railPath([[-14, 0], [57, 0]]);
-  group.add(track([line], palette, accent));
-  const engine = wagon("engine", "", "", palette, accent);
-  const cars = CARS.map(([kind, text, type]) => wagon(kind, text, type, palette, accent));
-  const train = [engine, ...cars];
-  // Right of the middle: further left, the engine stood behind the act's second column of words.
-  const home = row(train, COUPLED, 22);
-  train.forEach((car, i) => {
-    car.node.position.copy(plan(home[i], 0));
-    car.node.rotation.y = YARD_TURN;
-    car.square();
-    group.add(car.node);
-  });
-  // The engine faces left, the way the train leaves.
-  engine.node.rotation.y = YARD_TURN + Math.PI;
-  const headlamp = glow(accent, 3, 0.9);
-  if (palette.lightRoom) headlamp.material.blending = THREE.NormalBlending;
-  headlamp.position.set(6.5, 4.6, 0);
-  headlamp.userData.ambient = true;
-  engine.node.add(headlamp);
+  const main = ways([at(FROM), at(BENDS), ...Array.from({ length: 14 }, (_, i) => bent((BEND.turn * (i + 1)) / 14)), bent(BEND.turn, GOES_ON)]);
+  const beside = road(13, { leaves: [-114, -52], joins: [34, BENDS - 2] });
+  const lamps = [[...at(82, BESIDE), BEYOND], [...at(12, 26), BEYOND]];
+  const light = lightFrom(lamps, palette);
+  // Shorter than the other yards' lamps: the reader is lower here, and would see the posts go up out of the picture.
+  group.add(track([main, beside], palette, light, { used: 1 }), yardLamps(lamps, palette, accent, 16.5).group);
 
-  // No signal in this act: at the engine's front its arm reached the second column of words, and behind the train it crossed the
-  // board's last line. The lit way ahead says the same thing.
-  const ahead = railLight(group, palette, accent);
+  // --- the train, and the engine waiting where its first wagon will stop ---
+  const cars = wagons(ORDER.map((text) => TOKENS.find((token) => token.text === text)), palette, accent);
+  const kinds = cars.map(({ kind }) => kind);
+  const long = kinds.reduce((sum, kind) => sum + outer(kind), 0);
+  const stands = standing(kinds, BUFFERS - FROM);
+  cars.forEach((car, i) => { seat(car, main, stands[i]); group.add(car.node); });
+  const engine = shunter(palette, accent);
+  const waits = BUFFERS + long + ENGINE_LENGTH / 2 - FROM;
+  seat(engine, main, waits);
+  group.add(engine.node);
+  const shadows = shadowsUnder([...cars, engine], palette);
+  group.add(shadows.mesh);
+  // Under the train and on ahead of it, the way it leaves.
+  const running = railLights(palette, accent, { most: 6 });
+  group.add(running.mesh);
 
-  // --- the departure board ---
-  const texture = painted(TEX_W, TEX_H, () => {});
-  const paintBoard = (count) => {
-    const g = texture.image.getContext("2d");
-    g.fillStyle = hex(palette.face);
-    g.fillRect(0, 0, TEX_W, TEX_H);
-    g.fillStyle = hex(accent);
-    g.fillRect(0, 100, TEX_W, 5);
-    g.textBaseline = "middle";
-    g.font = `600 54px ${MONO}`;
-    g.fillText("assembly_code.asm", 60, 52);
-    g.font = `500 72px ${MONO}`;
-    LINES.slice(0, count).forEach((text, i) => {
-      g.fillStyle = i === count - 1 ? hex(accent) : hex(palette.ink);
-      g.fillText(text, 60, 186 + i * 108);
-    });
-    texture.needsUpdate = true;
-  };
-  const boardNode = new THREE.Group();
-  boardNode.position.copy(plan(home[3], BOARD.z));
-  boardNode.rotation.y = YARD_TURN;
-  group.add(boardNode);
-  boardNode.add(board(BOARD.w, BOARD.h, BOARD.lift, palette, accent));
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(BOARD.w, BOARD.h), new THREE.MeshBasicMaterial({ map: texture, transparent: true }));
-  screen.userData.screen = "assembly_code.asm";
-  screen.position.set(0, BOARD.lift + BOARD.h / 2, 0.05);
-  boardNode.add(screen);
+  // --- the board, on the reader's side of the line ---
+  const board = slatBoard({ width: 12.6, row: 1.5, legs: 1.3, title: "assembly_code.asm", lines: LINES }, palette, accent);
+  board.node.position.set(-23.5, 0, 43.5);
+  group.add(board.node);
+  const passing = goesBehindWords(board.node, engine.node, ...cars.map(({ node }) => node));
 
   // --- the words ---
-  const trainPlate = nameplate("The train out", "one wagon per instruction", accent, palette.deep, 40, true);
-  trainPlate.userData.primary = true;
-  // On the ground in front of the train, under its middle.
-  trainPlate.position.copy(plan(home[3], 6, -6));
-  group.add(trainPlate);
+  const label = labeller(group, palette, accent);
+  const out = label("The train out", "one wagon per instruction", over(4, -19, 2), { primary: true });
 
-  const dust = air(group, accent, palette, 220, 41);
-
-  group.rotation.y = -0.16;
-  group.scale.setScalar(1.08);
-  let printed = -1;
-
+  const home = crateColour(accent, palette);
+  // Closer and lower than the other yards: this one is about what is written on five wagons. As they leave, the reader comes down to the
+  // board, which has the whole program on it by then.
+  const view = overlook({ look: [-36, 3, 12], then: [[LEAVES, [-36, 3, 12]], [1, [-35, 3, 28], 52, 0.28]], distance: 74, pitch: 0.34 });
+  const lamp = { at: new THREE.Vector3(), reach: 26, strength: 1, colour: new THREE.Color() };
+  const arrival = { stands, lampAt: over(34, -6, 20), lampReach: 26 };
+  const lampFrom = new THREE.Vector3();
+  const lampTo = new THREE.Vector3();
+  const overBoard = new THREE.Vector3(board.node.position.x - 1, 20, board.node.position.z + 3);
+  // Where the light hangs for one line: over its wagon, or where the train came in under it, before the first.
+  const hangsFor = (line, out) => (line < 0 ? out.copy(arrival.lampAt) : out.set(cars[line].node.position.x - 5, 19, cars[line].node.position.z + 5));
   return {
     group,
-    contained: true,
     aimFollow: 0.35,
-    update(t, p) {
-      let count = 0;
-      for (const [at, lines] of PRINTED) if (p >= at) count = lines;
-      if (count !== printed) {
-        printed = count;
-        paintBoard(count);
-        // Each wagon shows its register and instruction once its line is written, its token until then.
-        CARS.forEach(([, text, type, register, op], i) => {
-          if (i < count) cars[i].paint(register, op);
-          else cars[i].paint(text, type);
-        });
-      }
-      // With every line written the way ahead is lit: a light runs from the engine's front along the line it leaves on. The train
-      // stands; pulled away to the left, its engine ran behind the act's second column of words at the end of the chapter.
-      const clear = ease(clamp01((p - 0.32) / 0.06));
-      dust.rotation.y = t * 0.02;
-      ahead.run(t, line, home[0] - 6 + 14, 0, 2.6, clear);
-      headlamp.material.opacity = 0.75 + 0.2 * Math.sin(t * 2);
-      trainPlate.material.opacity = 0.95;
-    },
-    mod: (p) => {
-      // The closing act comes in on its subject, so the chapter ends on the train and its board.
-      const settle = ease(clamp01(p));
-      return { dx: -4, dy: 44 - 8 * settle, dz: 84 - 24 * settle, df: 0 };
+    hold: 0.95,
+    finished: LEAVES,
+    floor: 0,
+    ground: yardGround([[-90, -110], [80, 90]], [main, beside], palette, 61),
+    lamp,
+    lamps,
+    main,
+    arrival,
+    camera: view.camera,
+    mod: view.mod,
+    update(t, p, camera, past) {
+      const here = past >= 0;
+      passing(past);
+      // The reader never leaves the last yard, so its board stays.
+      board.show(Math.min(past, 0));
+      // Each line turns up on the board while its wagon's blind rolls from its letter to its register.
+      cars.forEach((car, i) => {
+        const written = through([FIRST + i * EACH, FIRST + i * EACH + WRITING], p);
+        board.turn(i, written);
+        car.roll(lerp(SHOWS.letter, SHOWS.register, written));
+      });
+      // From rest, and faster all the way.
+      const leaving = clamp01((p - LEAVES) / (1 - LEAVES));
+      const gone = GOES * leaving ** 1.6;
+      seat(engine, main, waits + gone);
+      engine.run(t, gone, clamp01(leaving / 0.1));
+      engine.shine(light(engine.node.position.x, engine.node.position.z));
+      cars.forEach((car, i) => {
+        seat(car, main, stands[i] + Math.max(0, gone - SLACK * (i + 1)));
+        car.node.visible = here;
+        car.shine(light(car.node.position.x, car.node.position.z));
+        car.tint(home);
+      });
+      shadows.follow();
+      running.run(t, [{ line: main, from: stands[4] - 12, to: waits + GOES }]);
+
+      // The light is on the wagon whose line is being written, and stays with the program when the train has gone.
+      const written = clamp01((p - FIRST) / (EACH * LINES.length)) * LINES.length;
+      const now = Math.min(LINES.length - 1, Math.floor(written));
+      hangsFor(now - 1, lampFrom);
+      hangsFor(now, lampTo);
+      lamp.at.lerpVectors(lampFrom, lampTo, ease(clamp01((written - now) / 0.4))).lerp(overBoard, ease(clamp01(leaving / 0.6)));
+      lamp.reach = arrival.lampReach;
+      lamp.colour.copy(accent);
+
+      out.show(here && leaving === 0);
     }
   };
 }

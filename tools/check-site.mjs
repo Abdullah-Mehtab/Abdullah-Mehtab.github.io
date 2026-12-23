@@ -705,10 +705,13 @@ async function checkVisitorProofHost() {
 // set's place is drawn across the set. The engine then fades the set behind the words, so the text
 // check passes while the reader sees a heading sitting on a half-vanished object.
 //
-// The fault: the Expression Parser's act one holds its train for 75% of the act and its copy lets go
-// at 58%. The row of stat cards ran a column wider than the copy, into the train's place, and the
-// fourth card crossed the first wagon at about 72%. Seven camera settings were tried on 2026-11-01
-// and none could work, because the card was where the train was wherever the train went.
+// The fault, on 2026-11-01: the Expression Parser's act one held its train for 75% of the act and its
+// copy let go at 58%. The row of stat cards ran a column wider than the copy, into the train's place,
+// and the fourth card crossed the first wagon at about 72%. Seven camera settings were tried and none
+// could work, because the card was where the train was wherever the train went.
+//
+// The act that outlasts its pin on the site is that film's act four: its copy lets go at 67% and its
+// camera is parked to 95%, while the train it built drives off past the words.
 //
 // So, for every act whose hold outlasts its pin, the act's own set is photographed alone and against
 // an empty room at each depth in between, and no line of that act's copy may have the set drawn
@@ -719,18 +722,6 @@ const HELD_SET_STEP = 0.02;
 // pixels of it. Below that is a rail's end touching the space after a full stop.
 const HELD_SET_SHARE = 0.004;
 const HELD_SET_PIXELS = 40;
-// Acts the owner has looked at and accepted with their set behind a little of the copy. Not a lowered floor: each keeps a ceiling of
-// its own, set a little above what was measured when the ruling was made, so it still fails if the act gets worse than what was
-// accepted, and every run prints what it measured as a warning.
-const HELD_SET_ACCEPTED = {
-  // Act two, measured on 2026-12-16: the faded far end of the entry track behind 7.0% of one line of the first paragraph at 64%, and
-  // 1.4% of the line "Three levels, one meaning." at 70%. Three shorter entry tracks were tried that day and reverted: the engine
-  // re-centres the yard as the track shortens, so the last left almost no entry track and still touched a line. Owner ruling that
-  // day: accepted as it is for now, to be looked at again if it bothers them.
-  '/chapters/expression-parser.html': {
-    2: { ruling: 'a faded end of track behind the copy, owner ruling 2026-12-16', share: 0.09 }
-  }
-};
 
 async function checkFilmCopyClearOfHeldSet(baseUrl) {
   const routes = await filmRoutes();
@@ -882,12 +873,7 @@ async function checkFilmCopyClearOfHeldSet(baseUrl) {
             if (!worst || share.drawn > worst.drawn) crossed.set(blocks[i].words, { drawn: share.drawn, share: share.drawn / share.area, depth });
           });
         }
-        const accepted = (HELD_SET_ACCEPTED[route] || {})[band.act];
         for (const [words, worst] of crossed) {
-          if (accepted && worst.share <= accepted.share) {
-            warnings.push(`${route} act ${band.act} at ${Math.round(worst.depth * 100)}% through it: its own set is drawn behind ${(worst.share * 100).toFixed(1)}% of a line of "${words}" while the camera is parked, accepted up to ${accepted.share * 100}% (${accepted.ruling}).`);
-            continue;
-          }
           failures.push(`${route} act ${band.act} draws its own set behind "${words}" at ${Math.round(worst.depth * 100)}% through the act (${worst.drawn} pixels, ${(worst.share * 100).toFixed(1)}% of one of its lines), while the camera is still parked on the set until ${Math.round(hold * 100)}%. The copy has let go and is scrolling past a set that has not moved, so the words have to stay out of the set's place: narrow the block or move the set.`);
         }
       }
@@ -895,8 +881,127 @@ async function checkFilmCopyClearOfHeldSet(baseUrl) {
     // A film can be built with no hold that outlasts its pin. The site has had one that does since
     // the Expression Parser, and a check that finds none has stopped seeing it.
     if (measured === 0) {
-      failures.push('No act on any film holds its camera after its copy lets go, so the held set check measured nothing. The Expression Parser act one does (hold 0.75); if that changed, or acts changed length, this check no longer sees the case it exists for.');
+      failures.push('No act on any film holds its camera after its copy lets go, so the held set check measured nothing. The Expression Parser act four does (hold 0.95); if that changed, or acts changed length, this check no longer sees the case it exists for.');
     }
+  } finally {
+    await browser.close();
+  }
+}
+
+// While an act is read, nothing of its set stands behind its words or behind the thin rules over them, in the window of a small laptop as in
+// a larger one.
+//
+// The other checks of what is behind the words look at a 1440x900 window, and none of them at a rule. On 2026-12-23 the rule over the second
+// column of the Expression Parser's last act ran across its engine and into the first wagon in every window 1366 wide or less, and the line
+// across act three's steps ran through a wagon. At 1440x900 both stopped just short.
+//
+// So the set is drawn alone and held against the same picture without it, and along each line of words and each rule the px are counted that
+// have something there which stands COLUMN_SEEN or more of 255 off the bare picture. A road is ground here, as whatever a set marks as ambient
+// is. The most on 2026-12-23 was 1px, on both films drawn lit and in both windows; the two planted faults gave 74 and 90.
+//
+// Only a film drawn lit is held to it. In the smaller window Linear Regression has up to 30px of a line crossed and the Home Lab 17, which is
+// for their own redraw.
+const COLUMN_WINDOWS = [[1440, 900], [1366, 657]]; // the second is a page in a browser on a 1366x768 screen
+const COLUMN_READ_AT = [0.05, 0.2, 0.35, 0.65, 0.95]; // of what is read of an act
+const COLUMN_SEEN = 40;
+const COLUMN_CROSSED_MOST = 12; // px
+
+// Runs in the page. Every line of act `index`'s words and every rule in it, and how many px of its length have something of the set behind them.
+function readBehindColumns(index, seen) {
+  const parts = [];
+  const gather = (node) => {
+    if (node.userData.ambient || node.userData.caption) return;
+    parts.push(node);
+    node.children.forEach(gather);
+  };
+  gather(window.chapterFilm.stations[index].group);
+  const [bare, set] = [window.drawnAlone([]), window.drawnAlone(parts)];
+  const isThere = (x, y) => {
+    const dot = (y * innerWidth + x) * 4;
+    return [0, 1, 2].reduce((sum, channel) => sum + Math.abs(set[dot + channel] - bare[dot + channel]) / 3, 0) >= seen;
+  };
+
+  const act = document.querySelectorAll('main > .act')[index];
+  const under = document.querySelector('.site-header').getBoundingClientRect().bottom;
+  const lines = [];
+  const add = (what, least, { left, right, top, bottom }) => {
+    if (right - left > least && top > under && bottom < innerHeight) lines.push({ what, left, right, top, bottom });
+  };
+  for (const el of act.querySelectorAll('*')) {
+    if (Number(getComputedStyle(el).opacity) < 0.2 || el.closest('.button')) continue;
+    const says = `"${el.textContent.trim().replace(/\s+/g, ' ').slice(0, 28)}"`;
+    if (el.matches('h1, h2, h3, p, li, pre, .stat-card strong, .stat-card span, .tag')) {
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      for (const line of words.getClientRects()) add(says, 4, line);
+    }
+    const box = el.getBoundingClientRect();
+    if (parseFloat(getComputedStyle(el).borderTopWidth) > 0) add(`the rule over ${says}`, 60, { left: box.left, right: box.right, top: box.top - 2, bottom: box.top + 3 });
+    const drawn = getComputedStyle(el, '::before');
+    if (drawn.content !== 'none' && parseFloat(drawn.height) <= 4) {
+      const [left, top] = [box.left + parseFloat(drawn.left), box.top + parseFloat(drawn.top)];
+      add(`the rule over ${says}`, 60, { left, right: left + parseFloat(drawn.width), top: top - 2, bottom: top + 3 });
+    }
+  }
+  return lines.map(({ what, left, right, top, bottom }) => {
+    let crossed = 0;
+    for (let x = Math.ceil(left); x < right; x++) {
+      for (let y = Math.ceil(top); y < bottom; y++) {
+        if (!isThere(x, y)) continue;
+        crossed++;
+        break;
+      }
+    }
+    return { what, crossed };
+  });
+}
+
+async function checkFilmColumnsClearOfSet(baseUrl) {
+  const routes = await filmRoutes();
+  let lit = 0;
+
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    for (const route of routes) {
+      for (const [width, height] of COLUMN_WINDOWS) {
+        await page.setViewport({ width, height, deviceScaleFactor: 1 });
+        await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
+        if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+          failures.push(`${route} did not publish its scene through ?scene-debug, so what stands behind its words and rules could not be measured in a ${width}x${height} window.`);
+          continue;
+        }
+        // Only a set drawn lit stands on a floor.
+        if (!await page.evaluate(() => window.chapterFilm.stations.some((station) => station.floor !== undefined))) break;
+        lit++;
+        await page.evaluate(giveRoadReaders);
+        // An act is read until its words let go or its camera leaves, whichever comes first.
+        const acts = await page.evaluate((usualHold) => [...document.querySelectorAll('main > .act')].map((act, i) => {
+          const box = act.getBoundingClientRect();
+          const { hold } = window.chapterFilm.stations[i];
+          return { from: box.top + window.scrollY, span: Math.min(box.height * (typeof hold === 'number' ? hold : usualHold), box.height - window.innerHeight) };
+        }), TRANSIT_DESIGNED_HOLD);
+        const over = new Map();
+        for (const [i, { from, span }] of acts.entries()) {
+          let read = 0;
+          for (const share of COLUMN_READ_AT) {
+            await page.evaluate((to) => window.scrollTo(0, to), Math.round(from + span * share));
+            await settleFrozenFilm(page);
+            for (const { what, crossed } of await page.evaluate(readBehindColumns, i, COLUMN_SEEN)) {
+              read++;
+              const name = `${what} in act ${i + 1}`;
+              if (crossed > COLUMN_CROSSED_MOST) over.set(name, Math.max(crossed, over.get(name) || 0));
+            }
+          }
+          if (read === 0) failures.push(`${route} act ${i + 1} showed no words and no rule at any place it was read at in a ${width}x${height} window, so what stands behind them was not measured.`);
+        }
+        if (over.size === 0) continue;
+        const said = [...over].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name, crossed]) => `${crossed}px of ${name}`);
+        failures.push(`${route} has its own set behind its words or its rules while an act is read, in a ${width}x${height} window: ${said.join('; ')}, ceiling ${COLUMN_CROSSED_MOST}px. Move the words or the set: see the padding of .act-pin in assets/css/film-expression-parser.css.`);
+      }
+    }
+    if (lit === 0) failures.push('The check that an act\'s words and rules are clear of its set found no film drawn lit, so it measured nothing.');
   } finally {
     await browser.close();
   }
@@ -5260,13 +5365,17 @@ const TEXT_EDGE_CEILING = 0.02;
 const TEXT_WASH_CEILING = 0.08;
 const TEXT_EDGE_DEPTHS = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
 // An act that holds past the last depth above is sampled on through its own hold at this step.
-// Act one of the Expression Parser holds to 75% and closes in over the last part of it, and with
+// Act one of the Expression Parser once held to 75% and closed in over the last part of it, and with
 // depths stopping at 60% the train crossing the stat cards at 72 to 76% was never sampled. Not a
 // longer fixed list: past an act's hold the next set flies in behind the words, and that is the
 // flight, which checkFilmTransitWeight judges.
 const TEXT_EDGE_HOLD_STEP = 0.05;
+// With motion off the words are not held beside their set: they scroll over it, so a set that keeps clear of them while they are held can
+// still stand behind them. Act three of the Expression Parser did, on 2026-12-23: its last step's words ran across two wagons and the edge
+// of a board, up to 0.246 of a line's own edge, and nothing here looked. So every act is looked at that way too, at these depths.
+const TEXT_EDGE_STILL_DEPTHS = [0.1, 0.2, 0.3, 0.45];
 
-// No line of the page's copy has much of the scene drawn behind it.
+// No line of the page's copy has much of the scene drawn behind it, with motion on or off.
 async function checkFilmTextClear(baseUrl) {
   const routes = await filmRoutes();
   if (routes.length === 0) {
@@ -5279,11 +5388,14 @@ async function checkFilmTextClear(baseUrl) {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-    for (const route of routes) {
+    for (const [route, motionOff] of routes.flatMap((path) => [[path, false], [path, true]])) {
+      const shown = `${route}${motionOff ? ' with motion off' : ''}`;
+      const stillHint = motionOff ? ' With motion off the words scroll over the set, so what they pass over has to fade the whole time: see goesBehindWords in assets/js/scene/expression-parser/yard.js.' : '';
+      await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: motionOff ? 'reduce' : 'no-preference' }]);
       await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
       await page.evaluate(() => new Promise((done) => setTimeout(done, 1800)));
       if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
-        failures.push(`${route} did not publish its scene through ?scene-debug, so the copy could not be measured against it.`);
+        failures.push(`${shown} did not publish its scene through ?scene-debug, so the copy could not be measured against it.`);
         continue;
       }
       const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act, i) => ({
@@ -5297,9 +5409,9 @@ async function checkFilmTextClear(baseUrl) {
       let worst = null;
       let washed = null;
       for (const [b, band] of bands.entries()) {
-        const depths = [...TEXT_EDGE_DEPTHS];
+        const depths = motionOff ? TEXT_EDGE_STILL_DEPTHS : [...TEXT_EDGE_DEPTHS];
         const last = TEXT_EDGE_DEPTHS[TEXT_EDGE_DEPTHS.length - 1];
-        for (let step = 1; holds[b] && last + step * TEXT_EDGE_HOLD_STEP <= holds[b] + 1e-9; step++) {
+        for (let step = 1; !motionOff && holds[b] && last + step * TEXT_EDGE_HOLD_STEP <= holds[b] + 1e-9; step++) {
           depths.push(Math.round((last + step * TEXT_EDGE_HOLD_STEP) * 100) / 100);
         }
         for (const depth of depths) {
@@ -5393,17 +5505,17 @@ async function checkFilmTextClear(baseUrl) {
         }
       }
       if (lines === 0) {
-        failures.push(`${route} showed no line of copy at any sampled depth, so the text clearance check measured nothing.`);
+        failures.push(`${shown} showed no line of copy at any sampled depth, so the text clearance check measured nothing.`);
         continue;
       }
       if (worst.share > TEXT_EDGE_CEILING) {
         failures.push(
-          `${route} puts ${worst.share.toFixed(3)} of a line's own edge inside "${worst.text}" (act ${worst.act} at ${Math.round(worst.depth * 100)}%), ceiling ${TEXT_EDGE_CEILING}, over ${lines} lines. The scene is being drawn behind the copy at full strength: see clearBehindText in engine.js and the scrim in film.css.`
+          `${shown} puts ${worst.share.toFixed(3)} of a line's own edge inside "${worst.text}" (act ${worst.act} at ${Math.round(worst.depth * 100)}%), ceiling ${TEXT_EDGE_CEILING}, over ${lines} lines. The scene is being drawn behind the copy at full strength: see clearBehindText in engine.js and the scrim in film.css.${stillHint}`
         );
       }
       if (washed.share < -TEXT_WASH_CEILING) {
         failures.push(
-          `${route} washes out ${(-washed.share).toFixed(3)} of a line's own edge in "${washed.text}" (act ${washed.act} at ${Math.round(washed.depth * 100)}%), ceiling ${TEXT_WASH_CEILING}, over ${lines} lines. A lit body of the set sits behind the words: a contained set keeps its bodies whole behind copy (clearBehindText in engine.js), so keep the set out of the copy's column while the copy is on screen.`
+          `${shown} washes out ${(-washed.share).toFixed(3)} of a line's own edge in "${washed.text}" (act ${washed.act} at ${Math.round(washed.depth * 100)}%), ceiling ${TEXT_WASH_CEILING}, over ${lines} lines. A lit body of the set sits behind the words: a contained set keeps its bodies whole behind copy (clearBehindText in engine.js), so keep the set out of the copy's column while the copy is on screen.${stillHint}`
         );
       }
     }
@@ -6188,6 +6300,1064 @@ async function copyNobodyCanRead(page) {
   });
 }
 
+// What a film holds up to be read is drawn whole, and nothing it is laid over shows through it.
+//
+// The letter on a wagon is printed on a sheet a few hundredths of a unit off the wagon's side. Seen from across a yard the two are at the
+// same depth as far as a depth buffer can tell, and the side comes through the letter: on 2026-12-23 the Expression Parser's R4 was an R
+// and part of a 4 as its train left, and the * on a crate was speckled from where it is read. Which dots are lost changes with every
+// pixel of scroll, so a picture of one moment can miss it.
+//
+// So one frozen frame is drawn twice, with a depth range fine enough to tell everything apart and with one coarser than the film's own,
+// and the two are compared inside each screen. A sheet pulled forward by steps of whatever the depth can hold (polygonOffset) comes out
+// the same in both; one that only lies close does not. Measured when this was written, in the share of a screen's dots that change: up to
+// 28% on a crate with the fault, and at most 7% on any screen without it, which is the hairlines round it and the edges of type.
+//
+// Only a film drawn lit is held to it. The two that are not yet, Linear Regression and the Home Lab, are due to be redrawn, and one screen
+// in them fails: the Home Lab's laptop, far off in the first flight, loses 8% of its dots at the film's own depth.
+//
+// A board that turns up a slat for each of its lines is whole as well: a line that is not due shows the slat's blank side. Two of the
+// Expression Parser's lay flat until they were due, on 2026-12-23, and each board read as a stack of empty shelves. The film marks such a
+// board with userData.slats, and no more than one of them, the one being turned, may be further than SLAT_FLAT off the board's own face.
+const SLAT_FLAT = 45; // degrees
+const SCREEN_DEPTHS = [0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9];
+const SCREEN_COARSER = 4;
+// Where the near end of the finer range is, in units. Nothing in a film but dust comes this close to the camera.
+const SCREEN_FINE_NEAR = 4;
+const SCREEN_CHANGED = 24; // of 255
+const SCREEN_BROKEN = 0.12;
+// Smaller than this on the page, in px, a screen is not read.
+const SCREEN_LEAST = [12, 10];
+
+async function checkFilmScreensWhole(baseUrl) {
+  const routes = await filmRoutes();
+  let lit = 0;
+
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    for (const route of routes) {
+      await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
+      if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+        failures.push(`${route} did not publish its scene through ?scene-debug, so whether its screens are drawn whole could not be measured.`);
+        continue;
+      }
+      // Only a set drawn lit stands on a floor.
+      if (!await page.evaluate(() => window.chapterFilm.stations.some((station) => station.floor !== undefined))) continue;
+      lit++;
+      const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act, i) => ({
+        act: i + 1,
+        top: Math.round(act.getBoundingClientRect().top + window.scrollY),
+        span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
+      })));
+
+      let readings = 0;
+      const broken = [];
+      const holes = [];
+      for (const band of bands) {
+        for (const depth of SCREEN_DEPTHS) {
+          await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
+          await settleFrozenFilm(page);
+          const { rows, holed } = await page.evaluate(({ coarser, fineNear, changed, least, flat }) => {
+            const film = window.chapterFilm;
+            const { camera } = film;
+            const canvas = document.getElementById('chapter-scene');
+            const copy = document.createElement('canvas');
+            [copy.width, copy.height] = [innerWidth, innerHeight];
+            const pen = copy.getContext('2d', { willReadFrequently: true });
+            const own = camera.near;
+            const drawnWith = (near) => {
+              camera.near = near;
+              camera.updateProjectionMatrix();
+              film.render();
+              pen.clearRect(0, 0, copy.width, copy.height);
+              pen.drawImage(canvas, 0, 0, copy.width, copy.height);
+              return pen.getImageData(0, 0, copy.width, copy.height).data;
+            };
+            const coarse = drawnWith(own / coarser);
+            const fine = drawnWith(fineNear);
+            drawnWith(own);
+            camera.updateMatrixWorld();
+
+            const out = [];
+            const corner = camera.position.clone();
+            film.stations.forEach((station) => station.group.traverse((node) => {
+              if (!node.userData.screen || !node.geometry) return;
+              for (let up = node; up; up = up.parent) if (!up.visible) return;
+              node.updateWorldMatrix(true, false);
+              node.geometry.computeBoundingBox();
+              const { min, max } = node.geometry.boundingBox;
+              let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+              for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+                corner.set(x, y, z).applyMatrix4(node.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+                if (corner.z > -camera.near) return;
+                corner.applyMatrix4(camera.projectionMatrix);
+                const [px, py] = [((corner.x + 1) / 2) * innerWidth, ((1 - corner.y) / 2) * innerHeight];
+                [left, top, right, bottom] = [Math.min(left, px), Math.min(top, py), Math.max(right, px), Math.max(bottom, py)];
+              }
+              [left, top] = [Math.max(0, Math.floor(left)), Math.max(0, Math.floor(top))];
+              [right, bottom] = [Math.min(innerWidth, Math.ceil(right)), Math.min(innerHeight, Math.ceil(bottom))];
+              if (right - left < least[0] || bottom - top < least[1]) return;
+              let dots = 0;
+              for (let y = top; y < bottom; y++) {
+                for (let x = left; x < right; x++) {
+                  const i = (y * copy.width + x) * 4;
+                  if (Math.max(Math.abs(coarse[i] - fine[i]), Math.abs(coarse[i + 1] - fine[i + 1]), Math.abs(coarse[i + 2] - fine[i + 2])) > changed) dots++;
+                }
+              }
+              out.push({ screen: node.userData.screen, share: dots / ((right - left) * (bottom - top)) });
+            }));
+            const boards = [];
+            film.stations.forEach((station) => station.group.traverse((node) => {
+              const { slats } = node.userData;
+              if (!slats) return;
+              for (let up = node; up; up = up.parent) if (!up.visible) return;
+              const lying = slats.filter((slat) => Math.abs(corner.set(0, 0, 1).applyQuaternion(slat.quaternion).z) < Math.cos((flat * Math.PI) / 180)).length;
+              if (lying > 1) boards.push({ lying, of: slats.length });
+            }));
+            return { rows: out, holed: boards };
+          }, { coarser: SCREEN_COARSER, fineNear: SCREEN_FINE_NEAR, changed: SCREEN_CHANGED, least: SCREEN_LEAST, flat: SLAT_FLAT });
+          readings += rows.length;
+          for (const { lying, of } of holed) holes.push(`${lying} of the ${of} lines of a board in act ${band.act} at ${Math.round(depth * 100)}%`);
+          for (const { screen, share } of rows) if (share > SCREEN_BROKEN) broken.push({ screen, share, at: `act ${band.act} at ${Math.round(depth * 100)}%` });
+        }
+      }
+
+      if (readings === 0) {
+        failures.push(`${route} is drawn lit and shows nothing marked as a screen at any sampled depth, so whether its screens are drawn whole was not measured.`);
+        continue;
+      }
+      if (holes.length) {
+        failures.push(`${route} holds up a board its reader can see through: ${holes.slice(0, 3).join('; ')} lie flat. A line that is not due shows the blank side of its slat: see slatBoard in assets/js/scene/expression-parser/signs.js.`);
+      }
+      if (broken.length) {
+        const worst = broken.sort((a, b) => b.share - a.share).slice(0, 5).map(({ screen, share, at }) => `"${screen}" in ${at}, ${Math.round(share * 100)}% of it`);
+        failures.push(
+          `${route} lets what lies under a screen show through it at ${broken.length} of ${readings} readings: ${worst.join('; ')}. The two are too close for the depth of the drawing to tell apart from there, so the words break up and flicker as the reader scrolls. Pull the screen forward harder than what it lies on, with its material's polygonOffsetUnits.`
+        );
+      }
+    }
+    if (lit === 0) failures.push('The check that screens are drawn whole found no film drawn lit, so it measured nothing.');
+  } finally {
+    await browser.close();
+  }
+}
+
+// A film runs from its first frame to its last act and throws nothing.
+//
+// An error inside a frame ends that frame and not the film, because the next one is asked for before anything is drawn. The reader gets
+// a flicker or a dead part, and no picture shows it. On 2026-12-23 Cyber Sentinel was found to throw on the first frame of every load:
+// that frame carries a time from before the film was built, and its cable's lights were asked where they are at a time under nought.
+// Every check here passed it, because they hold the clock at nought or look at what is drawn.
+//
+// So each film is opened as a visitor opens it, with its clock running, and scrolled from the top to the end of its last act. What a page
+// catches and writes to the console as an error counts too: a scene that cannot start says so there. What the browser writes there
+// because this gate refused a request off the site does not.
+//
+// Then it is opened again part of the way down, in the middle of what is read of every act and of every ride, which is where a reload puts
+// a reader. The first frame is then one that no scroll from the top begins with. On 2026-12-23 the Expression Parser's first ride asked
+// where its train stands before anything had said, and the scene was one flat colour for as long as the page was open. The barest of these
+// places in the four films has 27 colours.
+const RUN_STEP = 240;
+const RUN_FRAMES = 3;
+const OPENED_FRAMES = 10;
+const OPENED_COLOURS_LEAST = 8; // with 32 steps to a channel, in a picture 144 by 90
+
+async function checkFilmRunsClean(baseUrl) {
+  const routes = await filmRoutes();
+  if (routes.length === 0) {
+    failures.push('The check that films run without an error found no page carrying the film body class, so it ran nothing.');
+    return;
+  }
+
+  const browser = await launchTestBrowser('scene');
+  try {
+    for (const route of routes) {
+      const page = await browser.newPage();
+      try {
+        await page.setCacheEnabled(false);
+        await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(String(error.message || error).slice(0, 160)));
+        page.on('console', (message) => {
+          if (message.type() === 'error' && !message.text().includes('ERR_BLOCKED_BY_CLIENT')) errors.push(message.text().slice(0, 160));
+        });
+        const address = `${baseUrl}${route}?scene-debug`;
+        await openPage(page, address);
+        let live = true;
+        try {
+          await page.waitForFunction(() => document.body.classList.contains('scene-live') && Boolean(window.chapterFilm), { timeout: 30000 });
+        } catch (error) {
+          if (error?.name !== 'TimeoutError') throw error;
+          live = false;
+        }
+        if (live) {
+          const short = await page.evaluate(async (step, frames) => {
+            document.documentElement.style.scrollBehavior = 'auto';
+            const wait = async (count) => { for (let i = 0; i < count; i++) await new Promise((done) => requestAnimationFrame(done)); };
+            const last = [...document.querySelectorAll('main > .act')].pop();
+            const end = Math.round(last.getBoundingClientRect().bottom + window.scrollY);
+            for (let y = 0; y < end; y += step) {
+              window.scrollTo(0, y);
+              await wait(frames);
+            }
+            window.scrollTo(0, end);
+            await wait(60);
+            return Math.max(0, end - Math.round(window.scrollY));
+          }, RUN_STEP, RUN_FRAMES);
+          if (short > 2) failures.push(`${route} could not be scrolled to the end of its last act (it stopped ${short}px short), so the film was not run to its end.`);
+        } else {
+          failures.push(`${route} never started its scene, so whether it runs without an error was not measured${errors.length ? `; the page says "${errors[0]}"` : ''}.`);
+          continue;
+        }
+        if (errors.length) {
+          failures.push(`${route} throws while it runs: ${errors.length} error${errors.length === 1 ? '' : 's'}, first "${errors[0]}". The film goes on after one, so nothing on the page says so; open it with the browser's console up.`);
+        }
+
+        const places = await filmPlaces(page, [0.5], 0.5);
+        await page.evaluateOnNewDocument(() => window.addEventListener('DOMContentLoaded', () => {
+          document.documentElement.style.scrollBehavior = 'auto';
+          window.scrollTo(0, Number(sessionStorage.getItem('opened-at')));
+        }));
+        for (const { where, to } of places) {
+          errors.length = 0;
+          await page.evaluate((y) => sessionStorage.setItem('opened-at', y), to);
+          await openPage(page, address, { scene: true });
+          const shown = await page.evaluate(async (frames) => {
+            const film = window.chapterFilm;
+            if (!film) return null;
+            for (let i = 0; i < frames; i++) await new Promise((done) => requestAnimationFrame(done));
+            const copy = document.createElement('canvas');
+            [copy.width, copy.height] = [144, 90];
+            const pen = copy.getContext('2d', { willReadFrequently: true });
+            film.render();
+            pen.drawImage(document.getElementById('chapter-scene'), 0, 0, copy.width, copy.height);
+            const { data } = pen.getImageData(0, 0, copy.width, copy.height);
+            const colours = new Set();
+            for (let i = 0; i < data.length; i += 4) colours.add(((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3));
+            return { at: window.scrollY, colours: colours.size };
+          }, OPENED_FRAMES);
+          if (!shown || Math.abs(shown.at - to) > 100) {
+            failures.push(`${route} opened at ${where} ${shown ? `was at ${Math.round(shown.at)}px and not at ${Math.round(to)}px` : 'never started its scene'}, so whether it shows its scene there was not measured.`);
+          } else if (shown.colours < OPENED_COLOURS_LEAST) {
+            failures.push(`${route} shows an empty scene when it is opened at ${where}, which is where a reload puts a reader: ${shown.colours} colour${shown.colours === 1 ? '' : 's'}, floor ${OPENED_COLOURS_LEAST}. Its first frame asks a set for something that only an earlier frame would have given it.`);
+          }
+          if (errors.length) failures.push(`${route} throws when it is opened at ${where}: "${errors[0]}".`);
+        }
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+// Something in every act moves while the reader holds still.
+//
+// A film that moves only as it is scrolled is a photograph whenever its reader stops to read. On 2026-12-23 the Expression Parser had been
+// redrawn and three of its four acts stood dead still: the light that ran along the rails had gone, and every check passed, because the film
+// did move, in act one and under the wheel.
+//
+// So each act is put where its words are read and held there, and its sets are told that time goes by while the engine draws its frames as it
+// always does, lamps and all. The camera does not move, or this would count that. What is measured is the share of the picture that changes
+// from one half second to the next: 0.001 to 0.004% in the acts that stood still, and 0.1% or more in every act of the four films.
+const ACT_READ_AT = [0.2, 0.4];
+const ACT_MOMENTS = [7, 7.5, 8, 8.5, 9]; // seconds
+const ACT_DOT_MOVED = 12; // of 255
+const ACT_MOVES_LEAST = 0.0002;
+
+async function checkFilmActsMove(baseUrl) {
+  const routes = await filmRoutes();
+  if (routes.length === 0) {
+    failures.push('The check that every act moves found no page carrying the film body class, so it measured nothing.');
+    return;
+  }
+
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    for (const route of routes) {
+      await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
+      if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+        failures.push(`${route} did not publish its scene through ?scene-debug, so whether its acts move could not be measured.`);
+        continue;
+      }
+      const bands = await page.evaluate(() => {
+        for (const station of window.chapterFilm.stations) {
+          const own = station.update;
+          station.update = (time, ...told) => { station.drawn = true; own.call(station, window.toldTime === undefined ? time : window.toldTime, ...told); };
+        }
+        return [...document.querySelectorAll('main > .act')].map((act, i) => ({
+          act: i + 1,
+          top: Math.round(act.getBoundingClientRect().top + window.scrollY),
+          span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
+        }));
+      });
+
+      for (const band of bands) {
+        let most = -1;
+        for (const depth of ACT_READ_AT) {
+          await page.evaluate((to) => { window.toldTime = undefined; window.scrollTo(0, to); }, Math.round(band.top + band.span * depth));
+          await settleFrozenFilm(page);
+          const share = await page.evaluate(async ({ i, moments, moved }) => {
+            const film = window.chapterFilm;
+            film.stations[i].drawn = false;
+            const canvas = document.getElementById('chapter-scene');
+            const copy = document.createElement('canvas');
+            [copy.width, copy.height] = [innerWidth, innerHeight];
+            const pen = copy.getContext('2d', { willReadFrequently: true });
+            const drawnAt = async (time) => {
+              window.toldTime = time;
+              // Enough frames of the engine's own for a lamp the set has moved to be on the faces it lights.
+              for (let f = 0; f < 3; f++) await new Promise((next) => requestAnimationFrame(next));
+              film.render();
+              pen.clearRect(0, 0, copy.width, copy.height);
+              pen.drawImage(canvas, 0, 0, copy.width, copy.height);
+              return pen.getImageData(0, 0, copy.width, copy.height).data;
+            };
+            let dots = 0;
+            let before = await drawnAt(moments[0]);
+            for (const time of moments.slice(1)) {
+              const after = await drawnAt(time);
+              for (let d = 0; d < after.length; d += 4) {
+                if (Math.max(Math.abs(after[d] - before[d]), Math.abs(after[d + 1] - before[d + 1]), Math.abs(after[d + 2] - before[d + 2])) > moved) dots++;
+              }
+              before = after;
+            }
+            return film.stations[i].drawn ? dots / (moments.length - 1) / (copy.width * copy.height) : -1;
+          }, { i: band.act - 1, moments: ACT_MOMENTS, moved: ACT_DOT_MOVED });
+          most = Math.max(most, share);
+        }
+        if (most < 0) {
+          failures.push(`${route} act ${band.act} was never drawn while its words were read, so whether it moves was not measured.`);
+        } else if (most < ACT_MOVES_LEAST) {
+          failures.push(`${route} act ${band.act} stands still while its reader does: at most ${(most * 100).toFixed(4)}% of the picture changes in half a second, floor ${(ACT_MOVES_LEAST * 100).toFixed(2)}%. Give its set something that moves by the clock and belongs to what the act is about.`);
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+// The rides of a film, one for every act but its last: the place on the page where the act lets its reader go, and the place where the next
+// act begins.
+async function filmRides(page) {
+  return page.evaluate((usualHold) => {
+    const acts = [...document.querySelectorAll('main > .act')];
+    const topOf = (act) => act.getBoundingClientRect().top + window.scrollY;
+    return acts.slice(0, -1).map((act, i) => {
+      const { hold } = window.chapterFilm.stations[i];
+      const span = Number(act.dataset.stationSpan) || act.getBoundingClientRect().height;
+      return { act: i + 1, from: topOf(act) + span * (typeof hold === 'number' ? hold : usualHold), to: topOf(acts[i + 1]) };
+    });
+  }, TRANSIT_DESIGNED_HOLD);
+}
+
+// Places on the page of a film, each { where, to }: these shares of what is read of every act, and this share of every ride.
+async function filmPlaces(page, shares, rideAt) {
+  const read = await page.evaluate((parts, usualHold) => [...document.querySelectorAll('main > .act')].flatMap((act, i) => {
+    const { hold } = window.chapterFilm.stations[i];
+    const span = (Number(act.dataset.stationSpan) || act.getBoundingClientRect().height) * (typeof hold === 'number' ? hold : usualHold);
+    return parts.map((share) => ({ where: `act ${i + 1} at ${Math.round(share * 100)}% of its reading`, to: act.getBoundingClientRect().top + window.scrollY + span * share }));
+  }), shares, TRANSIT_DESIGNED_HOLD);
+  return [...read, ...(await filmRides(page)).map(({ act, from, to }) => ({ where: `the ride out of act ${act}`, to: from + (to - from) * rideAt }))];
+}
+
+// At how many places a ride is looked at. The last is where the reader arrives.
+const RIDE_PLACES = 12;
+
+async function goToRidePlace(page, ride, place) {
+  await page.evaluate((to) => window.scrollTo(0, to), Math.round(ride.from + ((ride.to - ride.from) * place) / RIDE_PLACES));
+  await settleFrozenFilm(page);
+}
+
+// Puts in the page what a film's roads, and what stands on them, are read with.
+//   drawnAlone(parts)                        the dots of the picture with only these parts of the scene drawn
+//   strength(picture, bare, matrix, places)  how strongly something is drawn: how far its dots are from the bare ground's, of 255, on average
+//                                            over places, each [x, y, z] in the units of what `matrix` stands in the world. Null with more than
+//                                            a tenth of them out of the picture
+function giveRoadReaders() {
+  const ALONE = 7; // a drawing layer nothing else uses
+  const copy = document.createElement('canvas');
+  const pen = copy.getContext('2d', { willReadFrequently: true });
+  window.drawnAlone = (parts) => {
+    const { camera, render } = window.chapterFilm;
+    [copy.width, copy.height] = [innerWidth, innerHeight];
+    for (const part of parts) part.layers.enable(ALONE);
+    camera.layers.set(ALONE);
+    render();
+    pen.drawImage(document.getElementById('chapter-scene'), 0, 0, innerWidth, innerHeight);
+    camera.layers.set(0);
+    for (const part of parts) part.layers.disable(ALONE);
+    return pen.getImageData(0, 0, innerWidth, innerHeight).data;
+  };
+  window.strength = (picture, bare, matrix, places) => {
+    const { camera } = window.chapterFilm;
+    const point = camera.position.clone();
+    let [sum, inside] = [0, 0];
+    for (const place of places) {
+      point.set(...place).applyMatrix4(matrix).project(camera);
+      const [x, y] = [Math.round(((point.x + 1) / 2) * innerWidth), Math.round(((1 - point.y) / 2) * innerHeight)];
+      if (Math.abs(point.z) > 1 || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+      inside++;
+      for (const dot of [0, 1, 2].map((channel) => (y * innerWidth + x) * 4 + channel)) sum += Math.abs(picture[dot] - bare[dot]) / 3;
+    }
+    return inside < places.length * 0.9 ? null : sum / inside;
+  };
+}
+
+// A road that runs from set to set is one road: it does not change colour where one part of it meets the next.
+//
+// Each set has a lamp of its own, and the road between two sets is laid apart from both. On 2026-12-23 a set's lamp lit that set's part of
+// the Expression Parser's line and stopped where the part ended, so the road changed colour along a hard edge across the track, twice on
+// every ride. Every check passed, because each looks at a set once its reader is there.
+//
+// So the roads are drawn by themselves and a rail is read for a few units either side of each join while the reader rides over it. A
+// straight line through the readings on one side says what the colour comes to at the join, and the two sides have to agree: they were 17 to
+// 44 of 255 apart with the fault, and are 4 at most without it. The rail and not the stones, because the stones are uneven on purpose. A
+// join so far off that the rail is thinner than a dot is left out: what is read there is which dots the rail happens to fall on.
+const ROAD_STEP_MOST = 10; // of 255
+const ROAD_READ = { from: 0.5, to: 8, every: 0.25, least: 24 }; // units either side of a join, and how many readings make a side
+const ROAD_NEAR = 2; // px of the picture that one unit away from the reader takes
+
+// Runs in the page. For each end of the road that lies between set i and the next: how far apart its two sides are, or null where the join
+// is out of the picture or too far off.
+function readRoadJoins(i, { from, to, every, least }, near) {
+  const { scene, camera, stations } = window.chapterFilm;
+  const { onward, main, group } = stations[i];
+  const roads = [];
+  scene.traverse((node) => { if (node.userData.road) roads.push(node); });
+  const rail = roads[0].userData.road;
+  const data = window.drawnAlone(roads);
+
+  group.updateMatrixWorld(true);
+  const [spot, behind, ahead] = [0, 1, 2].map(() => camera.position.clone());
+  const onPicture = (point) => {
+    point.applyMatrix4(group.matrixWorld).project(camera);
+    return point.z > 1 ? null : [((point.x + 1) / 2) * innerWidth, ((1 - point.y) / 2) * innerHeight];
+  };
+  // The brightest dot at the rail's place, s along the line: its top, and not the dark either side of it.
+  const railAt = (s) => {
+    onward.line.on(s - 0.5, behind);
+    onward.line.on(s + 0.5, ahead);
+    onward.line.on(s, spot);
+    const [x, z] = [behind.z - ahead.z, ahead.x - behind.x];
+    const long = Math.hypot(x, z) * (z < 0 ? -1 : 1);
+    const at = onPicture(spot.set(spot.x + (x / long) * rail.beside, rail.above, spot.z + (z / long) * rail.beside));
+    if (!at) return null;
+    const [px, py] = at.map(Math.round);
+    if (px < 2 || py < 2 || px > innerWidth - 3 || py > innerHeight - 3) return null;
+    let brightest = null;
+    for (const down of [-1, 0, 1]) {
+      for (const across of [-1, 0, 1]) {
+        const dot = ((py + down) * innerWidth + px + across) * 4;
+        const colour = [data[dot], data[dot + 1], data[dot + 2]];
+        if (!brightest || colour[0] + colour[1] + colour[2] > brightest[0] + brightest[1] + brightest[2]) brightest = colour;
+      }
+    }
+    return brightest;
+  };
+  const drawnSize = (s) => {
+    const here = onPicture(onward.line.on(s, spot));
+    const further = onPicture(onward.line.on(s, ahead).setZ(ahead.z - 1));
+    return here && further ? Math.hypot(here[0] - further[0], here[1] - further[1]) : 0;
+  };
+  const colourAtJoin = (readings, channel) => {
+    const mean = (of) => readings.reduce((sum, reading) => sum + of(reading), 0) / readings.length;
+    const [off, tone] = [mean((reading) => reading.off), mean((reading) => reading.colour[channel])];
+    const slope = mean(({ off: o, colour }) => (o - off) * (colour[channel] - tone)) / mean(({ off: o }) => (o - off) ** 2);
+    return tone - slope * off;
+  };
+  const stepAt = (join) => {
+    if (drawnSize(join) < near) return null;
+    const [before, after] = [-1, 1].map((side) => {
+      const readings = [];
+      for (let off = from; off <= to; off += every) {
+        const colour = railAt(join + side * off);
+        if (colour) readings.push({ off, colour });
+      }
+      return readings;
+    });
+    if (before.length < least || after.length < least) return null;
+    return Math.max(...[0, 1, 2].map((channel) => Math.abs(colourAtJoin(before, channel) - colourAtJoin(after, channel))));
+  };
+  return { leaving: stepAt(main.length), arriving: stepAt(onward.shift) };
+}
+
+async function checkFilmRoadOneColour(baseUrl) {
+  const routes = await filmRoutes();
+  let withRoads = 0;
+
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    for (const route of routes) {
+      await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
+      if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+        failures.push(`${route} did not publish its scene through ?scene-debug, so whether a road in it is one colour could not be measured.`);
+        continue;
+      }
+      const hasRoad = await page.evaluate(() => {
+        let found = false;
+        window.chapterFilm.scene.traverse((node) => { if (node.userData.road) found = true; });
+        return found;
+      });
+      if (!hasRoad) continue;
+      withRoads++;
+      await page.evaluate(giveRoadReaders);
+      // Without the page's words, whose fade would lie over the road too.
+      await page.addStyleTag({ content: 'main .act * { opacity: 0 !important; transition: none !important }' });
+
+      for (const ride of await filmRides(page)) {
+        if (!await page.evaluate((i) => Boolean(window.chapterFilm.stations[i].onward), ride.act - 1)) {
+          failures.push(`${route} has a road and none of it leads from act ${ride.act} to act ${ride.act + 1}, so its joins on that ride were not measured.`);
+          continue;
+        }
+        const steps = { leaving: [], arriving: [] };
+        for (let place = 1; place < RIDE_PLACES; place++) {
+          await goToRidePlace(page, ride, place);
+          const read = await page.evaluate(readRoadJoins, ride.act - 1, ROAD_READ, ROAD_NEAR);
+          for (const join of Object.keys(steps)) if (read[join] !== null) steps[join].push(read[join]);
+        }
+        for (const [join, found] of Object.entries(steps)) {
+          const where = join === 'leaving' ? `leaves the set of act ${ride.act}` : `comes into the set of act ${ride.act + 1}`;
+          if (found.length === 0) {
+            failures.push(`${route} never shows the place where its road ${where} from near enough to read a rail, so whether the road is one colour there was not measured.`);
+          } else if (Math.max(...found) > ROAD_STEP_MOST) {
+            failures.push(`${route} changes the colour of its road by ${Math.round(Math.max(...found))} of 255 along a hard edge where it ${where}, ceiling ${ROAD_STEP_MOST}. The road on one side of that place has light the other side does not: see update and onRoad in lineBetweenYards, in assets/js/scene/expression-parser/yard.js.`);
+          }
+        }
+      }
+    }
+    if (withRoads === 0) failures.push('The check that a road is one colour from set to set found no film with a road in it, so it measured nothing.');
+  } finally {
+    await browser.close();
+  }
+}
+
+// What lies on the ground under a wagon goes with the wagon: the road it stands on, and its shadow.
+//
+// Whatever lies on a set's ground fades near the page's words, and a wagon does not once its reader is beside it. On 2026-12-23 a wagon in act
+// three of the Expression Parser stood on bare ground for it, its rails and its shadow wiped away under it. In act two a train that is ruled
+// out went pale over shadows as black as before, and far off on the pale themes every wagon did, because the fog was not on its shadow. Every
+// check passed, because none looks at what is under a thing.
+//
+// So a wagon, the road under it and its shadow are each drawn by themselves, and read where they lie. How strongly one is drawn is how far its
+// dots are from the bare ground's, of 255. In Light mode, where what lies on the ground shows most. A wagon fainter than WAGON_SEEN is not
+// there to a reader. A film marks a road with userData.road, a wagon with userData.wagon, and the wagons a shadow is under, one for each of
+// its instances, with userData.shadowsOf.
+const WAGON_SEEN = 8;
+const WAGON_READ_AT = [0.3, 0.6, 0.9]; // of the part of an act that is read
+const WAGON_RIDE_AT = 0.5; // of a ride
+
+// Runs in the page. For every wagon that stands in the picture: whose set it is of, and how strongly it, the road under it and its shadow are
+// drawn, with null for one that is not all in the picture. For one with something written on it also its own `body`, beside what is written,
+// on the side the reader sees.
+function readUnderWagons() {
+  const { scene, stations, camera } = window.chapterFilm;
+  const { drawnAlone, strength } = window;
+  const [roads, shadows] = [[], []];
+  scene.traverse((node) => {
+    if (node.userData.road) roads.push(node);
+    if (node.userData.shadowsOf) shadows.push(node);
+  });
+  const wagons = shadows.flatMap((shadow) => shadow.userData.shadowsOf.map((whole, place) => {
+    const parts = [];
+    let [body, written] = [null, null];
+    whole.traverse((part) => {
+      if (part.isMesh) parts.push(part);
+      if (part.userData.wagon) body = part;
+      if (part.userData.screen) written = part;
+    });
+    return { shadow, place, parts, body, written };
+  }));
+  const bare = drawnAlone([]);
+  const [road, shadow, wagon] = [roads, shadows, wagons.flatMap(({ parts }) => parts)].map(drawnAlone);
+
+  const spread = (from, to, count) => Array.from({ length: count }, (_, i) => from + ((to - from) * (i + 0.5)) / count);
+  const { beside, above } = roads[0].userData.road;
+  const besideWriting = (written) => {
+    written.geometry.computeBoundingBox();
+    const { min, max } = written.geometry.boundingBox;
+    const off = (z) => camera.position.clone().set(0, 0, z).applyMatrix4(written.matrixWorld).distanceTo(camera.position);
+    const z = off(min.z) < off(max.z) ? min.z : max.z;
+    return [min.x, max.x].flatMap((x) => spread(0.27, 0.51, 4).flatMap((off) => spread(min.y, max.y, 9).map((y) => [x + Math.sign(x) * off, y, z])));
+  };
+  return wagons.flatMap(({ shadow: under, place, body, written }) => {
+    for (let up = body; up; up = up.parent) if (!up.visible) return [];
+    body.updateWorldMatrix(true, false);
+    under.updateWorldMatrix(true, false);
+    const lies = under.matrixWorld.clone();
+    under.getMatrixAt(place, lies);
+    lies.premultiply(under.matrixWorld);
+    body.geometry.computeBoundingBox();
+    const { min, max } = body.geometry.boundingBox;
+    const height = max.y - min.y;
+    let set = 0;
+    for (let up = body; up; up = up.parent) set = Math.max(set, stations.findIndex(({ group }) => group === up) + 1);
+    return [{
+      name: `"${body.userData.wagon}" of act ${set}`,
+      wagon: strength(wagon, bare, body.matrixWorld, spread(min.x * 0.8, max.x * 0.8, 16).flatMap((x) => spread(min.y + height * 0.25, min.y + height * 0.8, 9).map((y) => [x, y, 0]))),
+      road: strength(road, bare, body.matrixWorld, spread(min.x, max.x, 24).flatMap((x) => spread(-beside, beside, 9).map((z) => [x, above, z]))),
+      shadow: strength(shadow, bare, lies, spread(-0.3, 0.3, 16).flatMap((x) => spread(-0.25, 0.25, 9).map((z) => [x, 0, z]))),
+      ...(written ? { body: strength(wagon, bare, written.matrixWorld, besideWriting(written)) } : {})
+    }];
+  });
+}
+
+// Goes through every film with a road, in Light mode, and has the page `read` each place in turn: a function that runs in the page and gives
+// back a list of { name, and numbers }, a number null where it could not be read. Once for each of `passes`: with the page's words on it, true,
+// or without them. Hands judge(route, readings) all that was read in every pass, as { name, where, by: the numbers of each pass }. `what` says
+// what is read, for a failure.
+async function readRoads(baseUrl, { read, what, passes }, judge) {
+  let withRoads = 0;
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    await page.evaluateOnNewDocument(() => localStorage.setItem('abdullah-portfolio-theme', 'light'));
+    for (const route of await filmRoutes()) {
+      await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
+      if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+        failures.push(`${route} did not publish its scene through ?scene-debug, so ${what} could not be measured.`);
+        continue;
+      }
+      const hasRoad = await page.evaluate(() => {
+        let found = false;
+        window.chapterFilm.scene.traverse((node) => { if (node.userData.road) found = true; });
+        return found;
+      });
+      if (!hasRoad) continue;
+      withRoads++;
+      await page.evaluate(giveRoadReaders);
+
+      const places = await filmPlaces(page, WAGON_READ_AT, WAGON_RIDE_AT);
+      const seen = new Map();
+      for (const [pass, words] of passes.entries()) {
+        await page.evaluate((shown) => {
+          document.getElementById('words-for-the-check')?.remove();
+          const style = document.createElement('style');
+          style.id = 'words-for-the-check';
+          style.textContent = `main .act * { transition: none !important; ${shown ? '' : 'opacity: 0 !important;'} }`;
+          document.head.append(style);
+        }, words);
+        for (const [i, { where, to }] of places.entries()) {
+          await page.evaluate((y) => window.scrollTo(0, y), Math.round(to));
+          await settleFrozenFilm(page);
+          for (const [k, { name, ...strengths }] of (await page.evaluate(read)).entries()) {
+            const key = `${i} ${k} ${name}`;
+            if (!seen.has(key)) seen.set(key, { name, where, by: [] });
+            seen.get(key).by[pass] = strengths;
+          }
+        }
+      }
+      const readings = [...seen.values()].filter(({ by }) => passes.every((_, pass) => by[pass] && Object.values(by[pass]).every((strength) => strength !== null)));
+      if (readings.length === 0) failures.push(`${route} has a road, and ${what} was found at none of the ${places.length} places looked at, so it was not measured. A film marks what is read with userData.road, wagon and shadowsOf: see assets/js/scene/expression-parser/.`);
+      judge(route, readings);
+    }
+    if (withRoads === 0) failures.push(`The check of ${what} found no film with a road in it, so it measured nothing.`);
+  } finally {
+    await browser.close();
+  }
+}
+
+// The road and the shadow under a wagon are drawn as whole as the wagon, however near the page's words it stands. With the fault they were
+// down to 8% under a wagon drawn whole; without it no part falls more than 0.15 short of its wagon, and that on a ride, where all of it fades.
+const UNDER_SHORT_MOST = 0.3;
+
+async function checkFilmGroundUnderWagons(baseUrl) {
+  await readRoads(baseUrl, { read: readUnderWagons, what: 'what lies under a wagon', passes: [false, true] }, (route, readings) => {
+    const short = [];
+    for (const { name, where, by: [without, shown] } of readings) {
+      if (without.wagon < WAGON_SEEN) continue;
+      const whole = shown.wagon / without.wagon;
+      for (const [part, what] of [['road', 'the road'], ['shadow', 'the shadow']]) {
+        if (without[part] < WAGON_SEEN) continue;
+        const left = shown[part] / without[part];
+        if (whole - left > UNDER_SHORT_MOST) short.push({ by: whole - left, says: `${what} under ${name} is ${Math.round(left * 100)}% there and the wagon ${Math.round(whole * 100)}%, ${where}` });
+      }
+    }
+    if (short.length === 0) return;
+    short.sort((a, b) => b.by - a.by);
+    failures.push(`${route} wipes away the ground under a wagon it draws whole, next to the page's words, at ${short.length} of the places read: ${short.slice(0, 3).map(({ says }) => says).join('; ')}. The fade behind the words has to leave what lies under a wagon as whole as the wagon: see wholeUnderWagons in assets/js/scene/expression-parser/yard.js.`);
+  });
+}
+
+// No shadow is drawn much more strongly than the wagon that casts it: one that goes pale, because it is ruled out or far off, takes its shadow
+// with it. A shadow is 0.9 to 1.5 times as strong as its wagon at every place read, and up to 2.5 times under a train that is ruled out and
+// leaves its shadow behind.
+//
+// And while its own act is read a wagon stands out from the ground, at its strongest, or by day the train washes out. The body of a van was 64
+// of 255 off the ground on 2026-12-23 and read as a pale box on pale stones; it is 88 at the least now, which is 2.4 to 1 as contrast is counted.
+const SHADOW_OVER_WAGON_MOST = 2;
+const WAGON_STANDS_OUT = 75; // of 255
+
+async function checkFilmShadowsGoWithWagons(baseUrl) {
+  await readRoads(baseUrl, { read: readUnderWagons, what: 'what lies under a wagon', passes: [false] }, (route, readings) => {
+    const strongest = new Map();
+    for (const { name, where, by: [{ body }] } of readings) {
+      const [, act] = name.match(/act (\d+)$/);
+      if (body !== undefined && where.startsWith(`act ${act} at`)) strongest.set(name, Math.max(body, strongest.get(name) || 0));
+    }
+    const pale = [...strongest].filter(([, body]) => body < WAGON_STANDS_OUT).sort((a, b) => a[1] - b[1]);
+    if (strongest.size === 0) failures.push(`${route} has a road, and no wagon with anything written on it was found while its own act is read, so whether they stand out by day was not measured.`);
+    if (pale.length) {
+      failures.push(`${route} washes out ${pale.length} of its ${strongest.size} wagons in Light mode: ${pale.slice(0, 3).map(([name, body]) => `the body of ${name} is ${Math.round(body)} of 255 off the ground at its strongest`).join('; ')}, floor ${WAGON_STANDS_OUT}. Darken it: see wagonTones in assets/js/scene/expression-parser/wagons.js.`);
+    }
+    const over = readings
+      .map(({ name, where, by: [{ wagon, shadow }] }) => ({ name, where, wagon, times: shadow / Math.max(wagon, 1) }))
+      .filter(({ wagon, times }) => wagon >= WAGON_SEEN && times > SHADOW_OVER_WAGON_MOST)
+      .sort((a, b) => b.times - a.times);
+    if (over.length === 0) return;
+    failures.push(`${route} draws a shadow more strongly than what casts it, at ${over.length} of the places read: ${over.slice(0, 3).map(({ name, where, times }) => `under ${name} ${times.toFixed(1)} times as strongly, ${where}`).join('; ')}, ceiling ${SHADOW_OVER_WAGON_MOST}. A wagon that goes pale takes its shadow with it: see sinks in assets/js/scene/expression-parser/wagons.js, and shade in yard.js for the fog.`);
+  });
+}
+
+// The line the train runs on is drawn whole where another road leaves it or joins it.
+//
+// At a set of points a rail of the other road crosses between the line's own. On 2026-12-23 that rail went pale with the road act two of the
+// Expression Parser rules out, and between the line's rails it was a white hole. Every check passed, because each reads a rail and not what
+// lies between the two.
+//
+// So the roads are drawn by themselves and read between the rails, LINE_READ.long units of the line at a time, which is two sleepers and the
+// gaps beside them. Each such stretch is held against the line a little way off, from LINE_READ.off[0] to off[1] units, on the side where it is
+// drawn the more weakly. It was 61 to 66% as strong with the fault, and is 89% at the least without it. Where the line there is fainter than
+// LINE_READ.least, of 255, it lies so far off that the fog alone takes more than that from one place to the next, and it is left out.
+const LINE_READ = { long: 5.1, every: 2.5, off: [12.5, 22.5], least: 20 };
+const LINE_LEFT_LEAST = 0.8;
+
+// Runs in the page. For each set's part of the line: its weakest stretch, as a share of the line either side of it, and how far along it is.
+// Both are null for a line that is out of the picture.
+function readBetweenRails({ long, every, off, least }) {
+  const { scene, stations, camera } = window.chapterFilm;
+  const { drawnAlone, strength } = window;
+  const roads = [];
+  scene.traverse((node) => { if (node.userData.road) roads.push(node); });
+  const { beside, above } = roads[0].userData.road;
+  const [bare, road] = [drawnAlone([]), drawnAlone(roads)];
+  const [behind, ahead, spot] = [0, 1, 2].map(() => camera.position.clone());
+  const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  return stations.flatMap(({ main, group }, i) => {
+    if (!main) return [];
+    group.updateWorldMatrix(true, false);
+    const stretches = [];
+    for (let from = 0; from + long <= main.length; from += every) {
+      const places = [];
+      for (let k = 0; k < 20; k++) {
+        const s = from + (long * (k + 0.5)) / 20;
+        main.on(s - 0.5, behind);
+        main.on(s + 0.5, ahead);
+        main.on(s, spot);
+        const size = Math.hypot(ahead.x - behind.x, ahead.z - behind.z);
+        const [rx, rz] = [(behind.z - ahead.z) / size, (ahead.x - behind.x) / size];
+        for (let a = -3; a <= 3; a++) places.push([spot.x + rx * beside * (a / 3.5), above, spot.z + rz * beside * (a / 3.5)]);
+      }
+      stretches.push(strength(road, bare, group.matrixWorld, places));
+    }
+    const near = (k, side) => {
+      const found = [];
+      for (let away = off[0]; away <= off[1]; away += every) found.push(stretches[k + side * Math.round(away / every)]);
+      return found.some((value) => value === null || value === undefined) ? null : mean(found);
+    };
+    let weakest = { line: null, at: null };
+    stretches.forEach((value, k) => {
+      const sides = [near(k, -1), near(k, 1)].filter((side) => side !== null && side >= least);
+      if (value === null || sides.length === 0) return;
+      const line = value / Math.min(...sides);
+      if (weakest.line === null || line < weakest.line) weakest = { line, at: k * every };
+    });
+    return [{ name: `act ${i + 1}`, ...weakest }];
+  });
+}
+
+async function checkFilmLineWhole(baseUrl) {
+  await readRoads(baseUrl, { read: `(${readBetweenRails})(${JSON.stringify(LINE_READ)})`, what: 'its line between the rails', passes: [false] }, (route, readings) => {
+    const weak = readings.map(({ name, where, by: [{ line, at }] }) => ({ name, where, line, at })).filter(({ line }) => line < LINE_LEFT_LEAST).sort((a, b) => a.line - b.line);
+    if (weak.length === 0) return;
+    failures.push(`${route} draws a hole in its line where another road leaves it or joins it, at ${weak.length} of the places read: ${weak.slice(0, 3).map(({ name, where, line, at }) => `the line of ${name} is ${Math.round(line * 100)}% as strong ${Math.round(at)} units along it as it is either side, ${where}`).join('; ')}, floor ${LINE_LEFT_LEAST * 100}%. The points belong to the line, so a road that goes pale does it from where it has left it: see partsFrom at sinks in assets/js/scene/expression-parser/wagons.js.`);
+  });
+}
+
+// Every road runs into another one, ends at a buffer stop, or ends where no reader sees it.
+//
+// On 2026-12-23 two side roads of the Expression Parser's first yard ended beside the roads they were to run into, 1.2 and 0.2 units off: a
+// square end of ballast and two cut rails, in plain sight on the ride out. Each swung over to a distance, and the road it was to meet was
+// already swinging away from there. Every check passed, because each looks along a road and not at where it stops.
+//
+// So every end of every road in a set is held against the other roads there: how far it lies from the middle of the nearest, in units, and the
+// angle between the two. The ends on the site lie 0.05 units off at most, and 5.5 degrees, which is a curve drawn in straight pieces. An end
+// that the road between two sets carries on is not one. The film says which roads a track holds with userData.road.lines, and marks a buffer
+// stop with userData.endsRoad.
+const ROAD_MEETS = { off: 0.1, turn: 8 };
+
+// Runs in the page. Every end of a road in every set, with whether it is in the picture, 0 or 1.
+function readRoadEnds() {
+  const { stations, camera } = window.chapterFilm;
+  const point = () => camera.position.clone();
+  const [spot, behind, ahead, there] = [point(), point(), point(), point()];
+  const heading = (line, s) => {
+    line.on(s - 0.5, behind);
+    line.on(s + 0.5, ahead);
+    const long = Math.hypot(ahead.x - behind.x, ahead.z - behind.z);
+    return [(ahead.x - behind.x) / long, (ahead.z - behind.z) / long];
+  };
+  return stations.flatMap(({ group, main, onward }, i) => {
+    group.updateWorldMatrix(true, true);
+    const [lines, stops] = [[], []];
+    group.traverse((node) => {
+      if (node.userData.road) lines.push(...node.userData.road.lines);
+      if (node.userData.endsRoad) stops.push(node.position.clone());
+    });
+    return lines.flatMap((line, k) => [0, line.length].flatMap((s) => {
+      if (line === main && (s === 0 ? i > 0 && stations[i - 1].onward : onward)) return [];
+      line.on(s, spot);
+      if (stops.some((stop) => Math.hypot(stop.x - spot.x, stop.z - spot.z) < 1)) return [];
+      const [hx, hz] = heading(line, s);
+      let nearest = { off: Infinity, turn: 90 };
+      for (const other of lines) {
+        if (other === line) continue;
+        for (let t = 0; t <= other.length; t += 0.05) {
+          other.on(t, there);
+          const off = Math.hypot(there.x - spot.x, there.z - spot.z);
+          if (off >= nearest.off) continue;
+          const [ox, oz] = heading(other, t);
+          nearest = { off, turn: (Math.acos(Math.min(1, Math.abs(hx * ox + hz * oz))) * 180) / Math.PI };
+        }
+      }
+      // From one edge of its ballast to the other, five units either side of its middle.
+      let shown = true;
+      for (let up = group; up; up = up.parent) shown = shown && up.visible;
+      const seen = shown && [-5, 0, 5].some((across) => {
+        there.set(spot.x - hz * across, 0.5, spot.z + hx * across).applyMatrix4(group.matrixWorld).project(camera);
+        return Math.abs(there.x) <= 1 && Math.abs(there.y) <= 1 && Math.abs(there.z) <= 1;
+      });
+      return [{ name: `the ${s === 0 ? 'near' : 'far'} end of road ${k + 1} in act ${i + 1}`, ...nearest, seen: Number(seen) }];
+    }));
+  });
+}
+
+async function checkFilmRoadsMeet(baseUrl) {
+  await readRoads(baseUrl, { read: readRoadEnds, what: 'an end of a road', passes: [false] }, (route, readings) => {
+    const loose = new Map();
+    for (const { name, where, by: [{ off, turn, seen }] } of readings) {
+      if (seen && (off > ROAD_MEETS.off || turn > ROAD_MEETS.turn) && !loose.has(name)) loose.set(name, { where, off, turn });
+    }
+    if (loose.size === 0) return;
+    const said = [...loose].slice(0, 3).map(([name, { where, off, turn }]) => `${name} lies ${off.toFixed(1)} units from the nearest other road and ${Math.round(turn)} degrees off the way it runs, ${where}`);
+    failures.push(`${route} shows ${loose.size} ${loose.size === 1 ? 'road' : 'roads'} ending in nothing: ${said.join('; ')}. A road runs into another, ends at a buffer stop or ends out of the picture: see road and bufferStop in assets/js/scene/expression-parser/yard.js.`);
+  });
+}
+
+// On the way to a set, nothing in it that is there to be read goes by half behind the page's words.
+//
+// Boards stand on the reader's side of a set. On the way there they go by behind the words that are still on the page, and the fade that
+// keeps those words readable wipes away whatever part of a board lies there. On 2026-12-23 the Expression Parser showed a piece of a board
+// hanging in the yard for up to a quarter of a ride, and every check passed, because each looks at a set once its reader is there.
+//
+// Measured as how much of a screen lies where the fade takes at least half of it: up to 58 and 85% of two of the boards with that fault, and
+// 12% at most of any screen in the two films drawn lit. All of it hidden is right too, because then there is no piece to see. A screen that
+// takes less of the picture than RIDE_SCREEN_LEAST is a wagon or a far off thing, and goes by behind words as the rest of the set does.
+//
+// Only a film drawn lit is held to it, as with what is written on a screen above. In the two that are not yet, Linear Regression's console
+// goes by behind its last act's words, which is for that film's redraw, and the Home Lab flies in through a monitor on purpose.
+const RIDE_SCREEN_LEAST = 0.005; // of the picture
+const RIDE_SCREEN_THERE = 0.5; // opacity
+const RIDE_SCREEN_PIECE = [0.25, 0.95]; // of a screen, behind the words
+const RIDE_WORDS_REACH = 60; // px round a block of words, half as far as the engine's fade goes
+
+// Runs in the page. Every screen in the picture that is large enough and solid enough to be seen: how much of what is in the picture is behind
+// words, how much of the whole is off the picture, and whether it is on a wagon.
+function readScreensOnRide(reach, least, solid) {
+  const { stations, camera } = window.chapterFilm;
+  const words = [...document.querySelectorAll('main .act h1, main .act h2, main .act h3, main .act p, main .act li, main .act .stat-card, main .act .case-step')]
+    .filter((block) => Number(getComputedStyle(block).opacity) >= 0.12)
+    .map((block) => block.getBoundingClientRect())
+    .filter((box) => box.width >= 40 && box.bottom > 0 && box.top < innerHeight);
+  const behindWords = (x, y) => words.some((box) => Math.hypot(Math.max(box.left - x, x - box.right, 0), Math.max(box.top - y, y - box.bottom, 0)) < reach);
+  const CUTS = 12;
+  const out = [];
+  const point = camera.position.clone();
+  stations.forEach((station, set) => station.group.traverse((node) => {
+    if (!node.userData.screen || !node.isMesh) return;
+    for (let up = node; up; up = up.parent) if (!up.visible) return;
+    if (Math.max(...[].concat(node.material).map((material) => (material.transparent ? material.opacity : 1))) < solid) return;
+    const { index, attributes: { position } } = node.geometry;
+    const corner = (i) => {
+      point.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(node.matrixWorld).project(camera);
+      return Math.abs(point.z) > 1 ? null : [((point.x + 1) / 2) * innerWidth, ((1 - point.y) / 2) * innerHeight];
+    };
+    let [whole, shown, covered] = [0, 0, 0];
+    for (let i = 0; i < (index || position).count; i += 3) {
+      const [a, b, c] = [corner(i), corner(i + 1), corner(i + 2)];
+      if (!a || !b || !c) continue;
+      const area = ((c[0] - a[0]) * (b[1] - a[1]) - (b[0] - a[0]) * (c[1] - a[1])) / 2;
+      if (area <= 0) continue; // seen from behind
+      let spots = 0;
+      let [inPicture, under] = [0, 0];
+      for (let p = 0; p < CUTS; p++) {
+        for (let q = 0; q < CUTS - p; q++) {
+          const [s, t] = [(p + 1 / 3) / CUTS, (q + 1 / 3) / CUTS];
+          const [x, y] = [0, 1].map((k) => a[k] + (b[k] - a[k]) * s + (c[k] - a[k]) * t);
+          spots++;
+          if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
+          inPicture++;
+          if (behindWords(x, y)) under++;
+        }
+      }
+      whole += area;
+      shown += (area * inPicture) / spots;
+      covered += (area * under) / spots;
+    }
+    let onWagon = false;
+    for (let up = node; up; up = up.parent) onWagon = onWagon || Boolean(up.userData.wagon);
+    if (shown >= least * innerWidth * innerHeight) out.push({ set: set + 1, screen: node.userData.screen, behind: covered / shown, cut: 1 - shown / whole, onWagon });
+  }));
+  return out;
+}
+
+async function checkFilmScreensClearOnRides(baseUrl) {
+  const routes = await filmRoutes();
+  let lit = 0;
+
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    for (const route of routes) {
+      await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
+      if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+        failures.push(`${route} did not publish its scene through ?scene-debug, so whether its screens go by behind the words could not be measured.`);
+        continue;
+      }
+      // Only a set drawn lit stands on a floor.
+      if (!await page.evaluate(() => window.chapterFilm.stations.some((station) => station.floor !== undefined))) continue;
+      lit++;
+      let seen = 0;
+      for (const ride of await filmRides(page)) {
+        const pieces = new Map();
+        for (let place = 1; place <= RIDE_PLACES; place++) {
+          await goToRidePlace(page, ride, place);
+          const screens = await page.evaluate(readScreensOnRide, RIDE_WORDS_REACH, RIDE_SCREEN_LEAST, RIDE_SCREEN_THERE);
+          seen += screens.length;
+          for (const { set, screen, behind } of screens) {
+            if (behind < RIDE_SCREEN_PIECE[0] || behind > RIDE_SCREEN_PIECE[1]) continue;
+            const name = `"${screen}" of act ${set}`;
+            pieces.set(name, [...(pieces.get(name) || []), behind]);
+          }
+        }
+        if (pieces.size === 0) continue;
+        const named = [...pieces].map(([name, behind]) => `${name} at ${behind.length} of ${RIDE_PLACES} places, up to ${Math.round(Math.max(...behind) * 100)}% of it`);
+        failures.push(`${route} shows only a piece of what is there to be read, the rest of it behind the page's words, on the way from act ${ride.act} to act ${ride.act + 1}: ${named.slice(0, 4).join('; ')}. Bring it up as the reader arrives, as comesAndGoes does in assets/js/scene/expression-parser/signs.js, or keep it clear of the words.`);
+      }
+      if (seen === 0) failures.push(`${route} shows no screen large enough to read at any place on its rides, arrivals included, so whether one goes by behind the words was not measured.`);
+    }
+    if (lit === 0) failures.push('The check that screens go by clear of the words found no film drawn lit, so it measured nothing.');
+  } finally {
+    await browser.close();
+  }
+}
+
+// Where the reader rides beside a train, each ride is worth taking: it is seen from a side of its own, it shows the one train they ride beside,
+// and no board goes off the edge of the picture with its words cut through.
+//
+// A review of the Expression Parser found all three on 2026-12-23, with every check passing. Its three rides were one shot played three times.
+// The train that act two compares the first with stood there in full view from the first third of the ride to it, before anything had said there
+// would be two. And the boards stayed up as their reader left, so the picture's edge ran through a table.
+//
+//   seen from   the angle between the ways two rides are looked along, half way: 13 to 36 degrees, and 4 with act one's views given to act three
+//   one train   lettered wagons that belong to the next yard, in the picture in the first two thirds of a ride: one at most, a van that waits
+//               there, and five with the fault
+//   boards      how much of a board is off the picture: none of any, and over 80% of two with the fault
+const RIDES_APART_LEAST = 8; // degrees
+const RIDE_ALONE_UNTIL = 8; // of RIDE_PLACES
+const RIDE_BOARD_CUT = 0.05;
+
+// Runs in the page. The way the camera looks, and the text of every lettered wagon of set `next` that is in the picture.
+function readRide(next) {
+  const { stations, camera } = window.chapterFilm;
+  const point = camera.position.clone();
+  const looks = camera.getWorldDirection(camera.position.clone()).toArray();
+  const early = [];
+  stations[next].group.traverse((node) => {
+    if (!node.userData.wagon) return;
+    let written = false;
+    node.traverse((part) => { written = written || Boolean(part.userData.screen); });
+    if (!written) return;
+    for (let up = node; up; up = up.parent) if (!up.visible) return;
+    node.geometry.computeBoundingBox();
+    node.geometry.boundingBox.getCenter(point).applyMatrix4(node.matrixWorld).project(camera);
+    if (Math.abs(point.x) < 1 && Math.abs(point.y) < 1 && Math.abs(point.z) < 1) early.push(node.userData.wagon);
+  });
+  return { looks, early };
+}
+
+async function checkFilmRides(baseUrl) {
+  const routes = await filmRoutes();
+  let withRides = 0;
+
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    for (const route of routes) {
+      await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
+      if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+        failures.push(`${route} did not publish its scene through ?scene-debug, so what its rides show could not be measured.`);
+        continue;
+      }
+      if (!await page.evaluate(() => window.chapterFilm.stations.some((station) => station.ride))) continue;
+      withRides++;
+      const halfWay = [];
+      let boards = 0;
+      for (const ride of await filmRides(page)) {
+        const way = `on the way from act ${ride.act} to act ${ride.act + 1}`;
+        const cut = new Map();
+        let early = [];
+        for (let place = 1; place <= RIDE_PLACES; place++) {
+          await goToRidePlace(page, ride, place);
+          const read = await page.evaluate(readRide, ride.act);
+          if (place === RIDE_PLACES / 2) halfWay.push({ act: ride.act, looks: read.looks });
+          if (place <= RIDE_ALONE_UNTIL && read.early.length > early.length) early = read.early;
+          for (const { set, screen, cut: off, onWagon } of await page.evaluate(readScreensOnRide, RIDE_WORDS_REACH, RIDE_SCREEN_LEAST, RIDE_SCREEN_THERE)) {
+            if (onWagon) continue;
+            boards++;
+            const name = `"${screen}" of act ${set}`;
+            if (off > RIDE_BOARD_CUT) cut.set(name, Math.max(off, cut.get(name) || 0));
+          }
+        }
+        if (early.length > 1) {
+          failures.push(`${route} shows ${early.length} of the next yard's own wagons (${early.join(' ')}) ${way} before the reader is two thirds of the way there, so there is a second train beside the one they ride with. Bring them in over the last of the ride: see BACKS_IN in assets/js/scene/expression-parser/02-junction.js.`);
+        }
+        if (cut.size) {
+          failures.push(`${route} cuts a board through with the edge of the picture ${way}: ${[...cut].slice(0, 3).map(([name, off]) => `${Math.round(off * 100)}% of ${name} is off it`).join('; ')}. Take it away as the reader leaves: see comesAndGoes in assets/js/scene/expression-parser/signs.js.`);
+        }
+      }
+      if (boards === 0) failures.push(`${route} shows no board at any place on its rides, arrivals included, so whether one is cut by the edge of the picture was not measured.`);
+      for (const [i, one] of halfWay.entries()) {
+        for (const other of halfWay.slice(i + 1)) {
+          const apart = (Math.acos(Math.min(1, one.looks.reduce((sum, value, k) => sum + value * other.looks[k], 0))) * 180) / Math.PI;
+          if (!(apart >= RIDES_APART_LEAST)) {
+            failures.push(`${route} rides out of act ${one.act} and out of act ${other.act} as one shot: half way they are seen ${apart.toFixed(1)} degrees apart, floor ${RIDES_APART_LEAST}. Give each ride views of its own: see rideBeside in assets/js/scene/expression-parser/yard.js.`);
+          }
+        }
+      }
+    }
+    if (withRides === 0) failures.push('The check of what the rides of a film show found no film whose reader rides beside a train, so it measured nothing.');
+  } finally {
+    await browser.close();
+  }
+}
+
 // A reader can ask for less motion in two ways: the operating system's setting, which the film has
 // always honoured, and the site's own Motion menu, which sets body[data-motion] and which the film
 // ignored, so choosing Off there left every set moving. Measured on 2026-10-06: with Off chosen 4.7%
@@ -6582,7 +7752,7 @@ async function checkFilmStageOptions(baseUrl) {
         accepted: {
           'no options': attempt(undefined),
           'empty options': attempt({}),
-          'every option set': attempt({ fov: 30, fog: 0.001, flightFog: 0.0005, glide: true, streaks: 0, logRows: false, hueShifts: [0, 0], roomLift: [0], offsets: [10], lifts: [0], cable: 0x123456, lit: true, aside: [12, 0] })
+          'every option set': attempt({ fov: 30, fog: 0.001, flightFog: 0.0005, glide: true, streaks: 0, logRows: false, hueShifts: [0, 0], roomLift: [0], offsets: [10], lifts: [0], cable: 0x123456, lit: true, aside: [12, 0], between: () => null })
         },
         refused: {
           'an option the engine does not know': attempt({ fogg: 0.001 }),
@@ -6596,7 +7766,9 @@ async function checkFilmStageOptions(baseUrl) {
           'a glide that is not a boolean': attempt({ glide: 'yes' }),
           'a cable that is not a colour': attempt({ cable: true }),
           'a lit that is a list': attempt({ lit: [true] }),
-          'an aside holding a string': attempt({ aside: ['12'] })
+          'an aside holding a string': attempt({ aside: ['12'] }),
+          'a between that is not a function': attempt({ lit: true, between: true }),
+          'a between on a film that is not lit': attempt({ between: () => null })
         }
       };
     });
@@ -6628,11 +7800,13 @@ async function checkFilmStageOptions(baseUrl) {
 // prints says how many checks did not run.
 //
 // A check may carry a fault: one way to break the site that it must catch, and words its failure
-// must contain. Nothing on disk is broken, see plantedFault.
+// must contain. One that reads several things on the same walk carries a list, a fault for each.
+// Nothing on disk is broken, see plantedFault.
 //
 //   node tools/check-site.mjs --prove                         every check, clean and then broken
 //   node tools/check-site.mjs --prove --only=checkDashes      the same for the named checks
 //   node tools/check-site.mjs --fault=checkDashes             one check against its fault; it should fail
+//   node tools/check-site.mjs --fault=checkFilmRides:2        the same against the second fault in its list
 const CHECKS = [
   { run: checkProtectedRoutes, guarantees: "Every protected public route and every required runtime file still exists on disk.",
     fault: { breaks: 'todo.html is gone', missing: 'todo.html', says: 'Protected route /todo.html is missing todo.html' } },
@@ -6657,7 +7831,12 @@ const CHECKS = [
   { run: checkKaliMachineFiles, guarantees: "Every file the Kali machine's fs.json lists exists, no bridge private key is published, and the manifest is complete.",
     fault: { breaks: 'one file of the Kali machine is gone', dropFirstIn: 'kali/machine/flat', says: 'kali/machine/flat/ lacks' } },
   { run: checkFilmCopyClearOfHeldSet, served: true, guarantees: "On every film, while a camera is still parked on a set and the act's copy is scrolling away, no block of that copy has the set drawn behind it.",
-    fault: { breaks: "the Expression Parser's stat cards run a column wider than its copy", file: 'assets/css/film-expression-parser.css', find: 'grid-column: 1 / span 7;', replace: 'grid-column: 1 / span 8; max-width: none !important;', says: 'draws its own set behind "Assembly' } },
+    fault: { breaks: "the Expression Parser's last train stops behind the words instead of driving out of the picture", file: 'assets/js/scene/expression-parser/04-departure.js', find: 'const GOES = 260;', replace: 'const GOES = 42;', says: 'act 4 draws its own set behind' } },
+  { run: checkFilmColumnsClearOfSet, served: true, guarantees: "On every film drawn lit, nothing of an act's set stands behind its words or behind the thin rules over them while it is read, at 1440x900 and in the window of a small laptop.",
+    fault: [
+      { breaks: "the words of the Expression Parser's last act stand at the height every other act has them", file: 'assets/css/film-expression-parser.css', find: 'padding-top: calc(var(--film-header-h) + var(--s5) + 8rem);', replace: 'padding-top: calc(var(--film-header-h) + var(--s5));', says: 'px of the rule over "Outcome' },
+      { breaks: "the Expression Parser's third yard is seen from further along, so its wagons stand behind the steps", file: 'assets/js/scene/expression-parser/03-siding.js', find: 'look: [-14, 10, 14], then: [[ALONG, [-55, 25, 6]]]', replace: 'look: [14, 10, 14], then: [[ALONG, [-27, 25, 6]]]', says: 'px of "' }
+    ] },
   { run: checkPageChrome, guarantees: "Every page's header, footer and truck strip match the home page's, apart from each page's own footer headline, a film page's Autoplay choice and the admin page's short menu.",
     fault: { breaks: "the projects page's menu names the list differently", file: 'projects.html', find: '<a href="todo.html">Never-Ending List</a>', replace: '<a href="todo.html">The List</a>', says: "projects.html's header differs from index.html's" } },
   { run: checkVisitorTableOneDoor, guarantees: "Visits reach the visitor table only through the edge function: no page script writes the table and no policy lets the public insert into it.",
@@ -6708,7 +7887,7 @@ const CHECKS = [
     fault: { breaks: "every label is hidden", file: "assets/js/scene/engine.js", find: "const NAMEPLATE_LEGIBLE = 0.75;", replace: "const NAMEPLATE_LEGIBLE = 2;", says: "shows a set with no name on it while its act is being read" } },
   { run: checkFilmLabelSteadiness, served: true, guarantees: "On every film, labels do not flicker or jump while the reader holds still for eight seconds in each act.",
     fault: { breaks: "labels blink while the reader holds still", file: "assets/js/scene/engine.js", find: "if (shown > 0 && shown < NAMEPLATE_LEGIBLE) plate.node.material.opacity = 0;", replace: "if ((shown > 0 && shown < NAMEPLATE_LEGIBLE) || Math.floor(performance.now() / 400) % 2) plate.node.material.opacity = 0;", says: "lets labels appear, vanish or jump while the reader holds still" } },
-  { run: checkFilmTextClear, served: true, guarantees: "On every film, the scene behind each visible line of copy neither clutters it nor washes it out.",
+  { run: checkFilmTextClear, served: true, guarantees: "On every film, with motion on or off, the scene behind each visible line of copy neither clutters it nor washes it out.",
     fault: { breaks: "the scene is drawn at full strength behind the copy", file: "assets/js/scene/engine.js", find: "const TEXT_CLEAR_FADE = 0.95;", replace: "const TEXT_CLEAR_FADE = 0;", says: "of a line's own edge" } },
   { run: checkFilmTextClearKeepsWhole, served: true, guarantees: "On every film, the fade behind copy runs on scenery but spares screens and contained sets' solid bodies unless they opt in.",
     fault: { breaks: "screens fade behind the copy like scenery", file: "assets/js/scene/engine.js", find: "if (node.userData && node.userData.screen && !node.userData.fadesBehindText) return;", replace: "", says: "A screen's content stays whole" } },
@@ -6726,6 +7905,39 @@ const CHECKS = [
     fault: { breaks: "act two's Wazuh Manager stands inside a cabinet", file: "assets/js/scene/cyber-sentinel/02-lan.js", find: "manager.position.set(96, 8, 10);", replace: "manager.position.set(60, 8, -6);", says: "draws solid bodies inside each other" } },
   { run: checkFilmActColour, served: true, guarantees: "On every film, neighbouring acts' accent colours differ by at least 10 CIEDE2000 units, so they do not read as one room.",
     fault: { breaks: 'every act takes the same accent colour', file: 'assets/js/scene/engine.js', find: 'const ACT_HUE_SHIFT = [-30, -10, 12, 42];', replace: 'const ACT_HUE_SHIFT = [0, 0, 0, 0];', says: 'apart to an eye, floor' } },
+  { run: checkFilmScreensWhole, served: true, guarantees: "On every film drawn lit, no wagon, board or monitor lets what it is laid over show through what is written on it, however far off it is, and no board has holes where its lines are not due yet.",
+    fault: [
+      { breaks: "the letters lie no further forward than the sides of the wagons under them", file: 'assets/js/scene/expression-parser/wagons.js', find: 'clearOfFog(laidOver(blind.material), palette);', replace: 'clearOfFog(blind.material, palette);', says: 'lets what lies under a screen show through it' },
+      { breaks: "the lines of a board lie flat until they are due", file: 'assets/js/scene/expression-parser/signs.js', find: 'slats[i].rotation.x = (1 - k) * Math.PI;', replace: 'slats[i].rotation.x = (k - 1) * Math.PI / 2;', says: 'holds up a board its reader can see through' }
+    ] },
+  { run: checkFilmRunsClean, served: true, guarantees: "Every film, opened with its clock running and scrolled to the end of its last act, throws nothing and writes no error, and it shows its scene when it is opened part of the way down.",
+    fault: [
+      { breaks: "the first frame is given a time from before the film was built", file: 'assets/js/scene/engine.js', find: 'const time = frozen ? 0 : Math.max(0, now - start) / 1000;', replace: 'const time = frozen ? 0 : (now - start) / 1000;', says: 'throws while it runs' },
+      { breaks: "the first ride goes by where its wagons stand at the moment, which nothing has said yet on a first frame", file: 'assets/js/scene/expression-parser/01-arrival.js', find: 'leaves: cut,', replace: 'leaves: parked,', says: 'shows an empty scene when it is opened at the ride out of act 1' }
+    ] },
+  { run: checkFilmActsMove, served: true, guarantees: "On every film, something in each act's set moves while the reader holds still.",
+    fault: { breaks: "the lights that run along the Expression Parser's rails are never shown", file: 'assets/js/scene/expression-parser/yard.js', find: 'mesh.visible = count > 0;', replace: 'mesh.visible = false;', says: 'stands still while its reader does' } },
+  { run: checkFilmRoadOneColour, served: true, guarantees: "On every film with a road that runs from set to set, the road is one colour where a set's part of it meets the part between the sets.",
+    fault: { breaks: "each yard of the Expression Parser keeps a light of its own, which stops where that yard's track ends", file: 'assets/js/scene/expression-parser/yard.js', find: 'if (yard === from) continue;', replace: 'continue;', says: 'changes the colour of its road' } },
+  { run: checkFilmGroundUnderWagons, served: true, guarantees: "On every film with a road, the road and the shadow under a wagon are drawn as whole as the wagon, however near the page's words it stands.",
+    fault: { breaks: "the Expression Parser's track fades next to the words whether or not a wagon stands on it", file: 'assets/js/scene/expression-parser/yard.js', find: 'wholeUnderWagons(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true }))', replace: 'new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true })', says: 'wipes away the ground under a wagon' } },
+  { run: checkFilmShadowsGoWithWagons, served: true, guarantees: "On every film with a road, a wagon stands out from the ground in Light mode, and one that goes pale, ruled out or far off, takes its shadow with it.",
+    fault: [
+      { breaks: "the train a rule closes goes pale over shadows as black as before", file: 'assets/js/scene/expression-parser/02-junction.js', find: 'of [twinShadows.mesh, ...twin', replace: 'of [...twin', says: 'draws a shadow more strongly than what casts it' },
+      { breaks: "the vans are a step darker than the ground by day and no more", file: 'assets/js/scene/expression-parser/wagons.js', find: 'body: pale ? m.inked(0.64)', replace: 'body: pale ? m.lifted(palette.face, -0.17)', says: 'washes out' }
+    ] },
+  { run: checkFilmLineWhole, served: true, guarantees: "On every film with a road, the line between its rails is drawn whole where another road leaves it or joins it.",
+    fault: { breaks: "the road a rule closes goes pale right up to the line, points and all", file: 'assets/js/scene/expression-parser/02-junction.js', find: 'sinks(backTrack, sunk, palette, PARTS);', replace: 'sinks(backTrack, sunk, palette);', says: 'draws a hole in its line' } },
+  { run: checkFilmRoadsMeet, served: true, guarantees: "On every film with a road, no road is seen to end beside the one it runs into, or in nothing.",
+    fault: { breaks: "a side road swings over to a distance and not to the road it is to run into", file: 'assets/js/scene/expression-parser/yard.js', find: 'other ? other.across(s) : 0', replace: 'other ? other.across(0) : 0', says: 'ending in nothing' } },
+  { run: checkFilmScreensClearOnRides, served: true, guarantees: "On every film drawn lit, no board or monitor goes by with part of it wiped away behind the page's words while the reader rides from act to act.",
+    fault: { breaks: "the Expression Parser's boards stand in their yards from the start instead of coming up as the reader arrives", file: 'assets/js/scene/expression-parser/signs.js', find: 'const COMES_UP = { from: -0.024, by: -0.001 };', replace: 'const COMES_UP = { from: -9, by: -8 };', says: "shows only a piece of what is there to be read" } },
+  { run: checkFilmRides, served: true, guarantees: "On every film whose reader rides beside a train, each ride is seen from a side of its own, shows that one train until they are nearly there, and cuts no board through with the edge of the picture.",
+    fault: [
+      { breaks: "the Expression Parser's last ride is given the views of its first", file: 'assets/js/scene/expression-parser/03-siding.js', find: 'views: [{ turn: 0.12, pitch: 0.24, distance: 136, inset: [26, -8] }, { turn: 0.18, pitch: 0.12, distance: 88, inset: [35, 0] }]', replace: 'views: [{ turn: 0.1, pitch: 0.46, distance: 158, inset: [38, 6] }, { turn: 0.5, pitch: 0.32, distance: 134, inset: [42, 3] }]', says: 'as one shot' },
+      { breaks: "the second train of the Expression Parser's act two stands there from the start", file: 'assets/js/scene/expression-parser/02-junction.js', find: 'const BACKS_IN = { from: 88, since: -0.16 };', replace: 'const BACKS_IN = { from: 88, since: -9 };', says: 'so there is a second train beside the one they ride with' },
+      { breaks: "the Expression Parser's boards stay up as their reader leaves", file: 'assets/js/scene/expression-parser/signs.js', find: 'const GONE_BY = 0.012;', replace: 'const GONE_BY = 9;', says: 'cuts a board through with the edge of the picture' }
+    ] },
   { run: checkFilmMotionOff, served: true, guarantees: "Every film moves by default, goes still under OS reduced motion or Motion Off, and stays readable under the OS setting.",
     fault: { breaks: 'the scene ignores a request for less motion', file: 'assets/js/scene/engine.js', find: 'const asksForNoMotion = () => osReducedMotion.matches || body.dataset.motion === "off";', replace: 'const asksForNoMotion = () => false;', says: 'keeps moving with' } },
   { run: checkFilmWithoutWebGL, served: true, guarantees: "Without WebGL, every film page throws no errors, never claims its scene is live, and shows every piece of copy.",
@@ -6765,8 +7977,10 @@ function checksToRun() {
   return CHECKS.filter((check) => asked.some((name) => plain(check.run.name) === plain(name)));
 }
 
-// Runs each check twice in a process of its own: on the site as it is, where it must pass, and
-// against its fault, where it must fail and say the fault's words. A check that still passes on a
+const faultsOf = ({ fault }) => (fault ? [fault].flat() : []);
+
+// Runs each check in a process of its own: on the site as it is, where it must pass, and against
+// each of its faults, where it must fail and say the fault's words. A check that still passes on a
 // broken site is not a check, and a check with no fault has not been shown to be one.
 function proveChecksFail(selected) {
   const self = fileURLToPath(import.meta.url);
@@ -6775,7 +7989,8 @@ function proveChecksFail(selected) {
   let wrong = 0;
   for (const check of selected) {
     const name = check.run.name;
-    if (!check.fault) {
+    const faults = faultsOf(check);
+    if (faults.length === 0) {
       wrong += 1;
       console.log(`${name}: NOT PROVEN, no fault is written for it`);
       continue;
@@ -6786,17 +8001,21 @@ function proveChecksFail(selected) {
       console.log(`${name}: FAILS on the site as it is, so its fault proves nothing\n${shown(clean)}`);
       continue;
     }
-    const broken = run(`--fault=${name}`);
-    const caught = broken.status === 1 && `${broken.stdout}\n${broken.stderr}`.includes(check.fault.says);
-    console.log(`${name}: ${caught ? 'caught' : 'NOT CAUGHT'} (${check.fault.breaks})`);
-    if (!caught) {
-      wrong += 1;
-      console.log(shown(broken));
+    let missed = 0;
+    for (const [i, fault] of faults.entries()) {
+      const broken = run(`--fault=${name}:${i + 1}`);
+      const caught = broken.status === 1 && `${broken.stdout}\n${broken.stderr}`.includes(fault.says);
+      console.log(`${name}: ${caught ? 'caught' : 'NOT CAUGHT'} (${fault.breaks})`);
+      if (!caught) {
+        missed += 1;
+        console.log(shown(broken));
+      }
     }
+    if (missed) wrong += 1;
   }
   console.log(wrong
     ? `${wrong} of ${selected.length} checks are not proven.`
-    : `All ${selected.length} checks pass on the site as it is and fail on their fault.`);
+    : `All ${selected.length} checks pass on the site as it is and fail on every fault planted for them.`);
   return wrong ? 1 : 0;
 }
 
@@ -6804,14 +8023,15 @@ function proveChecksFail(selected) {
 async function checkAgainstFault() {
   const flag = [...args].find((arg) => arg.startsWith('--fault='));
   if (!flag) return null;
-  const name = flag.slice('--fault='.length);
+  const [name, which = '1'] = flag.slice('--fault='.length).split(':');
   const check = CHECKS.find((candidate) => candidate.run.name === name);
-  if (!check || !check.fault) {
-    console.error(check ? `${name} has no fault written for it.` : `No check is named ${name}.`);
+  const fault = check && faultsOf(check)[Number(which) - 1];
+  if (!fault) {
+    console.error(check ? `${name} has ${faultsOf(check).length} faults written for it, and number ${which} was asked for.` : `No check is named ${name}.`);
     process.exit(2);
   }
   try {
-    await plantFault(check.fault);
+    await plantFault(fault);
   } catch (error) {
     console.error(error.message);
     process.exit(2);

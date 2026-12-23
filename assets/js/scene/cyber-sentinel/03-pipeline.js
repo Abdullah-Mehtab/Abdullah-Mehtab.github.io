@@ -13,7 +13,7 @@
 // own patch of ground, and the cables between them can be followed with a finger.
 import { THREE, assembled, clamp01, ease, motes, nameplate, painted, pasted, roundedPlate, seeded } from "../kit.js";
 import { managerBody, managerFrame } from "./manager.js";
-import { hex, materials, readyPicture } from "./materials.js";
+import { hex, materials, readyPicture } from "../materials.js";
 
 // Where each part stands, across and toward the reader, in set units, and how tall it is above the ground. In flow order, because the
 // order is what lights them.

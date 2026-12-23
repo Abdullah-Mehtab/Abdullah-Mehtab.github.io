@@ -132,7 +132,10 @@ function seatLabel(shader, uniforms) {
 }
 
 // The floor under a set, painted once: its own surface fading out into the room, and on it the shadow of everything that stands there.
-// What stands there is read off the set itself, so a set says only how high its floor is.
+// What stands there is read off the set itself, so a set says only how high its floor is. One whose ground is more than a floor says so
+// as `ground`: `reach`, places [x, z] the floor has to cover; `paint`, which draws on the surface before any shadow falls on it and is
+// handed the picture, a function from a place to the picture's dots, how many dots a unit is, and the picture's size; and `bright`, how
+// much brighter than any other face the ground is drawn, for one that has to match the air it runs out into.
 const FLOOR_MARGIN = 95;
 const FLOOR_PX = 3;
 // How far a shadow spreads and is thrown, by how tall the thing is that casts it. Past this height it grows no further: a cabinet's
@@ -170,9 +173,13 @@ function standing(group, floorY) {
 }
 
 function buildFloor(station, palette) {
+  const { ground } = station;
   const feet = standing(station.group, station.floor);
-  if (feet.length === 0) return null;
-  const all = new THREE.Box3().setFromPoints(feet.flatMap(({ corners }) => corners));
+  if (feet.length === 0 && !ground) return null;
+  const all = new THREE.Box3().setFromPoints([
+    ...feet.flatMap(({ corners }) => corners),
+    ...(ground ? ground.reach.map(([x, z]) => new THREE.Vector3(x, station.floor, z)) : [])
+  ]);
   const left = all.min.x - FLOOR_MARGIN;
   const back = all.min.z - FLOOR_MARGIN;
   const wide = all.max.x - all.min.x + FLOOR_MARGIN * 2;
@@ -182,6 +189,7 @@ function buildFloor(station, palette) {
   const texture = painted(Math.round(wide * FLOOR_PX), Math.round(deep * FLOOR_PX), (g, w, h) => {
     g.fillStyle = "#" + surface.getHexString();
     g.fillRect(0, 0, w, h);
+    if (ground) ground.paint(g, (x, z) => [(x - left) * FLOOR_PX, (z - back) * FLOOR_PX], FLOOR_PX, [w, h]);
     // Each foot more than once: a tight dark edge where it meets the floor, and a long soft one thrown away from the light. Drawn off
     // the canvas with only its shadow falling on it, which every browser blurs; a blur filter on a canvas is newer than some of them.
     for (const [spread, strength, thrown] of [[46, pale ? 0.3 : 0.8, 14], [20, pale ? 0.35 : 0.9, 0], [6, pale ? 0.4 : 1, 0]]) {
@@ -216,6 +224,7 @@ function buildFloor(station, palette) {
   });
   texture.colorSpace = THREE.SRGBColorSpace;
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(wide, deep), new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false }));
+  if (ground && ground.bright) floor.material.color.setScalar(ground.bright);
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(left + wide / 2, station.floor, back + deep / 2);
   floor.renderOrder = -1;
@@ -245,6 +254,11 @@ const eyeTo = new THREE.Vector3();
 const ahead = new THREE.Vector3();
 const named = new THREE.Vector3();
 
+// How much of a lamp's colour it leaves on a face right beside it.
+const lampShare = (palette) => (palette.lightRoom ? 0.12 : 0.27);
+// Up to how far above its floor a face is darker for being near it.
+const RISE = 60;
+
 // What a face is shaded by when nothing about its set changes it: the light, and no floor or lamp near.
 const faceUniforms = (palette, accent) => ({
   uLitFrom: { value: LIGHT_FROM },
@@ -252,28 +266,35 @@ const faceUniforms = (palette, accent) => ({
   uLitFloor: { value: -1e6 },
   uLitRise: { value: 1 },
   uLitLamp: { value: new THREE.Vector4(0, 0, 0, 0) },
-  uLitLampColour: { value: accent.clone().multiplyScalar(palette.lightRoom ? 0.12 : 0.27) },
+  uLitLampColour: { value: accent.clone().multiplyScalar(lampShare(palette)) },
   uLitLampReach: { value: 1 },
   uLitKey: { value: 1 }
 });
 
-// The cable that runs from one lit set to the next, on the ground they share: what a flight follows. A set gives its two ends in its own
-// units, as `run`: `out`, from the socket the cable leaves by to where it sets off, and `in`, from where it arrives to the socket it goes
-// into. Two sets in a row that give both have a cable between them.
-//
-// It brings its own ground, because between two sets there is none; and its own shadow, because a line drawn over a dark room is a line,
-// and a line with a shadow beside it is lying on something. The ground is a row of soft pools that run into each other. Rejected: one
-// broad ribbon along the cable, which folds over itself wherever the cable bends tighter than the ribbon is wide.
-const RUN_THICK = 1.15;
-const RUN_STEP = 3;
-const RUN_SIDES = 10;
-const POOL_EVERY = 17;
-const POOL_ACROSS = 92;
-const RUN_SHADOW = 7;
-const PACKET_EVERY = 46;
-const PACKET_SPEED = 40; // world units a second
+// Puts a lamp's light on every face that shares these uniforms. `at` is where it stands in the world.
+function lightBy(uniforms, lamp, at, scale, palette) {
+  uniforms.uLitLamp.value.set(at.x, at.y, at.z, clamp01(lamp.strength));
+  uniforms.uLitLampReach.value = lamp.reach * scale;
+  if (lamp.colour) uniforms.uLitLampColour.value.copy(lamp.colour).multiplyScalar(lampShare(palette));
+}
 
-export function buildRun(palette, accent, add) {
+// What a lit film has on the ground between its sets, which is what a flight follows: a cable, unless the film brings something else as
+// the stage option `between`, a function that makes it from the palette and the act's accent:
+//
+//   group         what is drawn. Every solid mesh in it takes the light
+//   lay(stations) lays it through the sets where the engine has just put them, and gives back where there has to be ground under it:
+//                 { x, y, z, from, u, across }, from the set it leaves and u how far on from it to the next, which give it its colour, and
+//                 across how wide it is
+//   update(time, along)  optional, called once the sets have moved, with how far the camera has come through them, counted in sets, or
+//                 null with motion off, when nothing travels
+//   floor         optional, how high the ground is, for faces that darken towards it as a set's do
+//   lamp          optional, a light that falls on it: what a set's `lamp` is, but standing in the world
+//
+// The ground is a row of soft pools that run into each other, because between two sets there is none. Rejected: one broad ribbon along
+// the way, which folds over itself wherever the way bends tighter than the ribbon is wide.
+const POOL_ACROSS = 92;
+
+export function buildRun(palette, accent, add, between) {
   const group = new THREE.Group();
   const pale = palette.lightRoom;
   const pool = painted(128, 128, (g, w, h) => {
@@ -282,6 +303,78 @@ export function buildRun(palette, accent, add) {
     g.fillStyle = spread;
     g.fillRect(0, 0, w, h);
   });
+  const poolShape = new THREE.PlaneGeometry(POOL_ACROSS, POOL_ACROSS).rotateX(-Math.PI / 2);
+  const poolLook = new THREE.MeshBasicMaterial({ map: pool, transparent: true, depthWrite: false });
+  const poolSpot = new THREE.Object3D();
+  const poolColour = new THREE.Color();
+  const uniforms = faceUniforms(palette, accent);
+  const way = (between || layCable)(palette, accent);
+  group.add(way.group);
+  let ground = null;
+
+  return {
+    group,
+    // The pools are made again each time the way is laid, so the look they share is handed over by itself.
+    fades: poolLook,
+    // Handed to the engine's walk over the materials, as a set's own light is.
+    light: {
+      // A shadow, a pool of light or a beam is not a face. Those are the ones that write no depth.
+      body(node, materials) {
+        for (const material of materials) {
+          if (!material.depthWrite || material.userData.litFace) continue;
+          material.userData.litFace = true;
+          add(material, "litFace", (shader) => shadeFaces(shader, uniforms));
+        }
+      },
+      line() {},
+      label() {}
+    },
+    lay(stations) {
+      const pools = way.lay(stations);
+      if (way.floor !== undefined) {
+        uniforms.uLitFloor.value = way.floor;
+        uniforms.uLitRise.value = RISE;
+      }
+      if (ground) {
+        group.remove(ground);
+        ground.dispose();
+      }
+      ground = new THREE.InstancedMesh(poolShape, poolLook, Math.max(1, pools.length));
+      ground.renderOrder = -2;
+      ground.frustumCulled = false;
+      pools.forEach(({ x, y, z, from, u, across = 1 }, i) => {
+        poolSpot.position.set(x, y, z);
+        poolSpot.scale.set(across, 1, across);
+        poolSpot.updateMatrix();
+        ground.setMatrixAt(i, poolSpot.matrix);
+        ground.setColorAt(i, poolColour.copy(palette.rooms[from]).lerp(palette.rooms[from + 1], u).offsetHSL(0, 0, pale ? -0.1 : 0.03));
+      });
+      ground.count = pools.length;
+      group.add(ground);
+      group.visible = pools.length > 0;
+    },
+    update(time, along) {
+      if (way.update) way.update(time, along);
+      if (way.lamp) lightBy(uniforms, way.lamp, way.lamp.at, 1, palette);
+    }
+  };
+}
+
+// The cable that runs from one lit set to the next. A set gives its two ends in its own units, as `run`: `out`, from the socket the cable
+// leaves by to where it sets off, and `in`, from where it arrives to the socket it goes into. Two sets in a row that give both have a
+// cable between them. It brings its own shadow, because a line drawn over a dark room is a line, and a line with a shadow beside it is
+// lying on something.
+const RUN_THICK = 1.15;
+const RUN_STEP = 3;
+const RUN_SIDES = 10;
+const POOL_EVERY = 17;
+const RUN_SHADOW = 7;
+const PACKET_EVERY = 46;
+const PACKET_SPEED = 40; // world units a second
+
+function layCable(palette, accent) {
+  const group = new THREE.Group();
+  const pale = palette.lightRoom;
   // A band across the cable's shadow: full in the middle, nothing at either side.
   const band = painted(128, 4, (g, w, h) => {
     const across = g.createLinearGradient(0, 0, w, 0);
@@ -289,7 +382,6 @@ export function buildRun(palette, accent, add) {
     g.fillStyle = across;
     g.fillRect(0, 0, w, h);
   });
-  let ground = null;
   const shadow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ map: band, vertexColors: true, transparent: true, depthWrite: false }));
   shadow.renderOrder = -0.5;
   const body = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: palette.face.clone().offsetHSL(0, 0, pale ? -0.22 : 0.11) }));
@@ -299,24 +391,10 @@ export function buildRun(palette, accent, add) {
     part.frustumCulled = false;
     group.add(part);
   }
-  const poolShape = new THREE.PlaneGeometry(POOL_ACROSS, POOL_ACROSS).rotateX(-Math.PI / 2);
-  const poolLook = new THREE.MeshBasicMaterial({ map: pool, transparent: true, depthWrite: false });
-  const poolSpot = new THREE.Object3D();
-  const poolColour = new THREE.Color();
-  const uniforms = faceUniforms(palette, accent);
   let legs = [];
 
   return {
     group,
-    // The pools are made again each time the cable is laid, so the look they share is handed over by itself.
-    fades: poolLook,
-    // Handed to the engine's walk over the materials, as a set's own light is.
-    light: {
-      body(node, materials) { if (node === body) for (const material of materials) add(material, "litFace", (shader) => shadeFaces(shader, uniforms)); },
-      line() {},
-      label() {}
-    },
-    // Lays it through the sets where the engine has just put them.
     lay(stations) {
       legs = [];
       const strip = { at: [], uv: [], colour: [], index: [] };
@@ -386,25 +464,10 @@ export function buildRun(palette, accent, add) {
       };
       fill(shadow, strip);
       fill(body, tube);
-      if (ground) {
-        group.remove(ground);
-        ground.dispose();
-      }
-      ground = new THREE.InstancedMesh(poolShape, poolLook, Math.max(1, pools.length));
-      ground.renderOrder = -2;
-      ground.frustumCulled = false;
-      pools.forEach(({ x, y, z, from, u }, i) => {
-        poolSpot.position.set(x, y, z);
-        poolSpot.updateMatrix();
-        ground.setMatrixAt(i, poolSpot.matrix);
-        ground.setColorAt(i, poolColour.copy(palette.rooms[from]).lerp(palette.rooms[from + 1], u).offsetHSL(0, 0, pale ? -0.1 : 0.03));
-      });
-      ground.count = pools.length;
-      group.add(ground);
       const count = legs.reduce((sum, leg) => sum + Math.round(leg.length / PACKET_EVERY), 0);
       packets.geometry.dispose();
       packets.geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-      group.visible = legs.length > 0;
+      return pools;
     },
     update(time) {
       const at = packets.geometry.attributes.position;
@@ -427,7 +490,9 @@ export function buildRun(palette, accent, add) {
 //
 // A set may declare, each in its own units:
 //   floor  how high the ground it stands on is
-//   lamp   { at, reach, strength }: a light of its own, where it stands, how far it carries, and how strong it is this frame
+//   lamp   { at, reach, strength, colour }: a light of its own, where it stands, how far it carries, how strong it is this frame, and its
+//          colour, which is the act's unless the set says otherwise
+//   ground what its floor is painted with, and how far it reaches: see buildFloor
 export function lightSet(station, palette, accent, pixelRatio, add) {
   const uniforms = faceUniforms(palette, accent);
   // The same light without the lamp, for the part that is the lamp: it would otherwise light its own front.
@@ -487,12 +552,10 @@ export function lightSet(station, palette, accent, pixelRatio, add) {
       linePixel.uLinePixel.value.set(2 / (width * pixelRatio), 2 / (height * pixelRatio));
       if (station.floor !== undefined) {
         uniforms.uLitFloor.value = station.group.localToWorld(spot.set(0, station.floor, 0)).y;
-        uniforms.uLitRise.value = 60 * scale;
+        uniforms.uLitRise.value = RISE * scale;
       }
       if (station.lamp) {
-        station.group.localToWorld(spot.copy(station.lamp.at));
-        uniforms.uLitLamp.value.set(spot.x, spot.y, spot.z, clamp01(station.lamp.strength));
-        uniforms.uLitLampReach.value = station.lamp.reach * scale;
+        lightBy(uniforms, station.lamp, station.group.localToWorld(spot.copy(station.lamp.at)), scale, palette);
         uniforms.uLitKey.value = BEFORE_THE_LAMP + (1 - BEFORE_THE_LAMP) * clamp01(station.lamp.strength);
       }
       // One that is not shown is not drawn at all: at nought opacity it still costs a draw call, and three sets can be in reach at once.
