@@ -36,7 +36,12 @@ if (canvas && canvas.getContext("webgl2", { antialias: true, powerPreference: "h
         buildLan(palette),
         buildPipeline(palette),
         buildOutputs(palette)
-      ]
+      ],
+      // The film is drawn lit, and the four sets stand on one ground, which is what the lifts are for: act two's room is measured from the
+      // middle of its cabinets and the other three from the floor, and all four floors come out at -12.5. One network cable lies on it
+      // from the board to the last machine. The haze thins while the camera flies, so the next set shows from the start of a flight, and
+      // the camera looks a little aside, so that set comes up clear of the words still on the page.
+      stage: { lit: true, offsets: [66, 42, 70, 34.4], lifts: [-12.5, 6, -12.5, -12.5], flightFog: 0.0012, aside: [16, 8, 34] }
     });
 
     // A measurement seam, off unless asked for by hand. Opening the page with ?scene-debug

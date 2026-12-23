@@ -16,6 +16,7 @@
 //   the cursor, and yet the frame answers it. That is the whole trick.
 import * as THREE from "../../vendor/three/three.module.min.js";
 import { clamp01, lerp, ease, motes, seeded } from "./kit.js";
+import { buildRun, lightSet } from "./lit.js";
 
 // How far apart the sets sit along the track.
 //
@@ -116,6 +117,10 @@ const ROOM_LIFT = [0, 0.034, 0.014, 0.05];
 //              each set is still its own room once the camera rests. null keeps `fog` all the way. See the frame loop.
 //   glide      whether a flight covers most of its distance early and spends its second half gliding in on the next set,
 //              rather than easing evenly at both ends. Either way it leaves and arrives at rest. See the frame loop.
+//   lit        whether the film is drawn lit: shaded from one side, standing on a floor, with plain labels, a cable on the ground
+//              between its sets in place of the streaks and log rows. See lit.js.
+//   aside      how far to the left of its target the camera looks at the middle of the flight out of each act, in world units. It
+//              carries the next set to the right of the frame, clear of this act's words while they scroll away. 0 looks straight at it.
 const STAGE_DEFAULTS = {
   fov: BASE_FOV,
   fog: 0.003,
@@ -127,7 +132,9 @@ const STAGE_DEFAULTS = {
   roomLift: ROOM_LIFT,
   offsets: [42, 42, 34, 34],
   lifts: [10, 6, 8, 6],
-  cable: false
+  cable: false,
+  lit: false,
+  aside: [0]
 };
 
 // An option the engine does not know, or a value of the wrong kind, stops the scene from mounting.
@@ -151,7 +158,8 @@ function resolveStage(stage) {
   if (options.cable !== false && !(isNumber(options.cable) && options.cable >= 0 && options.cable <= 0xffffff)) {
     throw new Error("mountFilm: stage option 'cable' must be false or a colour from 0x000000 to 0xffffff");
   }
-  for (const key of ["hueShifts", "roomLift", "offsets", "lifts"]) {
+  if (typeof options.lit !== "boolean") throw new Error("mountFilm: stage option 'lit' must be true or false");
+  for (const key of ["hueShifts", "roomLift", "offsets", "lifts", "aside"]) {
     if (!isNumbers(options[key])) throw new Error("mountFilm: stage option '" + key + "' must be a list of numbers");
   }
   return options;
@@ -265,7 +273,8 @@ const plateAim = new THREE.Vector3();
 // 2026-10-06 after that review, toward the owner's ask for a higher score.
 //
 // Solid means a mesh a reader cannot see through: opaque, or at least half opaque. Scenery and
-// labels never count. The list is built once per set and kept on the set.
+// labels never count, and neither does what joins a set's parts: a cable hides no machine, and a set's cables are one mesh of
+// thousands of triangles that every label would be tested against on every frame. The list is built once per set and kept on the set.
 function nodeIsBehindAnother(anchor, group, camera) {
   let solids = group.userData.plateSolids;
   if (!solids) {
@@ -273,7 +282,7 @@ function nodeIsBehindAnother(anchor, group, camera) {
     group.traverse((n) => {
       if (!n.isMesh) return;
       for (let p = n; p && p !== group.parent; p = p.parent) {
-        if (p.userData && (p.userData.ambient || p.userData.caption)) return;
+        if (p.userData && (p.userData.ambient || p.userData.caption || p.userData.connective)) return;
       }
       const m = Array.isArray(n.material) ? n.material[0] : n.material;
       if (!m || (m.transparent && m.opacity < 0.5)) return;
@@ -458,31 +467,62 @@ float textClearAmount() {
 // them the dark rows of boards and screens came out pale grey in Light mode (the Expression Parser's stack table, Cyber Sentinel's
 // Kibana panel, 2026-10-30). The dark themes were tuned by eye under both and keep them. A texture a set already gave a colour
 // space, the nameplates' included, is the set's own decision and is left alone.
-function settlePaintedType(group) {
-  group.traverse((node) => {
-    const materials = Array.isArray(node.material) ? node.material : node.material ? [node.material] : [];
-    for (const material of materials) {
-      const map = material.map;
-      if (!map || !map.isCanvasTexture || map.colorSpace !== THREE.NoColorSpace) continue;
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.needsUpdate = true;
-      material.fog = false;
-      material.needsUpdate = true;
-    }
-  });
+function settlePaintedType(material) {
+  const map = material.map;
+  if (!map || !map.isCanvasTexture || map.colorSpace !== THREE.NoColorSpace) return;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.needsUpdate = true;
+  material.fog = false;
+  material.needsUpdate = true;
 }
 
-// Patches every material in a group except the nameplates, which have their own pass for
-// staying off the words. A material that blends loses opacity; one that does not is mixed
+// Adds something to a material's shader after whatever is there already: a set may patch its own material, as a keyboard whose key
+// edges go down with their keys does, and more than one thing here may be added to the same one. The compiled program is keyed on
+// all of them, so none replaces another.
+function addToShader(material, name, add) {
+  const earlier = material.userData.ownShader ? material.onBeforeCompile : null;
+  const earlierName = earlier ? material.customProgramCacheKey() : "";
+  material.onBeforeCompile = (shader, renderer) => {
+    if (earlier) earlier.call(material, shader, renderer);
+    add(shader);
+  };
+  material.customProgramCacheKey = () => earlierName + name;
+  material.userData.ownShader = true;
+  material.needsUpdate = true;
+}
+
+// Fades one material behind the page's words. One that blends loses opacity; one that does not is mixed
 // toward the room's colour, which is what the fog already does with distance. Decided when the
 // material compiles: a material that changes its blending afterwards keeps its first answer.
 //
-// Two kinds of thing are left whole, by owner decision 2026-10-05. A screen keeps its content:
+// after: the line of the shader the fade is added behind. The shaders of points and sprites do not have the usual one, so unless they
+// are given another, nothing is added to them: dust and glows then carry the mark below and are not faded.
+function clearBehindText(material, after = "#include <dithering_fragment>") {
+  if (material.userData.clearsBehindText) return;
+  material.userData.clearsBehindText = true;
+  const blends = material.transparent;
+  addToShader(material, blends ? "clearBehindTextBlend" : "clearBehindTextMix", (shader) => {
+    Object.assign(shader.uniforms, textClearUniforms);
+    shader.fragmentShader = TEXT_CLEAR_DECLARATIONS + shader.fragmentShader.replace(after, after + "\n" + (blends
+      ? "gl_FragColor.a *= 1.0 - textClearAmount();"
+      : "gl_FragColor.rgb = mix(gl_FragColor.rgb, uTextRoom, textClearAmount());")
+    );
+  });
+}
+
+// Everything the engine changes about how a finished set is drawn, in one walk over it. A set is built by its own file, which knows
+// none of this. Called once for each set and for each piece of scenery between them, whenever the world is built.
+//
+//   keepsBodies  the set declares itself contained, so its solid bodies are not faded behind the words
+//   lightRoom    the theme's rooms are pale, so the type painted into the set's canvases needs its colour settled
+//   light        the set is drawn lit, and this is what lightSet in lit.js made for it
+//
+// Two kinds of thing are left whole behind the words, by owner decision 2026-10-05. A screen keeps its content:
 // the closing act's Kibana title faded with the Outcome column it passes behind at the end of
 // the act. And a set that declares itself contained keeps its solid bodies, because it is meant
 // to be seen whole: act one's board faded at the corner where it meets the opening paragraph.
 // Their lines and the scenery around them still fade.
-function clearBehindText(group, keepsBodies) {
+function prepareMaterials(group, { keepsBodies = false, lightRoom = false, light = null } = {}) {
   const isScenery = (node) => {
     for (let n = node; n && n !== group.parent; n = n.parent) {
       if (n.userData && n.userData.ambient) return true;
@@ -490,34 +530,28 @@ function clearBehindText(group, keepsBodies) {
     return false;
   };
   group.traverse((node) => {
-    if (!node.material || (node.userData && node.userData.caption)) return;
+    if (!node.material) return;
+    const materials = Array.isArray(node.material) ? node.material : [node.material];
+    if (lightRoom) materials.forEach(settlePaintedType);
+    // A nameplate is drawn over the set rather than inside it. A caption half behind a monitor stand is a
+    // fragment, and depth-sorting a label against the thing it names never ends well. It is not faded: keepNameplatesLegible
+    // keeps it off the words.
+    if (node.userData && node.userData.caption) {
+      node.material.depthTest = false;
+      node.renderOrder = 12;
+      if (light) light.label(node);
+      return;
+    }
+    if (light && node.isMesh) light.body(node, materials);
+    if (light && node.isLine) light.line(node);
     // A screen the set marks `fadesBehindText` is faded like the rest: one a camera tour pans behind the words, where leaving it bright
     // would put lit content behind a heading (owner ruling for the Offensive Security Home Lab, 2026-10-18).
     if (node.userData && node.userData.screen && !node.userData.fadesBehindText) return;
     // The same mark on a solid body of a contained set fades it too: one a camera tour passes behind the words, where the close shots
     // of a touring closing act put parts of the set behind the copy (owner ruling for the Offensive Security Home Lab, 2026-10-19).
     if (keepsBodies && node.isMesh && !isScenery(node) && !(node.userData && node.userData.fadesBehindText)) return;
-    for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
-      if (material.userData.clearsBehindText) continue;
-      material.userData.clearsBehindText = true;
-      const blends = material.transparent;
-      // A set may already patch its own material's shader, as a keyboard whose key edges go down with their keys does. Its patch
-      // runs first and this one is added after it, and the compiled program is keyed on both, so neither replaces the other.
-      const own = material.userData.ownShader ? material.onBeforeCompile : null;
-      const ownKey = own ? material.customProgramCacheKey() : "";
-      material.onBeforeCompile = (shader, renderer) => {
-        if (own) own.call(material, shader, renderer);
-        Object.assign(shader.uniforms, textClearUniforms);
-        shader.fragmentShader = TEXT_CLEAR_DECLARATIONS + shader.fragmentShader.replace(
-          "#include <dithering_fragment>",
-          "#include <dithering_fragment>\n" + (blends
-            ? "gl_FragColor.a *= 1.0 - textClearAmount();"
-            : "gl_FragColor.rgb = mix(gl_FragColor.rgb, uTextRoom, textClearAmount());")
-        );
-      };
-      material.customProgramCacheKey = () => ownKey + (blends ? "clearBehindTextBlend" : "clearBehindTextMix");
-      material.needsUpdate = true;
-    }
+    const dust = light && (node.isPoints || node.isSprite);
+    for (const material of materials) clearBehindText(material, dust ? "#include <fog_fragment>" : undefined);
   });
 }
 
@@ -561,7 +595,7 @@ function typePixels(node, camera, probe, height) {
   return node.userData.typeShare * (Math.abs(top - probe.y) / 2) * height;
 }
 
-function keepNameplatesLegible(stations, camera, probe, plates, narrow, width, height, now, laneEdge, frameTop) {
+function keepNameplatesLegible(stations, lights, camera, probe, plates, narrow, width, height, now, laneEdge, frameTop) {
   plates.length = 0;
   // A phone has no art lane: the copy is the whole width, so any nameplate can land on the
   // page's own heading. Dropping all of them fixed that and cost every act its specificity:
@@ -575,10 +609,11 @@ function keepNameplatesLegible(stations, camera, probe, plates, narrow, width, h
       if (narrow && !node.userData.primary) node.material.opacity = 0;
     });
   }
-  for (const station of stations) {
+  for (const [index, station] of stations.entries()) {
     if (!station.group.visible) continue;
     station.group.traverse((node) => {
       if (!node.userData || !node.userData.caption || !node.material) return;
+      if (lights[index]) lights[index].standLabel(node, camera, height);
       // Whatever this plate was moved by to get out of another plate's way last frame, taken
       // off before anything is measured.
       //
@@ -592,13 +627,16 @@ function keepNameplatesLegible(stations, camera, probe, plates, narrow, width, h
       // shift instead, and the next frame it is somewhere else again: act two's threat labels
       // are positioned absolutely every frame from the time, and the result was a plate that
       // appeared and vanished on alternate frames with the camera standing still.
+      //
+      // Asked of each axis by itself, because a set may move a plate along one and leave the others
+      // alone. Asked of the whole place at once, a plate whose height was set every frame kept every
+      // sideways shift it was ever given, and crept out of the frame.
       const shift = node.userData.plateShift;
       const home = node.userData.plateHome;
       if (shift && home) {
-        const asLeft = Math.abs(node.position.x - home.x - shift.x) < 1e-6
-          && Math.abs(node.position.y - home.y - shift.y) < 1e-6
-          && Math.abs(node.position.z - home.z - shift.z) < 1e-6;
-        if (asLeft) node.position.copy(home);
+        for (const axis of ["x", "y", "z"]) {
+          if (Math.abs(node.position[axis] - home[axis] - shift[axis]) < 1e-6) node.position[axis] = home[axis];
+        }
       }
       if (shift) shift.set(0, 0, 0);
       node.userData.plateHome = (home || new THREE.Vector3()).copy(node.position);
@@ -617,12 +655,6 @@ function keepNameplatesLegible(stations, camera, probe, plates, narrow, width, h
       if (node.parent && node.parent !== station.group && nodeIsBehindAnother(node.parent, station.group, camera)) {
         node.material.opacity = 0;
         return;
-      }
-      // Drawn over the set rather than inside it. A caption half behind a monitor stand is a
-      // fragment, and depth-sorting a label against the thing it names never ends well.
-      if (node.material.depthTest) {
-        node.material.depthTest = false;
-        node.renderOrder = 12;
       }
       plates.push({ node, box, range: node.userData.range, primary: Boolean(node.userData.primary) });
     });
@@ -808,7 +840,12 @@ function disposeGroup(group) {
     if (node.geometry) node.geometry.dispose();
     const material = node.material;
     if (!material) return;
-    for (const m of Array.isArray(material) ? material : [material]) m.dispose();
+    for (const m of Array.isArray(material) ? material : [material]) {
+      // The pictures painted for a set as well, which a material does not let go of by itself. One that is shared goes back to the card
+      // the next time something draws with it.
+      if (m.map) m.map.dispose();
+      m.dispose();
+    }
   });
 }
 
@@ -1052,8 +1089,12 @@ export function mountFilm({ canvas, buildStations, stage }) {
 
   let palette = readPalette(body, acts.length, stageOptions);
   let stations = [];
+  // What lit.js made for each set of a film that is drawn lit. Empty for one that is not.
+  let lights = [];
   let ambience = null;
   let cable = null;
+  // The cable on the ground between lit sets that give it ends. See buildRun in lit.js.
+  let run = null;
 
   // Sets sit off to one side so the copy has the other half of the frame. On a phone the copy
   // fills the width, so they move to the centre and drop below it instead.
@@ -1298,6 +1339,10 @@ export function mountFilm({ canvas, buildStations, stage }) {
     aimZ[index] = rest - aimReach[index];
   }
 
+  // How many dots the canvas has to each of the page's pixels.
+  const NARROW_WIDTH = 820;
+  const drawnRatio = () => Math.min(window.innerWidth <= NARROW_WIDTH ? 1.4 : 1.75, window.devicePixelRatio || 1);
+
   function buildWorld() {
     stations = buildStations(palette);
     stations.forEach((station, i) => {
@@ -1308,15 +1353,21 @@ export function mountFilm({ canvas, buildStations, stage }) {
       // time the window is measured again.
       station.group.userData.baseScale = station.group.scale.x || 1;
       scene.add(station.group);
-      if (palette.lightRoom) settlePaintedType(station.group);
+      if (stageOptions.lit) lights[i] = lightSet(station, palette, palette.accents[i % palette.accents.length], drawnRatio(), addToShader);
+      prepareMaterials(station.group, { keepsBodies: Boolean(station.contained), lightRoom: palette.lightRoom, light: lights[i] });
     });
     ambience = buildTrackAmbience(scene, palette, stations.length);
-    for (const station of stations) clearBehindText(station.group, Boolean(station.contained));
-    for (const part of [ambience.field, ambience.logs, ambience.ticks]) clearBehindText(part);
+    for (const part of [ambience.field, ambience.logs, ambience.ticks]) prepareMaterials(part);
     if (stageOptions.cable !== false) {
       cable = buildCable(stageOptions.cable, palette);
       scene.add(cable.group);
-      clearBehindText(cable.group);
+      prepareMaterials(cable.group);
+    }
+    if (stageOptions.lit) {
+      run = buildRun(palette, palette.accents[1 % palette.accents.length], addToShader);
+      scene.add(run.group);
+      prepareMaterials(run.group, { light: run.light });
+      clearBehindText(run.fades);
     }
     renderer.setClearColor(palette.rooms[0], 1);
     // The fog is what makes an act a place, and it is also what hid the next set during a
@@ -1341,9 +1392,15 @@ export function mountFilm({ canvas, buildStations, stage }) {
       scene.remove(cable.group);
       disposeGroup(cable.group);
     }
+    if (run) {
+      scene.remove(run.group);
+      disposeGroup(run.group);
+    }
     stations = [];
+    lights = [];
     ambience = null;
     cable = null;
+    run = null;
   }
 
   buildWorld();
@@ -1380,10 +1437,10 @@ export function mountFilm({ canvas, buildStations, stage }) {
 
     width = window.innerWidth;
     height = window.innerHeight;
-    narrow = width <= 820;
+    narrow = width <= NARROW_WIDTH;
     // A tall narrow frame crops a wide set, so the camera stands further back on a phone.
     aspectPullback = Math.max(0, 1 - width / height) * 92;
-    renderer.setPixelRatio(Math.min(narrow ? 1.4 : 1.75, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(drawnRatio());
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -1403,9 +1460,12 @@ export function mountFilm({ canvas, buildStations, stage }) {
     // never moved when the sets were lifted into the phone's band: they were the edge the
     // audit kept finding inside the copy at 390px, not the sets. Dust stays, because soft
     // points put no edge behind a word.
+    //
+    // A lit film has neither: what is in its frame is its own. They are taken away and not faded out, because a line at nought opacity
+    // still writes its depth, and cuts a dark dash out of anything see-through that is drawn behind it.
     if (ambience) {
-      ambience.logs.visible = stageOptions.logRows && !narrow;
-      ambience.ticks.visible = stageOptions.streaks > 0 && !narrow;
+      ambience.logs.visible = stageOptions.logRows && !narrow && !stageOptions.lit;
+      ambience.ticks.visible = stageOptions.streaks > 0 && !narrow && !stageOptions.lit;
     }
     // After every set is docked, because a socket is wherever its set ended up.
     if (cable) {
@@ -1417,6 +1477,10 @@ export function mountFilm({ canvas, buildStations, stage }) {
       }
       layCable(cable, sockets);
       cable.group.visible = Boolean(cable.curve) && !narrow;
+    }
+    if (run) {
+      run.lay(stations);
+      if (narrow) run.group.visible = false;
     }
 
     const tops = acts.map((act) => Math.round(act.getBoundingClientRect().top + window.scrollY));
@@ -1727,7 +1791,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
       ? eyeY * 0.5
       : lerp(aimHeights[index] || 0, aimHeights[Math.min(index + 1, last)] || 0, blend);
     lookTarget.set(
-      aimX + (dx + ontoSet) * 0.4 + smoothPointerX * 4,
+      aimX + (dx + ontoSet) * 0.4 + smoothPointerX * 4 - arc * stageOptions.aside[index % stageOptions.aside.length],
       aimY - smoothPointerY * 2.6,
       camera.position.z - aimDepth
     );
@@ -1800,6 +1864,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
       ambience.ticks.material.opacity = Math.min(streakCap, 0.26 + Math.sin(time * 2.4) * 0.1 + arc * 0.22) * stageOptions.streaks;
     }
     if (cable) runCable(cable, time);
+    if (run) run.update(time);
 
     // Only the sets within reach of the camera run or draw. Everything else is one visible
     // flag away and costs nothing, which is most of the draw-call budget.
@@ -1809,7 +1874,8 @@ export function mountFilm({ canvas, buildStations, stage }) {
       if (near) stations[i].update(time, reduced ? 1 : stationProgress(i), camera);
     }
 
-    keepNameplatesLegible(stations, camera, nameplateProbe, nameplates, narrow, width, height, now, copyLaneEdge, frameTop);
+    keepNameplatesLegible(stations, lights, camera, nameplateProbe, nameplates, narrow, width, height, now, copyLaneEdge, frameTop);
+    lights.forEach((light, i) => { if (stations[i].group.visible) light.update(camera, width, height); });
     feedTextClear(now, roomColour, renderer, height);
 
     renderer.render(scene, camera);

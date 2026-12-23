@@ -18,6 +18,11 @@ export function seeded(seed) {
   };
 }
 
+// Where the light comes from in a set that is drawn lit, in world space: over the reader's right shoulder. The sets are seen from their
+// left, so a face turned to the reader is lit, the side it shows beside it is in shade, and a box reads as a box before its lines are
+// looked at. Here and not in lit.js, because a set paints some of its own shadows and they have to fall the same way.
+export const LIGHT_FROM = new THREE.Vector3(0.42, 0.66, 0.62).normalize();
+
 // One shared soft dot, reused by every halo and every mote field on the page. Built once
 // because a 128px canvas per sprite is a texture upload per sprite.
 let haloTexture = null;
@@ -206,6 +211,100 @@ export function repeated(geometry, placements, faceColor, lineColor, lineOpacity
   return group;
 }
 
+// One object made of many parts, as two draw calls however many it has: every part's faces in one mesh and every part's edges in one
+// line buffer. For a machine, where `repeated` is for many copies of one shape.
+//
+//   shape  a geometry, built about its own middle
+//   at     [x, y, z] of that middle
+//   turn   [x, y, z] in radians, optional
+//   tone   the colour of the part's faces
+//   edge   how strongly its edges show, from 0, which draws none, to 1, the line colour. Between them the line sinks into the face,
+//          which is what keeps a row of fins from being louder than the machine it is on.
+export function assembled(parts, lineColour, lineOpacity) {
+  const faces = { at: [], colour: [] };
+  const lines = { at: [], colour: [] };
+  const edgesOf = new Map();
+  const slot = new THREE.Object3D();
+  const point = new THREE.Vector3();
+  const mixed = new THREE.Color();
+  const pour = (into, from, colour) => {
+    for (let v = 0; v < from.count; v++) {
+      point.fromBufferAttribute(from, v).applyMatrix4(slot.matrix);
+      into.at.push(point.x, point.y, point.z);
+      into.colour.push(colour.r, colour.g, colour.b);
+    }
+  };
+  for (const { shape, at, turn, tone, edge = 1 } of parts) {
+    slot.position.set(...at);
+    slot.rotation.set(...(turn || [0, 0, 0]));
+    slot.updateMatrix();
+    pour(faces, (shape.index ? shape.toNonIndexed() : shape).attributes.position, tone);
+    if (edge === 0) continue;
+    if (!edgesOf.has(shape)) edgesOf.set(shape, new THREE.EdgesGeometry(shape, 12).attributes.position);
+    pour(lines, edgesOf.get(shape), mixed.copy(tone).lerp(lineColour, edge));
+  }
+  const built = ({ at, colour }) => new THREE.BufferGeometry()
+    .setAttribute("position", new THREE.Float32BufferAttribute(at, 3))
+    .setAttribute("color", new THREE.Float32BufferAttribute(colour, 3));
+  const body = new THREE.Mesh(built(faces), new THREE.MeshBasicMaterial({ vertexColors: true }));
+  if (lines.at.length > 0) {
+    body.add(new THREE.LineSegments(built(lines), new THREE.LineBasicMaterial({
+      vertexColors: true, transparent: true, opacity: lineOpacity === undefined ? 0.9 : lineOpacity
+    })));
+  }
+  return body;
+}
+
+// Painted faces, as one draw call: each piece is part of one picture, laid a hair off the face it belongs to.
+//
+//   at, turn  where the middle of the piece goes, and how it is turned. A piece starts out upright and facing +z
+//   size      [width, height] of the piece, or `shape`, a flat geometry to cut it from the picture with
+//   from      [left, top, width, height] of the piece in the picture, in the picture's own dots
+export function pasted(picture, pieces) {
+  const { width, height } = picture.image;
+  const at = [];
+  const uv = [];
+  const slot = new THREE.Object3D();
+  const point = new THREE.Vector3();
+  for (const { at: middle, turn, size, shape, from: [left, top, wide, tall] } of pieces) {
+    const piece = shape || new THREE.PlaneGeometry(size[0], size[1]);
+    piece.computeBoundingBox();
+    const { min, max } = piece.boundingBox;
+    slot.position.set(...middle);
+    slot.rotation.set(...(turn || [0, 0, 0]));
+    slot.updateMatrix();
+    const flat = (piece.index ? piece.toNonIndexed() : piece).attributes.position;
+    for (let v = 0; v < flat.count; v++) {
+      point.fromBufferAttribute(flat, v);
+      uv.push((left + ((point.x - min.x) / (max.x - min.x)) * wide) / width, 1 - (top + ((max.y - point.y) / (max.y - min.y)) * tall) / height);
+      point.applyMatrix4(slot.matrix);
+      at.push(point.x, point.y, point.z);
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+    .setAttribute("position", new THREE.Float32BufferAttribute(at, 3))
+    .setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  // Pulled towards the camera by the depth test as well as laid off the face, so a set seen from far off does not flicker between the two.
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: picture, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+}
+
+// A flat plate with rounded corners, lying down: across, thick, deep.
+export function roundedPlate(across, thick, deep, radius) {
+  const plate = new THREE.ExtrudeGeometry(roundedShape(across, deep, radius), { depth: thick, bevelEnabled: false, curveSegments: 10 });
+  plate.rotateX(-Math.PI / 2);
+  plate.translate(0, -thick / 2, 0);
+  return plate;
+}
+
+export function roundedShape(across, tall, radius) {
+  const [x, y] = [across / 2, tall / 2];
+  return new THREE.Shape()
+    .moveTo(-x + radius, -y).lineTo(x - radius, -y).absarc(x - radius, -y + radius, radius, -Math.PI / 2, 0)
+    .lineTo(x, y - radius).absarc(x - radius, y - radius, radius, 0, Math.PI / 2)
+    .lineTo(-x + radius, y).absarc(-x + radius, y - radius, radius, Math.PI / 2, Math.PI)
+    .lineTo(-x, -y + radius).absarc(-x + radius, -y + radius, radius, Math.PI, Math.PI * 1.5);
+}
+
 // A nameplate: the set's own words, painted into a canvas with a ground behind them.
 //
 // The ground is the part that matters. A label with no backing is legible against empty space
@@ -318,6 +417,7 @@ export function nameplate(text, sub, accent, deep, worldWidth, fit, subPx = 30, 
     plate.material.fog = false;
   }
   plate.userData.caption = text;
+  plate.userData.sub = sub;
   // The title is painted at 46px into a canvas this many pixels tall, so the plate's height on
   // screen times this is the size of its type on screen. The engine hides a plate under the floor.
   plate.userData.typeShare = 46 / height;

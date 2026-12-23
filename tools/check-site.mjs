@@ -3984,7 +3984,12 @@ async function checkFilmPlatesOnOwnNode(baseUrl) {
 // From 30% of the act, once its set has assembled. Act one opens on the page's title while its
 // board builds itself, and the board's callouts arrive with the parts they name, after the first
 // quarter of the act: an unnamed board at 10% is the build, not a missing name.
+//
+// And the names on screen are its own. A label is drawn over everything, so one that belongs to the set ahead hangs in front of this
+// act's own walls: on 2026-12-23 four of act three's names stood on act two's server cabinets, and every check here passed. Asked only
+// while the camera is parked, up to HELD_NAMES_DEPTH: once it has set off, the set ahead may name itself as it comes into view.
 const NAMED_DEPTHS = [0.3, 0.4, 0.5];
+const HELD_NAMES_DEPTH = 0.45;
 
 async function checkFilmHoldsNamed(baseUrl) {
   const routes = await filmRoutes();
@@ -4013,8 +4018,9 @@ async function checkFilmHoldsNamed(baseUrl) {
         }));
       });
       const unnamed = [];
+      const strangers = [];
       for (let a = 0; a < bands.length; a++) {
-        for (const depth of NAMED_DEPTHS) {
+        for (const depth of [...NAMED_DEPTHS, HELD_NAMES_DEPTH]) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(bands[a].top + bands[a].span * depth));
           await settleFrozenFilm(page);
           const names = await page.evaluate((index) => {
@@ -4022,19 +4028,29 @@ async function checkFilmHoldsNamed(baseUrl) {
             const camera = film.camera;
             camera.updateMatrixWorld();
             const V = camera.position.constructor;
-            let count = 0;
-            film.stations[index].group.traverse((n) => {
-              if (!n.userData || !n.userData.caption || !n.material) return;
-              if (n.userData.swarm || n.userData.transient) return;
-              if (n.material.opacity < 0.75) return;
-              const at = new V().setFromMatrixPosition(n.matrixWorld).project(camera);
-              if (at.z > 1 || Math.abs(at.x) > 1 || Math.abs(at.y) > 1) return;
-              count++;
-            });
-            return count;
+            const drawn = (station) => {
+              const found = [];
+              if (!station.group.visible) return found;
+              station.group.traverse((n) => {
+                if (!n.userData || !n.userData.caption || !n.material) return;
+                if (n.userData.swarm || n.userData.transient) return;
+                if (n.material.opacity < 0.75) return;
+                const at = new V().setFromMatrixPosition(n.matrixWorld).project(camera);
+                if (at.z > 1 || Math.abs(at.x) > 1 || Math.abs(at.y) > 1) return;
+                found.push(n.userData.caption);
+              });
+              return found;
+            };
+            return { own: drawn(film.stations[index]).length, others: film.stations.flatMap((station, i) => (i === index ? [] : drawn(station))) };
           }, a);
-          if (names === 0) unnamed.push(`act ${a + 1} at ${Math.round(depth * 100)}%`);
+          if (names.own === 0 && depth !== HELD_NAMES_DEPTH) unnamed.push(`act ${a + 1} at ${Math.round(depth * 100)}%`);
+          if (depth <= HELD_NAMES_DEPTH) for (const name of names.others) strangers.push(`"${name}" in act ${a + 1} at ${Math.round(depth * 100)}%`);
         }
+      }
+      if (strangers.length) {
+        failures.push(
+          `${route} draws another act's names over the set being read: ${strangers.slice(0, 6).join('; ')}. A label is drawn over everything, so a name from the set ahead hangs in front of this one. Hold it back until the camera is out of this set, as act three of Cyber Sentinel does by how far ahead its parts are.`
+        );
       }
       if (unnamed.length) {
         failures.push(
@@ -6407,7 +6423,7 @@ async function checkFilmContextRecovery(baseUrl) {
   }
 }
 
-// Every film is drawn by the same two files, assets/js/scene/engine.js and kit.js, so one edit to them can change films nobody was
+// Every film is drawn by the same files, assets/js/scene/engine.js, kit.js and lit.js, so one edit to them can change films nobody was
 // working on. The other film checks each measure one property, and pass a film that has simply come out looking different. This one
 // draws each film with the live engine and again with the copy in tools/film-engine-reference, everything else the same, and
 // compares the two pixel for pixel.
@@ -6423,7 +6439,8 @@ async function checkFilmContextRecovery(baseUrl) {
 // would hide the changes this is for. Drawing both sides in one run needs none, on any machine.
 const REFERENCE_ENGINE = {
   '/assets/js/scene/engine.js': '/tools/film-engine-reference/engine.js',
-  '/assets/js/scene/kit.js': '/tools/film-engine-reference/kit.js'
+  '/assets/js/scene/kit.js': '/tools/film-engine-reference/kit.js',
+  '/assets/js/scene/lit.js': '/tools/film-engine-reference/lit.js'
 };
 // Where in each act the film is looked at, as shares of the act, and how many frames it runs on the way to each: ten, because the
 // engine reads the page's words again every 140ms and each moment should be drawn behind its own. The camera trails the scroll, so
@@ -6535,7 +6552,7 @@ async function checkFilmEngineMatchesReference(baseUrl) {
       });
       if (changed.length === 0) continue;
       const worst = changed.reduce((a, b) => (b.most > a.most || (b.most === a.most && b.squares > a.squares) ? b : a));
-      failures.push(`${route} is drawn differently by assets/js/scene/engine.js and kit.js than by the copies in tools/film-engine-reference, at ${changed.length} of ${live.moments.length} moments. The largest change is in ${worst.where}: ${worst.squares} of ${worst.of} squares of the frame, one of them by ${worst.most.toFixed(2)} of 255 on average${worst.page}. A look option has to leave every film as it was until a film turns it on. If all films are meant to change and the owner has approved how they look, tools/film-engine-reference/README.md says how to replace the copies.`);
+      failures.push(`${route} is drawn differently by assets/js/scene/engine.js, kit.js and lit.js than by the copies in tools/film-engine-reference, at ${changed.length} of ${live.moments.length} moments. The largest change is in ${worst.where}: ${worst.squares} of ${worst.of} squares of the frame, one of them by ${worst.most.toFixed(2)} of 255 on average${worst.page}. A look option has to leave every film as it was until a film turns it on. If all films are meant to change and the owner has approved how they look, tools/film-engine-reference/README.md says how to replace the copies.`);
     }
   } finally {
     await browser.close();
@@ -6565,7 +6582,7 @@ async function checkFilmStageOptions(baseUrl) {
         accepted: {
           'no options': attempt(undefined),
           'empty options': attempt({}),
-          'every option set': attempt({ fov: 30, fog: 0.001, flightFog: 0.0005, glide: true, streaks: 0, logRows: false, hueShifts: [0, 0], roomLift: [0], offsets: [10], lifts: [0] })
+          'every option set': attempt({ fov: 30, fog: 0.001, flightFog: 0.0005, glide: true, streaks: 0, logRows: false, hueShifts: [0, 0], roomLift: [0], offsets: [10], lifts: [0], cable: 0x123456, lit: true, aside: [12, 0] })
         },
         refused: {
           'an option the engine does not know': attempt({ fogg: 0.001 }),
@@ -6576,7 +6593,10 @@ async function checkFilmStageOptions(baseUrl) {
           'offsets holding a string': attempt({ offsets: [1, '2'] }),
           'a negative fog': attempt({ fog: -1 }),
           'a negative flight fog': attempt({ flightFog: -1 }),
-          'a glide that is not a boolean': attempt({ glide: 'yes' })
+          'a glide that is not a boolean': attempt({ glide: 'yes' }),
+          'a cable that is not a colour': attempt({ cable: true }),
+          'a lit that is a list': attempt({ lit: [true] }),
+          'an aside holding a string': attempt({ aside: ['12'] })
         }
       };
     });
@@ -6684,7 +6704,7 @@ const CHECKS = [
     fault: { breaks: "label words are painted close to the colour of their ground", file: "assets/js/scene/kit.js", find: "g.fillStyle = pale ? \"#0b0f14\" : \"#f2f7fb\";", replace: "g.fillStyle = pale ? \"#c8ccd0\" : \"#3a4048\";", says: "draws labels a reader cannot separate from what is behind them" } },
   { run: checkFilmPlatesOnOwnNode, served: true, guarantees: "On every film, no visible label is drawn while another solid part stands between the camera and the part it names.",
     fault: { breaks: "a label stays drawn when its part is behind another", file: "assets/js/scene/engine.js", find: "function nodeIsBehindAnother(anchor, group, camera) {", replace: "function nodeIsBehindAnother(anchor, group, camera) { return false;", says: "draws a label while another node stands in front of the one it names" } },
-  { run: checkFilmHoldsNamed, served: true, guarantees: "On every film, each act has at least one solid name label on screen at 30, 40 and 50 percent through.",
+  { run: checkFilmHoldsNamed, served: true, guarantees: "On every film, each act has at least one solid name label on screen at 30, 40 and 50 percent through, and while its camera is parked no name from another act.",
     fault: { breaks: "every label is hidden", file: "assets/js/scene/engine.js", find: "const NAMEPLATE_LEGIBLE = 0.75;", replace: "const NAMEPLATE_LEGIBLE = 2;", says: "shows a set with no name on it while its act is being read" } },
   { run: checkFilmLabelSteadiness, served: true, guarantees: "On every film, labels do not flicker or jump while the reader holds still for eight seconds in each act.",
     fault: { breaks: "labels blink while the reader holds still", file: "assets/js/scene/engine.js", find: "if (shown > 0 && shown < NAMEPLATE_LEGIBLE) plate.node.material.opacity = 0;", replace: "if ((shown > 0 && shown < NAMEPLATE_LEGIBLE) || Math.floor(performance.now() / 400) % 2) plate.node.material.opacity = 0;", says: "lets labels appear, vanish or jump while the reader holds still" } },

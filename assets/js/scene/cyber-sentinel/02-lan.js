@@ -9,7 +9,8 @@
 // The machines are racks rather than monitors. Twelve flat screens floating at eye height read
 // as a node diagram of a network; cabinets with rack units in them read as a room, and the room
 // is the point: this kind of monitoring is usually assumed to need one.
-import { LAYER, THREE, clamp01, drift, ease, edgedBox, glow, motes, nameplate, painted, panel, repeated, seeded, wire } from "../kit.js";
+import { LAYER, THREE, clamp01, ease, edged, glow, motes, nameplate, painted, repeated, seeded } from "../kit.js";
+import { managerBody, managerFrame } from "./manager.js";
 
 const THREATS = [
   "aggressive scan",
@@ -30,81 +31,67 @@ const RACK_D = 28;
 const ABOVE_ROW = RACK_H / 2 + 22;
 const UNITS = 15;
 
-// The front of the Wazuh Manager: drive bays, vents and status lights painted on the box's own
-// faces. The act's main object was a blank cube among racks that carry real detail, and the
-// painting costs nothing the frame can feel: the same mesh and the same material, with a map.
-//
-// Painted, not built. Real 3D bays would add geometry and a draw call or more per frame; the
-// budget has room for that, but a bay seen from the distance the manager is read at is a
-// lighter rectangle with a dark line in it, which is what this is.
-//
-// The left three quarters of the canvas is the front, drawn on all four sides of the box since
-// it turns. The strip at the right is plain ground, which the top and bottom faces are mapped
-// to, so no face shows a front lying on its back. The ground is the face colour the box already
-// had, so the box reads as the same body with detail added and not as a different object.
-const SERVER_FRONT_SHARE = 0.75;
+// The front of a cabinet: fifteen units of different kinds between two rails, painted in tones of the cabinet's own colour. One picture
+// on every cabinet, in one draw call. It is only the drawing of a front: how light or dark it is comes from the set's light.
+const FRONT_W = RACK_W - 1.4;
+const FRONT_H = RACK_H - 1.4;
 
-function serverFrontTexture(accent, face, lightRoom) {
-  const ground = "#" + face.getHexString();
-  const ink = "#" + accent.getHexString();
-  // A bay sits a little off the ground in the direction that is away from the room's own light:
-  // lighter on a dark theme, darker on a pale one.
-  const bay = lightRoom ? "#000000" : "#ffffff";
-  const texture = painted(512, 512, (g, w, h) => {
-    g.fillStyle = ground;
+function rackFrontTexture(palette) {
+  const { face, lightRoom } = palette;
+  const tone = (amount) => "#" + face.clone().offsetHSL(0, 0, lightRoom ? -amount : amount).getHexString();
+  const texture = painted(320, 1184, (g, w, h) => {
+    g.fillStyle = tone(-0.03);
     g.fillRect(0, 0, w, h);
-
-    const frontWidth = w * SERVER_FRONT_SHARE;
-    const margin = 26;
-
-    // Bezel rule across the top and the status lights under it.
-    g.fillStyle = ink;
-    g.globalAlpha = 0.5;
-    g.fillRect(margin, 30, frontWidth - margin * 2, 3);
-    for (let i = 0; i < 3; i++) {
-      g.globalAlpha = i === 0 ? 0.95 : 0.5;
-      g.beginPath();
-      g.arc(margin + 12 + i * 22, 58, 5, 0, Math.PI * 2);
-      g.fill();
+    // The rails either side, with the holes units are screwed to.
+    g.fillStyle = tone(0.05);
+    g.fillRect(0, 0, 16, h);
+    g.fillRect(w - 16, 0, 16, h);
+    g.fillStyle = tone(-0.05);
+    for (let y = 12; y < h; y += 26) {
+      g.fillRect(6, y, 4, 7);
+      g.fillRect(w - 10, y, 4, 7);
     }
-
-    // Five drive bays: a lighter inset, a dark handle line and an activity light each.
-    for (let i = 0; i < 5; i++) {
-      const y = 92 + i * 56;
-      g.globalAlpha = lightRoom ? 0.07 : 0.06;
-      g.fillStyle = bay;
-      g.fillRect(margin, y, frontWidth - margin * 2, 42);
-      g.globalAlpha = 0.55;
-      g.fillStyle = ink;
-      g.fillRect(margin + 12, y + 17, frontWidth - margin * 2 - 76, 4);
-      g.globalAlpha = i % 2 ? 0.95 : 0.4;
-      g.beginPath();
-      g.arc(frontWidth - margin - 20, y + 21, 5, 0, Math.PI * 2);
-      g.fill();
-    }
-
-    // Vent slots along the bottom, drawn as short rules.
-    g.fillStyle = ink;
-    g.globalAlpha = 0.3;
-    for (let i = 0; i < 14; i++) g.fillRect(margin + i * 20, 392, 8, 64);
-    g.globalAlpha = 1;
+    const unit = h / UNITS;
+    const kinds = ["drives", "vents", "drives", "ports", "blank", "drives", "vents", "drives", "drives", "ports", "vents", "drives", "blank", "drives", "vents"];
+    kinds.forEach((kind, u) => {
+      const top = u * unit + 3;
+      const tall = unit - 6;
+      const left = 22;
+      const wide = w - 44;
+      g.fillStyle = tone(0.045);
+      g.fillRect(left, top, wide, tall);
+      // Lit along its upper edge and dark under its lower one, so each unit stands a little proud of the next.
+      g.fillStyle = tone(0.14);
+      g.fillRect(left, top, wide, 2.5);
+      g.fillStyle = tone(-0.05);
+      g.fillRect(left, top + tall - 2, wide, 5);
+      const inner = wide - 46;
+      if (kind === "drives") {
+        for (let d = 0; d < 8; d++) {
+          const x = left + 8 + d * (inner / 8);
+          g.fillStyle = tone(0.0);
+          g.fillRect(x, top + 10, inner / 8 - 4, tall - 20);
+          g.fillStyle = tone(0.17);
+          g.fillRect(x + 3, top + tall - 24, inner / 8 - 10, 5);
+        }
+      } else if (kind === "vents") {
+        g.fillStyle = tone(-0.035);
+        for (let row = 0; row < 4; row++) for (let c = 0; c < 17; c++) g.fillRect(left + 9 + c * (inner / 17), top + 13 + row * 13, inner / 17 - 4, 6);
+      } else if (kind === "ports") {
+        for (let row = 0; row < 2; row++) for (let c = 0; c < 12; c++) {
+          g.fillStyle = tone(-0.05);
+          g.fillRect(left + 9 + c * (inner / 12), top + 13 + row * 26, inner / 12 - 5, 18);
+          g.fillStyle = tone(0.12);
+          g.fillRect(left + 9 + c * (inner / 12), top + 13 + row * 26, inner / 12 - 5, 2);
+        }
+      } else {
+        g.fillStyle = tone(0.09);
+        g.fillRect(left + 10, top + tall / 2 - 3, inner - 10, 5);
+      }
+    });
   });
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
-}
-
-// BoxGeometry lays out six faces of four vertices: +x, -x, +y, -y, +z, -z. Each face takes the
-// whole 0 to 1 square by default. The sides are squeezed into the front's share of it, and the
-// top and bottom are pointed at the plain strip.
-function mapServerFront(geometry) {
-  const uv = geometry.attributes.uv;
-  for (let face = 0; face < 6; face++) {
-    for (let v = face * 4; v < face * 4 + 4; v++) {
-      if (face === 2 || face === 3) uv.setXY(v, 0.9, 0.5);
-      else uv.setXY(v, uv.getX(v) * SERVER_FRONT_SHARE, uv.getY(v));
-    }
-  }
-  uv.needsUpdate = true;
 }
 
 export function buildLan(palette) {
@@ -118,6 +105,8 @@ export function buildLan(palette) {
   group.rotation.y = -0.3;
   const accent = palette.accents[1];
   const face = palette.face;
+  // What the room itself is drawn in. The accent is kept for what the act is about: the attacks, the manager and what reports to it.
+  const metal = palette.ink.clone().lerp(face, 0.42);
   const random = seeded(23);
 
   // ——— the racks ———
@@ -147,14 +136,24 @@ export function buildLan(palette) {
     const count = 4;
     for (let i = 0; i < count; i++) spots.push([-18 + i * 26 + row * 13, 0, -6 - row * 46]);
   }
-  group.add(repeated(new THREE.BoxGeometry(RACK_W, RACK_H, RACK_D), spots, face, accent, 0.5));
+  group.add(repeated(new THREE.BoxGeometry(RACK_W, RACK_H, RACK_D), spots, face, metal, 0.75));
 
-  // Rack units: the horizontal slots down the face of each cabinet. This is the detail that
-  // makes a box a rack, and all of them together are one line buffer.
+  const fronts = new THREE.InstancedMesh(
+    new THREE.PlaneGeometry(FRONT_W, FRONT_H),
+    new THREE.MeshBasicMaterial({ map: rackFrontTexture(palette) }),
+    spots.length
+  );
+  const placed = new THREE.Object3D();
+  spots.forEach(([x, y, z], i) => {
+    placed.position.set(x, y, z + RACK_D / 2 + 0.15);
+    placed.updateMatrix();
+    fronts.setMatrixAt(i, placed.matrix);
+  });
+  group.add(fronts);
+
+  // Panel seams down the sides of each cabinet, all of them one line buffer.
   //
-  // On the sides as well as the front, because the camera goes down an aisle. Every piece of
-  // detail in this room used to be drawn at z + RACK_D / 2 and nowhere else: the slots, the
-  // plinth vents, the cable managers, the proud bays and the lit strip. So the instant the
+  // On the sides because the camera goes down an aisle. With detail on the fronts alone, the instant the
   // camera passed that plane, on its way between two cabinets, every cabinet around it was a
   // bare box and the frame measured 1.1% of its pixels on an edge against a floor of 3. The
   // camera was not inside anything. There was nothing to be inside of.
@@ -166,10 +165,6 @@ export function buildLan(palette) {
   for (const [x, y, z] of spots) {
     for (let u = 0; u < UNITS; u++) {
       const uy = y - RACK_H / 2 + 4 + u * ((RACK_H - 8) / UNITS);
-      slotPoints.push(
-        new THREE.Vector3(x - RACK_W / 2 + 2, uy, z + RACK_D / 2 + 0.2),
-        new THREE.Vector3(x + RACK_W / 2 - 2, uy, z + RACK_D / 2 + 0.2)
-      );
       for (const side of [-1, 1]) {
         const sx = x + side * (RACK_W / 2 + 0.2);
         slotPoints.push(
@@ -198,38 +193,9 @@ export function buildLan(palette) {
   }
   const slots = new THREE.LineSegments(
     new THREE.BufferGeometry().setFromPoints(slotPoints),
-    new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.3 })
+    new THREE.LineBasicMaterial({ color: metal, transparent: true, opacity: 0.3 })
   );
   group.add(slots);
-
-  // Detail that stops a rack being a box with stripes on it: a vented plinth, a cable manager
-  // across the middle, and a few units that stand proud of the face. Without these the set is
-  // the least specific on the page, and it is the only one that has to carry a whole act on
-  // its own silhouette before any label arrives.
-  const trim = [];
-  for (const [x, y, z] of spots) {
-    const front = z + RACK_D / 2;
-    // vented plinth
-    for (let v = 0; v < 9; v++) {
-      const vx = x - RACK_W / 2 + 3 + v * ((RACK_W - 6) / 8);
-      trim.push(
-        new THREE.Vector3(vx, y - RACK_H / 2 + 0.8, front + 0.3),
-        new THREE.Vector3(vx, y - RACK_H / 2 + 3.4, front + 0.3)
-      );
-    }
-    // cable manager
-    trim.push(
-      new THREE.Vector3(x - RACK_W / 2 + 1.5, y + 4, front + 0.4),
-      new THREE.Vector3(x + RACK_W / 2 - 1.5, y + 4, front + 0.4),
-      new THREE.Vector3(x - RACK_W / 2 + 1.5, y + 6.4, front + 0.4),
-      new THREE.Vector3(x + RACK_W / 2 - 1.5, y + 6.4, front + 0.4)
-    );
-  }
-  const detail = new THREE.LineSegments(
-    new THREE.BufferGeometry().setFromPoints(trim),
-    new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.4 })
-  );
-  group.add(detail);
 
   // Units pulled forward out of the faces, at the heights they actually sit at, and in two
   // depths: a 1U switch is not a 2U server. More cabinets of the same shape is not more to
@@ -240,7 +206,19 @@ export function buildLan(palette) {
     const [dy, units] = bays[i % bays.length];
     proud.push([x, y + dy, z + RACK_D / 2 + 1.4, 0, 0, 0, 1, units, 1]);
   });
-  group.add(repeated(new THREE.BoxGeometry(RACK_W - 4, 3.2, 4.4), proud, face, accent, 0.75));
+  group.add(repeated(new THREE.BoxGeometry(RACK_W - 4, 3.2, 4.4), proud, face, metal, 0.8));
+  const proudFront = new THREE.PlaneGeometry(RACK_W - 4.4, 2.9);
+  const proudUv = proudFront.attributes.uv;
+  for (let v = 0; v < 4; v++) proudUv.setXY(v, 0.07 + proudUv.getX(v) * 0.86, 1 - (1 - proudUv.getY(v)) / UNITS);
+  const proudFronts = new THREE.InstancedMesh(proudFront, fronts.material, proud.length);
+  proud.forEach(([x, y, z, , , , , units], i) => {
+    placed.position.set(x, y, z + 2.3);
+    placed.scale.set(1, units, 1);
+    placed.updateMatrix();
+    proudFronts.setMatrixAt(i, placed.matrix);
+  });
+  placed.scale.set(1, 1, 1);
+  group.add(proudFronts);
 
   // Cable bundles looping out of the back of the front row and into the floor.
   const loomPoints = [];
@@ -258,25 +236,27 @@ export function buildLan(palette) {
   }
   const loom = new THREE.LineSegments(
     new THREE.BufferGeometry().setFromPoints(loomPoints),
-    new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.28, depthWrite: false })
+    new THREE.LineBasicMaterial({ color: metal, transparent: true, opacity: 0.28, depthWrite: false })
   );
   loom.renderOrder = LAYER.path;
   group.add(loom);
 
-  // One status strip per rack. Nearly dark while nothing is watching, up once the agents
-  // report: the whole act in one material.
-  const strips = new THREE.InstancedMesh(
-    new THREE.PlaneGeometry(2.4, RACK_H - 12),
-    new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.07 }),
-    spots.length
-  );
-  const slot = new THREE.Object3D();
+  // One light for every unit in every cabinet, dark while nothing is watching and up once the agents report: the whole act in one
+  // small thing. Rejected: a lit strip the height of the cabinet, which is louder than the manager the act is about.
+  const ledOff = face.clone().offsetHSL(0, 0, palette.lightRoom ? -0.12 : 0.1);
+  const ledOn = accent.clone().multiplyScalar(palette.lightRoom ? 1 : 1.25);
+  const leds = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.5, 1.1), new THREE.MeshBasicMaterial(), spots.length * UNITS);
+  leds.userData.emits = true;
+  const ledsOn = spots.map(() => 0);
   spots.forEach(([x, y, z], i) => {
-    slot.position.set(x + RACK_W / 2 - 3.4, y, z + RACK_D / 2 + 0.4);
-    slot.updateMatrix();
-    strips.setMatrixAt(i, slot.matrix);
+    for (let u = 0; u < UNITS; u++) {
+      placed.position.set(x + FRONT_W / 2 - 2.6, y - FRONT_H / 2 + (u + 0.5) * (FRONT_H / UNITS), z + RACK_D / 2 + 0.3);
+      placed.updateMatrix();
+      leds.setMatrixAt(i * UNITS + u, placed.matrix);
+      leds.setColorAt(i * UNITS + u, ledOff);
+    }
   });
-  group.add(strips);
+  group.add(leds);
 
   // Where a cabinet's reporting line leaves it: just clear of the top face, not six units down
   // inside it. Inside the body the bead that runs this line spends the start of every journey
@@ -294,60 +274,23 @@ export function buildLan(palette) {
   // where the engine fades plates, and it went just as the reader got close.
   const roomLabel = nameplate("Unwatched LAN", "no agents reporting", accent, palette.deep, 52);
   roomLabel.userData.primary = true;
-  roomLabel.position.set(58, 36, 8);
+  roomLabel.position.set(52, 56, 8);
+  roomLabel.userData.names = new THREE.Vector3(52, RACK_H / 2 + 0.6, 8);
   group.add(roomLabel);
 
   // ——— the manager ———
   // It is not there at the start of the act. It arrives, and that arrival is the act.
-  // A stack of rules in an open frame, not a faceted polyhedron with a cube inside it. The
+  // A server in an open frame, not a faceted polyhedron with a cube inside it. The
   // polyhedron is the reference site's own signature device, and the standing ruling on that
-  // site is benchmark, never a source. This is also the more honest shape: what a Wazuh
-  // manager is, is an ordered stack of rules and decoders that events are pushed through.
+  // site is benchmark, never a source.
   const manager = new THREE.Group();
-  const managerBody = edgedBox(26, 34, 26, face, accent, 1);
-  mapServerFront(managerBody.geometry);
-  managerBody.material.map = serverFrontTexture(accent, face, palette.lightRoom);
-  // White, so the painted ground is what shows: the map is multiplied by the material colour.
-  managerBody.material.color.set(0xffffff);
-  // The site check fails any marked body whose material carries no texture, so a manager that
-  // loses its front is a failed build and not a quiet return to a blank cube.
-  managerBody.userData.screen = "Wazuh Manager";
-  manager.add(managerBody);
-
-  const rules = [];
-  for (let i = 0; i < 9; i++) {
-    const width = 22 - Math.abs(i - 4) * 1.6;
-    const plate = wire(new THREE.BoxGeometry(width, 1.1, width), accent, 0.55);
-    plate.position.y = -14 + i * 3.5;
-    manager.add(plate);
-    rules.push(plate);
-  }
-
-  // Four corner posts, which is the frame a rack appliance actually sits in.
-  const postPoints = [];
-  for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-    postPoints.push(new THREE.Vector3(sx * 15, -19, sz * 15), new THREE.Vector3(sx * 15, 19, sz * 15));
-  }
-  for (const y of [-19, 19]) {
-    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-    for (let i = 0; i < 4; i++) {
-      const a = corners[i];
-      const b = corners[(i + 1) % 4];
-      postPoints.push(new THREE.Vector3(a[0] * 15, y, a[1] * 15), new THREE.Vector3(b[0] * 15, y, b[1] * 15));
-    }
-  }
-  const frame = new THREE.LineSegments(
-    new THREE.BufferGeometry().setFromPoints(postPoints),
-    new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.5 })
-  );
-  manager.add(frame);
+  manager.add(managerBody(palette, accent), managerFrame(accent));
   // The plate hangs beside the manager, not on it.
   //
   // It was a child of the manager group, and that group turns continuously, so the plate turned
   // with it and spent half of every revolution showing the reader its back: the words reversed
-  // and tilted. The turn is the manager doing its job, an ordered stack of rules with an event
-  // being pushed down through it, so the plate comes off the turning thing rather than the turn
-  // coming off the set.
+  // and tilted. The turn is the manager doing its job, so the plate comes off the turning thing
+  // rather than the turn coming off the set.
   // 56 wide, from 42, so its type reaches 12px while the manager is still arriving.
   const managerLabel = nameplate("Wazuh Manager", "", accent, palette.deep, 56);
   managerLabel.userData.primary = true;
@@ -360,7 +303,29 @@ export function buildLan(palette) {
   // outside x 75, and the front row now ends at 70.5.
   manager.position.set(96, 8, 10);
   group.add(manager);
-  managerLabel.position.set(manager.position.x, manager.position.y + 24, manager.position.z);
+  managerLabel.position.set(manager.position.x, manager.position.y + 34, manager.position.z);
+  // Its front top edge as the reader sees it, from a little below: a point on top of the box would be drawn inside its front.
+  managerLabel.userData.names = new THREE.Vector3(manager.position.x, manager.position.y + 21, manager.position.z + 14);
+
+  // What it stands on: a turntable, since it turns. It is there from the act's first frame, empty: the room has a place for a manager
+  // before it has one. Forty sides, so its edges are its rims and not a line down every facet.
+  const stand = new THREE.Group();
+  const top = manager.position.y - 19.6;
+  const bottom = -RACK_H / 2;
+  for (const [radius, height, y] of [[17.5, 1.4, top - 0.7], [3.4, top - bottom - 3.2, (top - 1.4 + bottom + 1.8) / 2], [11.5, 1.8, bottom + 0.9]]) {
+    const part = edged(new THREE.CylinderGeometry(radius, radius, height, 40), face, metal, 0.7);
+    part.position.y = y;
+    // Its foot throws the shadow of the whole of what stands on it, which is about as tall as a cabinet.
+    part.userData.tall = RACK_H;
+    stand.add(part);
+  }
+  stand.position.set(manager.position.x, 0, manager.position.z);
+  // Scenery to the engine, so where it docks the room does not move.
+  stand.userData.ambient = true;
+  group.add(stand);
+
+  // The room's own light. Dark while nobody is watching, and up with the manager: it reaches the cabinets because the manager does.
+  const lamp = { at: new THREE.Vector3(manager.position.x - 16, manager.position.y + 6, manager.position.z + 26), reach: 46, strength: 0 };
 
   const managerGlow = glow(accent, 78, 0);
   managerGlow.position.copy(manager.position);
@@ -472,7 +437,7 @@ export function buildLan(palette) {
   // lane's swarm lives in one buffer, so all seven cost a single draw call.
   const SWARM = 16;
   const swarmPositions = new Float32Array(THREATS.length * SWARM * 3);
-  const swarm = motes(Array.from(swarmPositions), accent, 2.6, 0.75);
+  const swarm = motes(Array.from(swarmPositions), accent, 1.5, 0.95);
   swarm.geometry.setAttribute("position", new THREE.BufferAttribute(swarmPositions, 3));
   // Same reason as the flock in kit.js: an exact bounding sphere per frame is a second pass
   // over every point, for a frustum test on something that is always in shot.
@@ -488,55 +453,34 @@ export function buildLan(palette) {
   group.add(trails);
 
   // ——— the room ———
-  // A back row of further racks, dim enough to be depth rather than content, and a pool of
-  // light on the floor. No grid: a receding grid is what the version before this one drew
-  // everywhere, and it is what the owner rejected it for.
+  // A back row of further racks, dim enough to be depth rather than content. No grid on the
+  // floor: a receding grid is what the version before this one drew everywhere, and it is what
+  // the owner rejected it for.
   const far = [];
-  for (let i = 0; i < 9; i++) far.push([-70 + i * 30, -6, -150]);
-  for (let i = 0; i < 7; i++) far.push([-54 + i * 34, -10, -216]);
-  const backRow = repeated(new THREE.BoxGeometry(24, 68, 26), far, face, accent, 0.16);
+  // Standing on the same floor as the rest, with an aisle through both rows for the cable that leaves this room.
+  for (let i = 0; i < 9; i++) far.push([-70 + i * 30 + (i > 4 ? 14 : 0), 34 - RACK_H / 2, -150]);
+  for (let i = 0; i < 7; i++) far.push([-54 + i * 34 + (i > 3 ? 14 : 0), 34 - RACK_H / 2, -216]);
+  const backRow = repeated(new THREE.BoxGeometry(24, 68, 26), far, face, metal, 0.3);
   backRow.userData.ambient = true;
   group.add(backRow);
-  // Rack units on the back row's faces too, as dim as the row. The camera flies toward these as it
+  // The same painted front on these. The camera flies toward them as it
   // leaves the room, and as bare boxes they filled act two's frame at 75% with flat navy slabs,
   // which a review read as walls or a render fault. Scenery like the row, so where the engine
   // docks the room does not move.
-  const farSlotPoints = [];
-  for (const [x, y, z] of far) {
-    for (let u = 0; u < UNITS; u++) {
-      const uy = y - 34 + 4 + u * (60 / UNITS);
-      farSlotPoints.push(new THREE.Vector3(x - 10, uy, z + 13.2), new THREE.Vector3(x + 10, uy, z + 13.2));
-    }
-  }
-  const farSlots = new THREE.LineSegments(
-    new THREE.BufferGeometry().setFromPoints(farSlotPoints),
-    new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.2 })
-  );
-  farSlots.userData.ambient = true;
-  group.add(farSlots);
-
-  // Packets and alerts in the air: flat cells going past, and the triangle every console in
-  // the world uses to mean something is wrong.
-  // Frames going past: a packet, a blade, a patch panel, a cable tray. Flat parts from a rack
-  // room, not floating solids.
-  const traffic = drift([
-    new THREE.BoxGeometry(7, 3, 0.6),
-    new THREE.BoxGeometry(12, 1.6, 5),
-    new THREE.BoxGeometry(9, 0.9, 9),
-    new THREE.BoxGeometry(11, 1.4, 1.4)
-  ], 24, accent, palette.lightRoom ? 0.22 : 0.28, 47);
-  traffic.object.userData.ambient = true;
-  group.add(traffic.object);
-
-  const pool = glow(accent, 1, palette.lightRoom ? 0.05 : 0.12);
-  pool.scale.set(300, 70, 1);
-  pool.position.set(50, -46, -60);
-  pool.userData.ambient = true;
-  group.add(pool);
+  const farFronts = new THREE.InstancedMesh(fronts.geometry, fronts.material, far.length);
+  far.forEach(([x, y, z], i) => {
+    placed.position.set(x, y, z + 13.2);
+    placed.scale.set(22.6 / FRONT_W, 66.6 / FRONT_H, 1);
+    placed.updateMatrix();
+    farFronts.setMatrixAt(i, placed.matrix);
+  });
+  placed.scale.set(1, 1, 1);
+  farFronts.userData.ambient = true;
+  group.add(farFronts);
 
   const dust = [];
   for (let i = 0; i < 560; i++) dust.push((random() - 0.5) * 300, (random() - 0.5) * 160, (random() - 0.5) * 200);
-  const air = motes(dust, accent, 1.1, 0.3);
+  const air = motes(dust, metal, 0.9, 0.22);
   air.userData.ambient = true;
   group.add(air);
 
@@ -558,35 +502,48 @@ export function buildLan(palette) {
   // Over how many units of its run a caught stream curves from its lane onto the manager's face.
   const CATCH_REACH = 70;
 
+  // The cable from the board, along the ground to the foot of the manager's stand, and out again down the aisle.
+  const ground = -RACK_H / 2 + 2.4;
+  const foot = manager.position;
+
   return {
     group,
+    floor: -RACK_H / 2,
+    run: {
+      in: [[foot.x - 10, ground, 170], [foot.x - 5, ground, 108], [foot.x + 1, ground, 54], [foot.x, ground, foot.z + 12.5]].map((p) => new THREE.Vector3(...p)),
+      out: [[foot.x + 1, ground, foot.z - 12.5], [foot.x - 2, ground, -34], [foot.x - 20, ground, -96], [72, ground, -150], [72, ground, -230]].map((p) => new THREE.Vector3(...p))
+    },
+    lamp,
     update(t, p) {
       const watched = ease(clamp01((p - WATCHED_FROM) / 0.3));
 
       manager.scale.setScalar(0.02 + watched * 0.98);
       manager.visible = watched > 0.02;
       manager.rotation.y = t * 0.18;
-      // The rule stack turns as one and each plate breathes on its own beat: an event is
-      // being pushed down through the ruleset, which is what this node does.
-      for (let i = 0; i < rules.length; i++) {
-        const pulse = (Math.sin(t * 1.6 - i * 0.5) + 1) / 2;
-        rules[i].material.opacity = 0.3 + pulse * 0.45 * watched;
-        rules[i].rotation.y = Math.sin(t * 0.2 + i) * 0.08;
-      }
       // Up as soon as the thing it names exists. Tied straight to `watched` it read 0.18 at
       // the halfway point of the act, so the object that gives this act its subject spent most
       // of the act unnamed. At full size from the start rather than growing with the manager, and
       // at 3.2 rather than 2.2, so the name is up by a tenth of the way in: growing, its type was
       // 4.7px there against a 12px floor and its strength 0.57 against 0.75, so it was hidden.
-      managerLabel.material.opacity = ease(clamp01(watched * 3.2)) * 0.95;
+      managerLabel.material.opacity = ease(clamp01(watched * 3.2));
       // The room's plate stays up the whole act, beside the manager's. Owner decision 2026-10-05:
       // tied to the manager's arrival it went as the act was being read, which read as a label
       // disappearing rather than as the room being watched.
-      roomLabel.material.opacity = 0.9;
-      managerGlow.material.opacity = watched * 0.28 * (0.8 + Math.sin(t * 1.7) * 0.2);
+      roomLabel.material.opacity = 1;
+      // It comes down as the camera walks in, or the header would cover it for the second half of the act.
+      roomLabel.position.y = 56 - 15 * ease(clamp01((p - 0.34) / 0.2));
+      managerGlow.material.opacity = watched * 0.16 * (0.8 + Math.sin(t * 1.7) * 0.2);
+      lamp.strength = watched * (0.94 + Math.sin(t * 1.7) * 0.06);
 
-      strips.material.opacity = 0.06 + Math.sin(t * 1.6) * 0.025 + watched * 0.5;
-      slots.material.opacity = 0.26 + watched * 0.2;
+      // A cabinet's lights come up from its foot as its bundle starts reporting.
+      for (let i = 0; i < spots.length; i++) {
+        const reporting = ease(clamp01((watched - Math.floor(i / perBundle) * 0.16) * 2.4));
+        const count = Math.round(reporting * UNITS);
+        if (count === ledsOn[i]) continue;
+        ledsOn[i] = count;
+        for (let u = 0; u < UNITS; u++) leds.setColorAt(i * UNITS + u, u < count ? ledOn : ledOff);
+        leds.instanceColor.needsUpdate = true;
+      }
 
       for (let b = 0; b < bundles.length; b++) {
         bundles[b].material.opacity = ease(clamp01((watched - b * 0.16) * 2.4)) * 0.4;
@@ -639,7 +596,7 @@ export function buildLan(palette) {
         // run. It used to shrink to a bright dot instead and sit on the manager until its next
         // pass, so the face carried a column of stuck dots.
         const burst = stopped ? clamp01((target.x - x) / 40) : 0;
-        lane.head.scale.setScalar(stopped ? 4 + burst * 9 : 5.5 + Math.sin(t * 6 + i) * 0.8);
+        lane.head.scale.setScalar(stopped ? 3 + burst * 7 : 4 + Math.sin(t * 6 + i) * 0.6);
         lane.head.material.opacity = stopped ? 0.9 * (1 - burst) : 0.9;
 
         // The swarm trails its own head along the same path while the stream is running, and
@@ -665,10 +622,9 @@ export function buildLan(palette) {
       }
 
       swarm.geometry.attributes.position.needsUpdate = true;
-      swarm.material.opacity = 0.75 - watched * 0.25;
-      trails.material.opacity = 0.16 * (1 - watched * 0.55);
+      swarm.material.opacity = 0.95 - watched * 0.2;
+      trails.material.opacity = 0.12 * (1 - watched * 0.7);
       air.rotation.y = t * 0.015;
-      traffic.update(t);
     },
     // Track right across the room as the racks come up, ending on the manager. The camera has
     // to travel further right than the set's own offset suggests: the room is 126 units wide
