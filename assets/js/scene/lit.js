@@ -73,6 +73,9 @@ function spreadLines(shader, uniforms) {
 //
 // Painted at exactly the size it is shown at, one dot of the picture to one dot of the screen, and stood on whole dots by seatLabel.
 // Any other size is a picture of words being shrunk, which is what made the old labels softer than the page's own type.
+//
+// A film whose scenes are full of words already gives its labels `userData.tag`, the colours `paper` and `ink`, and they are written on a
+// tag of that paper instead.
 function paintWords(plate, pale, pixelRatio) {
   const { caption, sub } = plate.userData;
   const { width, height } = plate.material.map.image;
@@ -81,6 +84,7 @@ function paintWords(plate, pale, pixelRatio) {
     g.scale(crisp, crisp);
     g.textAlign = "center";
     g.textBaseline = "middle";
+    const { tag } = plate.userData;
     const write = () => {
       g.font = "600 46px Archivo, 'Segoe UI', sans-serif";
       g.fillText(caption, width / 2, sub ? 46 : height / 2 - 3);
@@ -88,12 +92,24 @@ function paintWords(plate, pale, pixelRatio) {
       const size = (plate.userData.subBox.bottom - plate.userData.subBox.top) * height;
       g.font = `400 ${size}px 'IBM Plex Mono', ui-monospace, monospace`;
       g.fillText(sub, width / 2, 81 + size / 2);
-      // Thin dark strokes are lost on a pale room, so there the second line is traced in its own ink, as nameplate does.
-      if (!pale) return;
+      // Thin dark strokes are lost on a pale room, and on a tag in any room, so there the second line is traced in its own ink, as
+      // nameplate does.
+      if (!pale && !tag) return;
       g.lineWidth = 1.6;
       g.strokeStyle = g.fillStyle;
       g.strokeText(sub, width / 2, 81 + size / 2);
     };
+    if (tag) {
+      g.shadowColor = "rgba(0, 0, 0, 0.45)";
+      g.shadowBlur = 9 * crisp;
+      g.shadowOffsetY = 3 * crisp;
+      g.fillStyle = tag.paper;
+      g.fillRect(12, 8, width - 24, height - 24);
+      g.shadowColor = "transparent";
+      g.fillStyle = tag.ink;
+      write();
+      return;
+    }
     g.fillStyle = pale ? "#f4f7fa" : "#04070c";
     g.shadowColor = g.fillStyle;
     for (const blur of [34, 34, 22, 14, 8, 5]) {

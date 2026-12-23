@@ -899,8 +899,8 @@ async function checkFilmCopyClearOfHeldSet(baseUrl) {
 // have something there which stands COLUMN_SEEN or more of 255 off the bare picture. A road is ground here, as whatever a set marks as ambient
 // is. The most on 2026-12-23 was 1px, on both films drawn lit and in both windows; the two planted faults gave 74 and 90.
 //
-// Only a film drawn lit is held to it. In the smaller window Linear Regression has up to 30px of a line crossed and the Home Lab 17, which is
-// for their own redraw.
+// Only a film drawn lit is held to it. The one that is not yet, the Home Lab, has up to 17px of a line crossed in the smaller window, which
+// is for its own redraw.
 const COLUMN_WINDOWS = [[1440, 900], [1366, 657]]; // the second is a page in a browser on a 1366x768 screen
 const COLUMN_READ_AT = [0.05, 0.2, 0.35, 0.65, 0.95]; // of what is read of an act
 const COLUMN_SEEN = 40;
@@ -972,8 +972,7 @@ async function checkFilmColumnsClearOfSet(baseUrl) {
           failures.push(`${route} did not publish its scene through ?scene-debug, so what stands behind its words and rules could not be measured in a ${width}x${height} window.`);
           continue;
         }
-        // Only a set drawn lit stands on a floor.
-        if (!await page.evaluate(() => window.chapterFilm.stations.some((station) => station.floor !== undefined))) break;
+        if (!await page.evaluate(() => window.chapterFilm.lit)) break;
         lit++;
         await page.evaluate(giveRoadReaders);
         // An act is read until its words let go or its camera leaves, whichever comes first.
@@ -2662,6 +2661,11 @@ const FRAMING_TOURS = {
   '/chapters/offensive-security-home-lab.html': {
     1: { ruling: 'act one tours the desk, owner ruling 2026-10-18', drift: 0.12, overrun: 0.3 },
     3: { ruling: 'act three moves in on one target of the lab map, owner ruling 2026-10-19', drift: 0.09, overrun: 0.2 }
+  },
+  // Act four, measured on 2026-12-24: at 45% the camera has leaned in on the top of the 98, to show that it stands half a slip over the line.
+  // The stack runs off the bottom with 48% of the frame over it, where the program's page is and not an empty room. Owner ruling that day.
+  '/chapters/linear-regression.html': {
+    4: { ruling: 'act four leans in on the top of the 98, owner ruling 2026-12-24', drift: 0.06, overrun: 0.5 }
   }
 };
 // Across the frame, how much wider the dead band at one edge may be than the dead band at the
@@ -6312,8 +6316,8 @@ async function copyNobodyCanRead(page) {
 // the same in both; one that only lies close does not. Measured when this was written, in the share of a screen's dots that change: up to
 // 28% on a crate with the fault, and at most 7% on any screen without it, which is the hairlines round it and the edges of type.
 //
-// Only a film drawn lit is held to it. The two that are not yet, Linear Regression and the Home Lab, are due to be redrawn, and one screen
-// in them fails: the Home Lab's laptop, far off in the first flight, loses 8% of its dots at the film's own depth.
+// Only a film drawn lit is held to it. The one that is not yet, the Home Lab, is due to be redrawn, and one screen in it fails: its laptop,
+// far off in the first flight, loses 8% of its dots at the film's own depth.
 //
 // A board that turns up a slat for each of its lines is whole as well: a line that is not due shows the slat's blank side. Two of the
 // Expression Parser's lay flat until they were due, on 2026-12-23, and each board read as a stack of empty shelves. The film marks such a
@@ -6343,8 +6347,7 @@ async function checkFilmScreensWhole(baseUrl) {
         failures.push(`${route} did not publish its scene through ?scene-debug, so whether its screens are drawn whole could not be measured.`);
         continue;
       }
-      // Only a set drawn lit stands on a floor.
-      if (!await page.evaluate(() => window.chapterFilm.stations.some((station) => station.floor !== undefined))) continue;
+      if (!await page.evaluate(() => window.chapterFilm.lit)) continue;
       lit++;
       const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act, i) => ({
         act: i + 1,
@@ -7166,8 +7169,8 @@ async function checkFilmRoadsMeet(baseUrl) {
 // 12% at most of any screen in the two films drawn lit. All of it hidden is right too, because then there is no piece to see. A screen that
 // takes less of the picture than RIDE_SCREEN_LEAST is a wagon or a far off thing, and goes by behind words as the rest of the set does.
 //
-// Only a film drawn lit is held to it, as with what is written on a screen above. In the two that are not yet, Linear Regression's console
-// goes by behind its last act's words, which is for that film's redraw, and the Home Lab flies in through a monitor on purpose.
+// Only a film drawn lit is held to it, as with what is written on a screen above. The one that is not yet, the Home Lab, flies in through a
+// monitor on purpose.
 const RIDE_SCREEN_LEAST = 0.005; // of the picture
 const RIDE_SCREEN_THERE = 0.5; // opacity
 const RIDE_SCREEN_PIECE = [0.25, 0.95]; // of a screen, behind the words
@@ -7238,8 +7241,7 @@ async function checkFilmScreensClearOnRides(baseUrl) {
         failures.push(`${route} did not publish its scene through ?scene-debug, so whether its screens go by behind the words could not be measured.`);
         continue;
       }
-      // Only a set drawn lit stands on a floor.
-      if (!await page.evaluate(() => window.chapterFilm.stations.some((station) => station.floor !== undefined))) continue;
+      if (!await page.evaluate(() => window.chapterFilm.lit)) continue;
       lit++;
       let seen = 0;
       for (const ride of await filmRides(page)) {
@@ -7261,6 +7263,110 @@ async function checkFilmScreensClearOnRides(baseUrl) {
       if (seen === 0) failures.push(`${route} shows no screen large enough to read at any place on its rides, arrivals included, so whether one goes by behind the words was not measured.`);
     }
     if (lit === 0) failures.push('The check that screens go by clear of the words found no film drawn lit, so it measured nothing.');
+  } finally {
+    await browser.close();
+  }
+}
+
+// With motion off the page's words are not held beside the scene. They scroll up over it, and nothing that is there to be read is in their way.
+//
+// What stands behind words fades, all but a screen, which is kept whole. The other checks of words and screens read the page with motion on, and
+// in one window. On 2026-12-24 Linear Regression's data file stood where the last figure of act one goes by with motion off: in a 1280x720 window
+// two lines of type ran over its large characters, and nothing said so.
+//
+// Measured along the middle of every line of words, at places a sixth of a window apart down to the end of the last act: how many px of it have a
+// screen behind them that does not fade.
+const OVER_SCREEN_WINDOWS = [[1440, 900], [1280, 720]];
+const OVER_SCREEN_STEP = 1 / 6; // of a window
+const OVER_SCREEN_MOST = 12; // px of a line
+
+// Runs in the page. Every line of words that has such a screen behind it, and over how many px.
+function readWordsOverScreens(solid) {
+  const { stations, camera } = window.chapterFilm;
+  const point = camera.position.clone();
+  const screens = [];
+  stations.forEach((station, set) => station.group.traverse((node) => {
+    if (!node.isMesh || !node.userData.screen || node.userData.fadesBehindText) return;
+    for (let up = node; up; up = up.parent) if (!up.visible) return;
+    if (Math.max(...[].concat(node.material).map((material) => (material.transparent ? material.opacity : 1))) < solid) return;
+    const { index, attributes: { position } } = node.geometry;
+    const corner = (i) => {
+      point.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(node.matrixWorld).project(camera);
+      return Math.abs(point.z) > 1 ? null : [((point.x + 1) / 2) * innerWidth, ((1 - point.y) / 2) * innerHeight];
+    };
+    const faces = [];
+    for (let i = 0; i < (index || position).count; i += 3) {
+      const [a, b, c] = [corner(i), corner(i + 1), corner(i + 2)];
+      // One seen from behind has nothing on it to be read.
+      if (a && b && c && (c[0] - a[0]) * (b[1] - a[1]) > (b[0] - a[0]) * (c[1] - a[1])) faces.push([a, b, c]);
+    }
+    if (faces.length > 0) screens.push({ name: `"${node.userData.screen}" of act ${set + 1}`, faces });
+  }));
+  const inside = ([a, b, c], x, y) => [[a, b], [b, c], [c, a]].every(([p, q]) => (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]) <= 0);
+
+  const under = document.querySelector('.site-header').getBoundingClientRect().bottom;
+  const over = [];
+  let lines = 0;
+  const range = document.createRange();
+  for (const act of document.querySelectorAll('main > .act')) {
+    const words = document.createTreeWalker(act, NodeFilter.SHOW_TEXT);
+    while (words.nextNode()) {
+      const says = words.currentNode.textContent.trim().replace(/\s+/g, ' ').slice(0, 28);
+      if (!says) continue;
+      range.selectNodeContents(words.currentNode);
+      for (const { left, right, top, bottom } of range.getClientRects()) {
+        const y = (top + bottom) / 2;
+        if (right - left < 4 || y < under || y > innerHeight) continue;
+        lines++;
+        for (const { name, faces } of screens) {
+          let crossed = 0;
+          for (let x = Math.ceil(left); x < right; x++) if (faces.some((face) => inside(face, x, y))) crossed++;
+          if (crossed > 0) over.push({ says, screen: name, crossed });
+        }
+      }
+    }
+  }
+  return { lines, screens: screens.length, over };
+}
+
+async function checkFilmScreensClearWithMotionOff(baseUrl) {
+  const routes = await filmRoutes();
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+    let screensSeen = 0;
+    for (const route of routes) {
+      for (const [width, height] of OVER_SCREEN_WINDOWS) {
+        const window_ = `a ${width}x${height} window`;
+        await page.setViewport({ width, height, deviceScaleFactor: 1 });
+        await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
+        if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+          failures.push(`${route} did not publish its scene through ?scene-debug, so what its words scroll over with motion off could not be measured in ${window_}.`);
+          continue;
+        }
+        const end = await page.evaluate(() => [...document.querySelectorAll('main > .act')].at(-1).getBoundingClientRect().bottom + window.scrollY);
+        const worst = new Map();
+        let lines = 0;
+        for (let at = 0; at < end; at += height * OVER_SCREEN_STEP) {
+          await page.evaluate((to) => window.scrollTo(0, to), Math.round(at));
+          await settleFrozenFilm(page);
+          const read = await page.evaluate(readWordsOverScreens, RIDE_SCREEN_THERE);
+          lines += read.lines;
+          screensSeen += read.screens;
+          for (const { says, screen, crossed } of read.over) {
+            const name = `"${says}" over ${screen}`;
+            if (crossed > OVER_SCREEN_MOST) worst.set(name, Math.max(crossed, worst.get(name) || 0));
+          }
+        }
+        if (lines === 0) failures.push(`${route} showed no line of words with motion off in ${window_}, so what they scroll over was not measured.`);
+        if (worst.size === 0) continue;
+        const said = [...worst].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name, crossed]) => `${crossed}px of ${name}`);
+        failures.push(`${route} runs its words over what is there to be read in its scene with motion off, in ${window_}: ${said.join('; ')}, ceiling ${OVER_SCREEN_MOST}px. Stand the camera where it is clear of the words, as CLEAR does in assets/js/scene/linear-regression-assembly/01-program.js, or let it fade behind them.`);
+      }
+    }
+    if (screensSeen === 0) failures.push('The check of what words scroll over with motion off found no screen in any film, so it measured nothing.');
   } finally {
     await browser.close();
   }
@@ -7932,6 +8038,8 @@ const CHECKS = [
     fault: { breaks: "a side road swings over to a distance and not to the road it is to run into", file: 'assets/js/scene/expression-parser/yard.js', find: 'other ? other.across(s) : 0', replace: 'other ? other.across(0) : 0', says: 'ending in nothing' } },
   { run: checkFilmScreensClearOnRides, served: true, guarantees: "On every film drawn lit, no board or monitor goes by with part of it wiped away behind the page's words while the reader rides from act to act.",
     fault: { breaks: "the Expression Parser's boards stand in their yards from the start instead of coming up as the reader arrives", file: 'assets/js/scene/expression-parser/signs.js', find: 'const COMES_UP = { from: -0.024, by: -0.001 };', replace: 'const COMES_UP = { from: -9, by: -8 };', says: "shows only a piece of what is there to be read" } },
+  { run: checkFilmScreensClearWithMotionOff, served: true, guarantees: "On every film, with motion off, no line of the page's words scrolls over a board, a monitor or a print-out.",
+    fault: { breaks: "Linear Regression's data file is looked at with motion off from where it is with motion on", file: 'assets/js/scene/linear-regression-assembly/01-program.js', find: 'settled() ? stage.frame(0, CLEAR) : ', replace: '', says: 'runs its words over what is there to be read' } },
   { run: checkFilmRides, served: true, guarantees: "On every film whose reader rides beside a train, each ride is seen from a side of its own, shows that one train until they are nearly there, and cuts no board through with the edge of the picture.",
     fault: [
       { breaks: "the Expression Parser's last ride is given the views of its first", file: 'assets/js/scene/expression-parser/03-siding.js', find: 'views: [{ turn: 0.12, pitch: 0.24, distance: 136, inset: [26, -8] }, { turn: 0.18, pitch: 0.12, distance: 88, inset: [35, 0] }]', replace: 'views: [{ turn: 0.1, pitch: 0.46, distance: 158, inset: [38, 6] }, { turn: 0.5, pitch: 0.32, distance: 134, inset: [42, 3] }]', says: 'as one shot' },

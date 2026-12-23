@@ -123,6 +123,7 @@ const ROOM_LIFT = [0, 0.034, 0.014, 0.05];
 //              carries the next set to the right of the frame, clear of this act's words while they scroll away. 0 looks straight at it.
 //   between    null, or a function that makes what a lit film has on the ground between its sets in place of the cable. A film whose
 //              story travels from set to set brings its own. See buildRun in lit.js.
+//   alsoWords  a selector for more of the page's words that the scene is faded behind, besides the ones headingRects knows.
 const STAGE_DEFAULTS = {
   fov: BASE_FOV,
   fog: 0.003,
@@ -137,7 +138,8 @@ const STAGE_DEFAULTS = {
   cable: false,
   lit: false,
   aside: [0],
-  between: null
+  between: null,
+  alsoWords: ""
 };
 
 // An option the engine does not know, or a value of the wrong kind, stops the scene from mounting.
@@ -165,6 +167,7 @@ function resolveStage(stage) {
   if (options.between !== null && !(typeof options.between === "function" && options.lit)) {
     throw new Error("mountFilm: stage option 'between' must be null, or a function on a film that is lit");
   }
+  if (typeof options.alsoWords !== "string") throw new Error("mountFilm: stage option 'alsoWords' must be a selector");
   for (const key of ["hueShifts", "roomLift", "offsets", "lifts", "aside"]) {
     if (!isNumbers(options[key])) throw new Error("mountFilm: stage option '" + key + "' must be a list of numbers");
   }
@@ -370,6 +373,8 @@ const HEADING_REFRESH_MS = 140;
 let headingCache = [];
 let headingOpacity = [];
 let headingCachedAt = 0;
+// The film's own stage option of that name, as the end of the selector below.
+let alsoWords = "";
 
 // Every block of the page's own words that is on screen, not only its headings.
 //
@@ -390,7 +395,7 @@ function headingRects(now) {
   headingCachedAt = now;
   headingCache = [];
   headingOpacity = [];
-  for (const el of document.querySelectorAll("main .act h1, main .act h2, main .act h3, main .act p, main .act li, main .act .stat-card, main .act .case-step")) {
+  for (const el of document.querySelectorAll("main .act h1, main .act h2, main .act h3, main .act p, main .act li, main .act .stat-card, main .act .case-step" + alsoWords)) {
     const rect = el.getBoundingClientRect();
     if (rect.bottom < 0 || rect.top > window.innerHeight || rect.width < 40) continue;
     // A block whose own text has been faded out is not copy anyone is reading, and the reveals
@@ -837,6 +842,8 @@ function keepNameplatesLegible(stations, lights, camera, probe, plates, narrow, 
 function disposeGroup(group) {
   group.traverse((node) => {
     if (node.geometry) node.geometry.dispose();
+    // The places and colours of a mesh's copies are kept apart from its shape.
+    if (node.isInstancedMesh) node.dispose();
     const material = node.material;
     if (!material) return;
     for (const m of Array.isArray(material) ? material : [material]) {
@@ -1039,6 +1046,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
   const body = document.body;
   const acts = Array.from(document.querySelectorAll("main > .act"));
   if (acts.length === 0) return null;
+  alsoWords = stageOptions.alsoWords && `, ${stageOptions.alsoWords}`;
 
   // Less motion is asked for in two places: the operating system, and the site's own Motion menu,
   // which writes body[data-motion] (portfolio-v2.js, and its Auto setting already folds the OS query
@@ -1502,6 +1510,11 @@ export function mountFilm({ canvas, buildStations, stage }) {
     chapterBottom = chapterEnd;
   }
   measure();
+  // Asks for every shader the film has at once, here and after a change of theme. Left to the first picture that needs it, each is built
+  // while the page stands still, one after the other, and those of the later acts in the middle of a flight. Asked for together they are
+  // built side by side, and on the four films that made the longest stop while starting 30 to 45% shorter (measured 2026-12-23). After
+  // measure(), because that is where the ground between lit sets is made.
+  renderer.compile(scene, camera);
 
   let lastWidth = width;
   let lastHeight = height;
@@ -1536,6 +1549,7 @@ export function mountFilm({ canvas, buildStations, stage }) {
     teardownWorld();
     buildWorld();
     measure();
+    renderer.compile(scene, camera);
   });
   themeWatcher.observe(body, { attributes: true, attributeFilter: ["data-theme", "class"] });
 
@@ -1943,6 +1957,8 @@ export function mountFilm({ canvas, buildStations, stage }) {
     camera,
     get stations() { return stations; },
     state,
+    // Whether the film is drawn lit, for the checks that hold only such a film to something.
+    lit: stageOptions.lit,
     // The hue each act paints its room in, for the audit tooling to compare
     // against what the page furniture is painted in.
     get actAccents() { return palette.accents.map((c) => c.getHexString()); },

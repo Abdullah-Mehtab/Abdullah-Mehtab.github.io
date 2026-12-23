@@ -33,3 +33,10 @@ body.film [data-frame="coda"] > .goodbye {
   grid-column: 1 / -1;
   margin: 0 0 var(--s5);
 }
+
+/* Three of the acts show more steps than the shared 240vh leaves time to read. */
+@media (min-width: 901px) and (min-height: 641px) and (prefers-reduced-motion: no-preference) {
+  body.film #reading { height: 380vh; }
+  body.film #fitting { height: 340vh; }
+  body.film #testing { height: 330vh; }
+}
