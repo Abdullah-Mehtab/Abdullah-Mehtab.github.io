@@ -159,8 +159,8 @@ body.film .tag::before {
   }
 
   /*
-    The phase the lab map is playing, marked on the list's rule: its node grows and glows. Only the marker changes, so no line of the
-    copy moves or dims. The scene sets the class when the phase changes (03-method.js).
+    The phase the scene is playing, marked on the list's rule: its node grows and glows. Only the marker changes, so no line of the
+    copy moves or dims. The scene sets the class when the phase changes (steps.js).
   */
   body.film #method .case-flow .case-step.is-current::before {
     transform: scale(1.8);
@@ -177,22 +177,35 @@ body.film .tag::before {
 /* The run's rule draws downward, and the three phases past the shared four beats keep the stagger going. */
 @media (min-width: 901px) and (min-height: 641px) and (prefers-reduced-motion: no-preference) {
   /*
-    Act three plays its seven phases on the lab map one after another, and at the shared 240vh each phase had about 194px of scroll,
-    under a second at Play's speed: nobody saw them. At 600vh each has about 450 to 600px. Owner ruling, 2026-10-19: "Yes, let it take
-    more time, let it have more scroll... It can be longer, 4000px or more"; 600vh is 4320px on a 720px tall screen.
+    The first act goes from the whole desk to the laptop, the targets, Kali and the PC, and the second into the PC and from house to house.
+    At the shared 240vh the first move, to the laptop, was over in a few turns of the wheel. Owner, 2026-12-24: it "moves from start of
+    page to laptop view very quickly", and a longer scroll is fine.
   */
-  body.film #method {
-    height: 600vh;
+  body.film #overview {
+    height: 480vh;
+  }
+
+  body.film #lab {
+    height: 520vh;
   }
 
   /*
-    Act four tours the lab over the shoulder of the laptop's Kali through six beats: the scan, the SSH brute force, Cowrie on 2222,
-    the trace, the block, the whole lab. At the shared height the act had 1260px of scroll on a 900px screen; at 500vh it has about
-    3600px, about 500px a beat. Owner ruling, 2026-10-19: the camera moves through act four as it does through act three, with more
-    scroll for it.
+    Act three plays its seven phases in the town one after another, and at the shared 240vh each phase had about 194px of scroll, under a
+    second at Play's speed: nobody saw them. Owner ruling, 2026-10-19: "Yes, let it take more time, let it have more scroll... It can be
+    longer, 4000px or more"; 800vh is 5760px on a 720px tall screen.
+  */
+  body.film #method {
+    height: 800vh;
+  }
+
+  /*
+    Act four puts one thing after another on the desk, the Raspberry Pi, the agents and the laptop, plays the attack from there in five
+    steps, the scan, the SSH brute force, Cowrie on 2222, the trace, the block, and takes the laptop away. Owner, 2026-12-24: do them
+    "one by one neatly", and a longer scroll is fine. 1200vh gives each of the nine 400 to 900px on a 900px tall screen, and each move of
+    the camera between them about 600px.
   */
   body.film #detection {
-    height: 500vh;
+    height: 1200vh;
   }
 
   body.film.is-choreographed #method .act-pin .case-flow::before {

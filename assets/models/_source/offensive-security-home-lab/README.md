@@ -1,9 +1,10 @@
 # Offensive Security Home Lab: model sources
 
-The Blender scripts that build the five desk models in act one of the Offensive Security Home Lab
-chapter: the PC tower, the keyboard, the mouse, the monitor (used twice) and the laptop. **No page
-loads anything from this folder.** The page loads the finished models from
-`assets/models/offensive-security-home-lab/`.
+The Blender scripts that build the desk models of the Offensive Security Home Lab chapter: the
+keyboard, the mouse, the monitor (used twice), the laptop and a PC tower. **No page loads anything
+from this folder.** The page loads the finished models from
+`assets/models/offensive-security-home-lab/`, all but the tower: the PC on the page's desk has a
+street of houses in it, and is drawn by `pc.js` in the chapter's own folder under `assets/js/scene/`.
 
 The folder `_source` starts with an underscore on purpose. GitHub Pages builds this site with Jekyll,
 and Jekyll does not publish any file or folder whose name starts with `_`, so these files stay in the
@@ -43,7 +44,11 @@ the render width, height and samples, and `export`. The model lands in
 The page finds parts by name, so keep these when editing a model:
 
 - `key_<code>`, one per keycap, named for the key's `KeyboardEvent.code`
-- `fan_*`, the spinning fan rotors (the frames around them are `frame_*` and do not turn)
+- `kb_tilt`, what the keys stand on, because they go down square to it, and `kb_underglow`, the light
+  under them
 - `wheel`, the mouse wheel
 - `screen`, the monitor and laptop screens
-- `led_*`, the small lights
+- `laptop_lid`, what turns when the laptop is opened
+
+It also goes by the names of three materials: `Glow_Purple` and the weaker `Glow_Purple_Soft` give
+light, and what is made of `Glass_Clear` is left out.

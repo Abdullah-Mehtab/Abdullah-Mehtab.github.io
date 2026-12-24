@@ -17,11 +17,11 @@ const SANS = "Segoe UI, sans-serif";
 const pad2 = (n) => String(n).padStart(2, "0");
 const FROZEN = /[?&]still(?:=|&|$)/.test(window.location.search);
 const FIXED_MOMENT = new Date(2024, 7, 1, 21, 30);
-export const shownTime = () => (FROZEN ? FIXED_MOMENT : new Date());
+const shownTime = () => (FROZEN ? FIXED_MOMENT : new Date());
 const shownLocale = FROZEN ? "en-US" : undefined;
-export const clockText = () => { const d = shownTime(); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); };
+const clockText = () => { const d = shownTime(); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); };
 const dateShort = () => shownTime().toLocaleDateString(shownLocale);
-export const dateLong = () => shownTime().toLocaleDateString(shownLocale, { weekday: "long", month: "long", day: "numeric" });
+const dateLong = () => shownTime().toLocaleDateString(shownLocale, { weekday: "long", month: "long", day: "numeric" });
 
 // ---------- the keyboard's keys: code, legend, shifted legend, position and width in key units ----------
 // The order is the order of the legend atlas cells, and matches the UV cells built into the keyboard model.
@@ -151,7 +151,7 @@ export function drawKali(t, kali) {
   [0, 1, 2].forEach((i) => { g.fillStyle = ["#43d17c", "#e9c46a", "#7b92b6"][i]; g.beginPath(); g.arc(x + w - 24 - i * 22, y + 19, 6, 0, 7); g.fill(); });
   g.strokeStyle = "#4aa8ff"; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, w - 2, h - 2);
   g.save(); g.beginPath(); g.rect(x + 2, y + 40, w - 4, h - 42); g.clip();
-  g.font = `500 30px ${MONO}`; g.textBaseline = "alphabetic";
+  g.font = `600 30px ${MONO}`; g.textBaseline = "alphabetic";
   let lastX = x + 24, lastY = y + 40 + 40;
   kali.lines.forEach((ln, i) => {
     const ly = y + 40 + 40 + i * 40; let lx = x + 24;
