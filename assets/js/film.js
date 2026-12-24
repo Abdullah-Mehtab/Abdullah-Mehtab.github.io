@@ -115,41 +115,20 @@
   play.append(playIcon, playWord);
   body.appendChild(play);
 
-  // Pixels per second.
+  // How much of the window's height goes by in a second, so a small window sees the film in the same time as a tall one. In a window
+  // 985px tall that is 246px a second, the pace the owner picked: at 108px it barely moved, and much faster outruns the words.
   //
-  // 108 was chosen as "slow enough to read a heading at" and it is far slower than that. An act
-  // is 2160px, so it spent twenty seconds crossing one and one minute twenty reaching the end of
-  // the chapter, moving the view about an eighth of a screen a second. The owner's words were
-  // that it barely moves. Ordinary browsing runs 600 to 1500 px/s and anything under 500 is
-  // classed as slow, so this was a fifth of the bottom of slow: a teleprompter rather than a
-  // film.
-  //
-  // 240 puts an act at nine seconds, which is a real beat for a shot: long enough to take a set
-  // in, short enough to read as travel. Faster than this starts to outrun the copy, which is
-  // what the old number was trying to protect and overprotected by a factor of two.
-  const PLAY_SPEED = 240;
-  // And it stops at each act's top, where an act's copy is settled and its set is composed, for
-  // as long as the act's words take to read: adults read about 238 words a minute, four a
-  // second. At 240px/s alone an act was on screen for about nine seconds against nineteen to
-  // read act two. Owner decision 2026-10-05: travel keeps this speed and reading gets real time.
-  //
-  // Only the acts ahead of where Play is pressed. Pressed at the top of the page, holding still
-  // on the act already in front of the reader would look like a control that did nothing.
-  const READING_WORDS_PER_SECOND = 4;
+  // The film keeps this pace from the first act to the last and never stands still. Holding it at each act until the act's words could
+  // be read was rejected (owner, 2026-12-24): it held for up to 25 seconds, "to a point it seems like its not even playing". The time to
+  // read is in how tall an act is instead, so a reader who scrolls has it too: at this pace an act's words stay long enough to read at
+  // least 60% of them, at four words a second. `npm test` measures that, and each film's stylesheet says how tall its acts are.
+  const PLAY_SPEED = 0.25;
+  // In seconds. A frame later than this is a hidden tab or a page that hung, and the film goes on from where it was, not from where it
+  // would have got to.
+  const LONGEST_FRAME = 0.5;
   let playing = false;
   let playFrom = 0;
   let playAt = 0;
-  let stops = [];
-  let holdUntil = 0;
-
-  function readingStops(from) {
-    return acts
-      .map((act) => ({
-        at: Math.round(act.getBoundingClientRect().top + window.scrollY),
-        hold: (act.innerText.split(/\s+/).filter(Boolean).length / READING_WORDS_PER_SECOND) * 1000
-      }))
-      .filter((stop) => stop.at > from + 1);
-  }
 
   function playEnd() {
     const last = acts[acts.length - 1];
@@ -193,10 +172,10 @@
 
   function stepPlay(now) {
     if (!playing) return;
-    const seconds = (now - playAt) / 1000;
+    const seconds = Math.min((now - playAt) / 1000, LONGEST_FRAME);
     playAt = now;
     // Faded out at the end of the last act: once the page is covered, go to the first act, tell the scene to put its camera there at
-    // once rather than flying back through every set, and fade back in, holding the first act for its reading time.
+    // once rather than flying back through every set, and fade back in.
     if (jumpAt) {
       if (now >= jumpAt) {
         jumpAt = 0;
@@ -205,22 +184,11 @@
         window.dispatchEvent(new Event("film:jump"));
         cut.classList.remove("is-shown");
         playFrom = first;
-        stops = readingStops(first - 2);
-        holdUntil = now + CUT_MS;
       }
       window.requestAnimationFrame(stepPlay);
       return;
     }
-    if (now < holdUntil) {
-      window.requestAnimationFrame(stepPlay);
-      return;
-    }
-    playFrom += PLAY_SPEED * seconds;
-    if (stops.length && playFrom >= stops[0].at) {
-      const stop = stops.shift();
-      playFrom = stop.at;
-      holdUntil = now + stop.hold;
-    }
+    playFrom += PLAY_SPEED * window.innerHeight * seconds;
     const end = playEnd();
     if (playFrom >= end) {
       window.scrollTo(0, end);
@@ -243,8 +211,6 @@
     easedScroll = root.style.scrollBehavior;
     root.style.scrollBehavior = "auto";
     playFrom = window.scrollY;
-    stops = readingStops(playFrom);
-    holdUntil = 0;
     playAt = performance.now();
     body.classList.add("is-playing");
     play.setAttribute("aria-label", "Stop playing through the page");
