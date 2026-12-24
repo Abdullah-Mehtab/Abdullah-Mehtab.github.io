@@ -10,6 +10,7 @@
 // they have just seen from above and not at a new place.
 import { THREE, assembled, clamp01, ease, motes, nameplate, painted, pasted, roundedShape, seeded } from "../kit.js";
 import { hex, materials, readyPicture } from "../materials.js";
+import { fadesFarOff } from "./far-off.js";
 
 // Scratch for the screen lighting, which asks every frame how far the camera is.
 const screenProbe = new THREE.Vector3();
@@ -221,6 +222,7 @@ export function buildOutputs(palette) {
   const email = display("alert email", emailPicture(ink), { wide: 46, tall: 55.6, foot: 7.4, radius: 16 });
   email.position.set(46, 0, 25);
   email.rotation.y = -0.05;
+  const farOff = fadesFarOff(dashboard.userData.glass, email.userData.glass);
 
   // Where both of them come from.
   const cableColour = accent.clone().lerp(face, lightRoom ? 0.2 : 0.35);
@@ -318,8 +320,12 @@ export function buildOutputs(palette) {
     // This is the only act whose copy sits in two columns beside the set rather than above it,
     // so it has the narrowest art lane on the page: on a 1440 wide screen those two columns end
     // at 52% of the width, and everything the set has is what is left.
-    aimFollow: 0,
-    update(t, p, camera) {
+    //
+    // They take more of a narrower window, and the set goes by the window's height: at 1280 wide the ends of their lines ran onto the
+    // dashboard. So under 1440 the camera looks a little the other way, which carries the set further to the right.
+    get aimFollow() { return -0.22 * clamp01((1440 - window.innerWidth) / 160); },
+    update(t, p, camera, past) {
+      farOff(camera, past);
       // The screens come on as the reader arrives at them. Read off how close the camera is, not off this act's own progress: a
       // station's progress is zero for the whole of the previous act's flight as well as at its own opening, so a ramp on it lights them
       // either before the reader arrives, across the act before's copy, or after.

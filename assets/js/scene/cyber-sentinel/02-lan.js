@@ -10,6 +10,7 @@
 // as a node diagram of a network; cabinets with rack units in them read as a room, and the room
 // is the point: this kind of monitoring is usually assumed to need one.
 import { LAYER, THREE, clamp01, ease, edged, glow, motes, nameplate, painted, repeated, seeded } from "../kit.js";
+import { fadesFarOff } from "./far-off.js";
 import { managerBody, managerFrame } from "./manager.js";
 
 const THREATS = [
@@ -284,7 +285,9 @@ export function buildLan(palette) {
   // polyhedron is the reference site's own signature device, and the standing ruling on that
   // site is benchmark, never a source.
   const manager = new THREE.Group();
-  manager.add(managerBody(palette, accent), managerFrame(accent));
+  const managerFront = managerBody(palette, accent);
+  manager.add(managerFront, managerFrame(accent));
+  const farOff = fadesFarOff(managerFront);
   // The plate hangs beside the manager, not on it.
   //
   // It was a child of the manager group, and that group turns continuously, so the plate turned
@@ -514,7 +517,8 @@ export function buildLan(palette) {
       out: [[foot.x + 1, ground, foot.z - 12.5], [foot.x - 2, ground, -34], [foot.x - 20, ground, -96], [72, ground, -150], [72, ground, -230]].map((p) => new THREE.Vector3(...p))
     },
     lamp,
-    update(t, p) {
+    update(t, p, camera, past) {
+      farOff(camera, past);
       const watched = ease(clamp01((p - WATCHED_FROM) / 0.3));
 
       manager.scale.setScalar(0.02 + watched * 0.98);
