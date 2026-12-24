@@ -2,28 +2,25 @@
 // ABOUTME: A coin is flipped over every one. The two that it holds back are covered, and the stacks set off along the program.
 import { THREE, clamp01, ease } from "../kit.js";
 import { GROWN, buildCharacters } from "./characters.js";
-import { labeller, shadowUnder } from "./paper.js";
+import { says, shadowUnder } from "./paper.js";
 import { buildStacks, rowsOn } from "./row.js";
 import { HELD_BACK, LEARNED, LINES, ROWS, THE_98 } from "./run.js";
-import { COIN, SLIP, coins, levelOf, slips } from "./slips.js";
-import { READING, during, mixed, settled, share } from "./stage.js";
+import { COIN, SLEEVE, SLIP, coins, levelOf, slips } from "./slips.js";
+import { READING, mixed, settled, share } from "./stage.js";
 
-const HOLD = 0.66;
+const HOLD = 0.763;
 // When each step is taken, as shares of the act: the 9 turns into slips, that many come ten times over, and eight more. Then the reader
 // steps back, the other nine rows are counted out, each has its coin, and what the coin holds back is covered.
-const NINE = [0.015, 0.07];
-const TENS = [0.125, 0.185];
-const EIGHT = [0.23, 0.285];
-const STEP_BACK = [0.335, 0.42];
-const COUNTED = [0.34, 0.44];
-const FLIPS = [0.445, 0.55];
-const COVERS = [0.56, 0.61];
-// What is said of the stack, and when. Each goes as the next step begins, so none is left lying on a stack that has outgrown it.
-const SAID = [
-  { count: 9, words: "nine slips", when: [0.054, TENS[0]] },
-  { count: 90, words: "ten times as many", when: [0.17, EIGHT[0]] },
-  { count: 98, words: "and eight more", when: [0.269, 0.365] }
-];
+const NINE = [0.011, 0.055];
+const TENS = [0.152, 0.198];
+const EIGHT = [0.305, 0.349];
+const STEP_BACK = [0.422, 0.486];
+const COUNTED = [0.431, 0.505];
+const FLIPS = [0.505, 0.587];
+const COVERS = [0.606, 0.642];
+// When the last two of the act's names take over: all ten rows, and the two that are covered.
+const ALL_TEN = 0.457;
+const TWO_HELD = 0.609;
 // The other row that is held back is never asked about in this film, so it stays where it was read.
 const STAYS = HELD_BACK.find((i) => i !== THE_98);
 
@@ -53,19 +50,19 @@ export function buildReading(stage) {
   for (const mesh of [...flipped, ...sleeves.map((sleeve) => sleeve.mesh)]) waits(mesh);
   inner.add(...flipped, ...sleeves.map(({ mesh }) => mesh));
 
-  const label = labeller(inner, palette, tones);
   const { s, aside } = row.inFile(THE_98);
-  const said = SAID.map(({ count, words }) => {
-    const plate = label(String(count), words, true);
-    plate.position.copy(stage.at(s - 14, aside, count * SLIP.thick + 5));
-    plate.userData.names.copy(stage.at(s - 3.4, aside + 2, count * SLIP.thick - 0.4));
-    return plate;
-  });
-  const [tenRows, heldBack] = [["Ten rows", "a coin flip for every one"], ["Held back", "two rows the line never sees"]].map(([title, words]) => {
-    const plate = label(title, words);
-    plate.position.copy(stage.at(middle, aside, 72));
-    return plate;
-  });
+  // Each line ends on what it names: the "9", and then the top of the stack it turns into as that grows, and the sleeve over it.
+  const [onTop, corner] = [new THREE.Vector3(), stage.at(s - 3.4, aside + 2)];
+  const say = says(1, inner, palette, tones, [
+    [0, "9", "nine slips", onTop],
+    [TENS[0], "90", "ten times as many", onTop],
+    [EIGHT[0], "98", "and eight more", onTop],
+    [ALL_TEN, "Ten rows", "a coin flip for every one"],
+    [TWO_HELD, "Held back", "two rows the line never sees", stage.at(s, aside, SLEEVE.h)]
+  ]);
+
+  // The 8 waits above the stack while that grows, between it and the name in the flattest window too, and clear of the name's line.
+  const waits8 = stage.at(s + 1.6, aside, 19).sub(stage.at(s, aside));
 
   // Where row i is once the stacks have gone so much of the way to act three.
   const spotOf = (i, gone) => row.stands(i === STAYS ? row.inFile(i) : row.onWay(i, gone));
@@ -95,12 +92,16 @@ export function buildReading(stage) {
     inner,
     faces: s,
     hold: HOLD,
-    // Beside the one stack, and then far enough back for all ten.
-    seen: (p) => mixed(
-      { s: page - 42 + 4 * share([0, STEP_BACK[0]], p), aside: 122, up: 40, turn: -88, pitch: -7 },
-      stage.frame(1, { s: middle, aside, up: 37, turn: -84, eye: 62, across: 102, high: 84 }),
-      ease(share(STEP_BACK, p))
-    ),
+    // Beside the one stack, a little lower once it is as high as it gets, and then far enough back for all ten, a little nearer again by the
+    // time two of them are covered. Both keep the middle of what is there near the middle of the picture.
+    seen(p) {
+      const nearer = share([STEP_BACK[0], HOLD], p);
+      return mixed(
+        { s: page - 42 + 4 * share([0, STEP_BACK[0]], p), aside: 122, up: 40 - 2.5 * ease(share([EIGHT[1], STEP_BACK[0]], p)), turn: -88, pitch: -7 },
+        stage.frame(1, { s: middle - 2 + 5 * nearer, aside, up: 33, turn: -84, eye: 62, across: 105 - 5 * nearer, high: 86 - 4 * nearer }),
+        ease(share(STEP_BACK, p))
+      );
+    },
     bend: { s: 34, turn: 5, up: 14, pitch: -9 },
     lamp(p) {
       const back = ease(share(STEP_BACK, p));
@@ -142,8 +143,7 @@ export function buildReading(stage) {
       characters.tiles.forEach((tile, i) => {
         const spent = clamp01((i === 0 ? toNine : toAll) * 3);
         tile.position.copy(characters.hangsAt(i, 1, time, camera));
-        // The 8 waits above the stack while that grows.
-        if (i === 1) tile.position.y += ease(toNinety) * 22;
+        if (i === 1) tile.position.addScaledVector(waits8, ease(toNinety));
         characters.face(tile, camera);
         tile.scale.setScalar(GROWN * (1 - ease(spent)) + 0.001);
         tile.visible = past >= 0 && spent < 1;
@@ -163,7 +163,8 @@ export function buildReading(stage) {
         if (!coin.visible) return waits(coin);
         const { at, turn: turned } = spotOf(i, gone);
         const drop = 1 - k;
-        coin.position.set(at.x, ROWS[i][0] * SLIP.thick + COIN * size + 26 * drop * drop + Math.abs(Math.sin(k * Math.PI * 2)) * 2.4 * drop, at.z);
+        // From no higher than this, or in a flat window a coin comes down from behind the name at the top of the picture.
+        coin.position.set(at.x, ROWS[i][0] * SLIP.thick + COIN * size + 16 * drop * drop + Math.abs(Math.sin(k * Math.PI * 2)) * 2.4 * drop, at.z);
         coin.rotation.set((held ? Math.PI : 0) + (1 - ease(k)) * Math.PI * 6, turned, 0);
         coin.scale.setScalar(size);
       });
@@ -181,9 +182,8 @@ export function buildReading(stage) {
       listing.mark(LINES.add, ease(share([EIGHT[0], EIGHT[0] + 0.04], p)) * near);
       listing.mark(LINES.coin, ease(share([FLIPS[0], FLIPS[0] + 0.03], p)));
 
-      said.forEach((plate, i) => plate.show(past >= 0 && during(SAID[i].when, p)));
-      tenRows.show(past <= 0.01 && during([SAID[2].when[1], 0.585], p));
-      heldBack.show(past <= 0.01 && p >= 0.585);
+      onTop.copy(corner).setY((9 + 81 * ease(toNinety) + 8 * ease(toAll)) * SLIP.thick - 0.4).lerp(characters.tiles[0].position, 1 - ease(toNine));
+      say(p, past >= 0 && past <= 0.01, time, camera);
     }
   });
 }

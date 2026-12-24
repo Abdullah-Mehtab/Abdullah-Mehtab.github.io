@@ -1,19 +1,19 @@
 // ABOUTME: Act three's scene: the eight stacks made level for the average, a rod that each of them pulls on, and the slope it comes to rest at.
 // ABOUTME: The way out of it runs along the row, after the rod, to the place that it has not been asked about yet.
 import { THREE, clamp01, ease, lerp } from "../kit.js";
-import { labeller, shadowUnder } from "./paper.js";
+import { says, shadowUnder } from "./paper.js";
 import { HELD, buildCards, buildRod, buildStacks, movesToLevel, rowsOn } from "./row.js";
 import { LEARNED, LINES, MEAN, ROWS, SLOPE, START, THE_98 } from "./run.js";
 import { levelOf } from "./slips.js";
-import { during, settled, share } from "./stage.js";
+import { settled, share } from "./stage.js";
 
-const HOLD = 0.64;
+const HOLD = 0.675;
 // When each step is taken, as shares of the act: level, and back again; every stack takes hold of the rod; the rod turns, and they let go.
-const LEVEL = [0.05, 0.15];
-const BACK = [0.22, 0.28];
-const PULL = [0.29, 0.36];
-const TURN = [0.43, 0.53];
-const LETS_GO = [0.53, 0.56];
+const LEVEL = [0.04, 0.133];
+const BACK = [0.191, 0.239];
+const PULL = [0.247, 0.305];
+const TURN = [0.361, 0.451];
+const LETS_GO = [0.451, 0.478];
 // Where the rod begins and ends while the line is being fitted, and how thick it is.
 const ROD = { from: 0.65, to: 8.55, thick: 0.9 };
 
@@ -63,16 +63,13 @@ export function buildFitting(stage) {
   waiting.add(sleeve.mesh, under.mesh);
   inner.add(waiting);
 
-  const label = labeller(inner, palette, tones);
-  const said = [
-    { title: "The average", words: `${MEAN.slips}, when they share evenly`, when: [0.14, 0.315] },
-    { title: "The pull", words: "every stack pulls the rod its way", when: [0.315, TURN[1]] },
-    { title: "The line", words: `${START.toFixed(2)}, plus ${SLOPE.toFixed(2)} a place`, when: [TURN[1], Infinity] }
-  ].map(({ title, words, when }) => {
-    const plate = label(title, words, true);
-    plate.position.copy(row.at(3.4, 0, MEAN.slips + 40));
-    return { plate, when };
-  });
+  // The lines end on the rod, over the third place, and before it is there on the top of that place's stack.
+  const [onRod, third] = [new THREE.Vector3(), ROWS.find(([, place]) => place === 3)[0]];
+  const say = says(2, inner, palette, tones, [
+    [0, "The average", `${MEAN.slips}, when they share evenly`, onRod],
+    [0.226, "The pull", "every stack pulls the rod its way", onRod],
+    [TURN[1], "The line", `${START.toFixed(2)}, plus ${SLOPE.toFixed(2)} a place`, onRod]
+  ]);
 
   const lamp = { at: row.at(4.4, 66).setY(78), pool: row.at(5, 16) };
   return stage.act(2, {
@@ -85,12 +82,13 @@ export function buildFitting(stage) {
       return view;
     },
     lamp: () => lamp,
-    update(time, p, past) {
+    update(time, p, past, camera) {
       // Until the reader is here the stacks are act two's to draw: it brings them. With motion off it does not, and these stand ready.
       const ready = past >= 0 || settled();
       stacks.group.visible = ready;
       waiting.visible = ready && past < 1;
-      lay(ease(share(LEVEL, p)) * (1 - ease(share(BACK, p))));
+      const level = ease(share(LEVEL, p)) * (1 - ease(share(BACK, p)));
+      lay(level);
 
       // The light leaves the eight as the reader comes to the last place.
       const dark = ease(share([0.55, 1], past));
@@ -110,10 +108,8 @@ export function buildFitting(stage) {
       const averaging = p < BACK[1] ? 1 : 0;
       listing.mark(LINES.sum, ease(share([0.02, 0.05], p)) * averaging);
       listing.mark(LINES.average, ease(share([0.1, 0.13], p)) * averaging);
-      for (const { plate, when } of said) {
-        plate.show(past <= 0.01 && during(when, p));
-        plate.userData.names.copy(row.at(3.4, HELD, rod.heightAt(3.4, turned) + 1));
-      }
+      onRod.copy(row.at(3, HELD, rod.pivot.visible ? rod.heightAt(3, turned) + 1 : lerp(third, MEAN.slips, level)));
+      say(p, ready && past <= 0.01, time, camera);
     }
   });
 }

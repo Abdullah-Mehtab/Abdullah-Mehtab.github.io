@@ -104,7 +104,7 @@ export function coins(many, tones, light) {
 
 // Folded out of a page of the program and taller than any stack. The page goes round it from the left side to the front, so a line that
 // starts on the one goes on over the edge onto the other.
-const SLEEVE = { w: SLIP.w + 1.2, h: 50.5, d: SLIP.d + 1.2 };
+export const SLEEVE = { w: SLIP.w + 1.2, h: 50.5, d: SLIP.d + 1.2 };
 const ROUND = SLEEVE.d + SLEEVE.w;
 const DOTS = 32;
 function sleevePicture(text, tones) {

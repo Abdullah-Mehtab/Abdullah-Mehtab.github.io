@@ -1,6 +1,7 @@
 // ABOUTME: Where everything in this film stands: along one way over the ground, with the program's folded sheet on the reader's left of it.
 // ABOUTME: Places and views are given along that way, so a scene says "beside page five" and never a coordinate of the world.
 import { THREE, clamp01, ease, lerp, painted } from "../kit.js";
+import { roomBeside } from "../names.js";
 import { PAGE_W, buildListing, typeset } from "./listing.js";
 import { paperLight, paperTones } from "./paper.js";
 import { RUNS } from "./run.js";
@@ -11,7 +12,9 @@ const toDegrees = (radians) => (radians * 180) / Math.PI;
 
 export const mixed = (from, to, k) => Object.fromEntries(Object.keys(from).map((key) => [key, lerp(from[key], to[key], k)]));
 export const share = ([from, to], p) => clamp01((p - from) / (to - from));
-export const during = ([from, to], p) => p > from && p < to;
+// How far the reader has got with a move of their own that they make in `step`, with `slow` of it spread over all of `through`. A camera that
+// waits for its next step has the picture stand still, and a film that stands still while it plays looks as if it has stopped.
+export const drifting = (step, through, slow, p) => lerp(ease(share(step, p)), share(through, p), slow);
 
 // --- the way ---
 
@@ -58,34 +61,6 @@ const FOV = 40;
 const lessMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 // With motion off every scene is shown finished, and is looked at from where the reader would have ended.
 export const settled = () => lessMotion.matches || document.body.dataset.motion === "off";
-
-// The part of the window that each act's words leave free, in the page's pixels. Measured once for each size of the window, and again when
-// the page has narrowed its words to make room for the scene. Up to so wide a window the engine puts the scene above the words.
-const NARROW = 820;
-const free = { at: "", rooms: [] };
-function roomBeside(act) {
-  const [w, h] = [window.innerWidth, window.innerHeight];
-  const at = `${w}x${h} ${document.body.classList.contains("scene-live")}`;
-  if (free.at !== at) {
-    const header = document.querySelector(".site-header");
-    const top = header ? Math.max(header.getBoundingClientRect().bottom, 0) : 0;
-    free.at = at;
-    free.rooms = [...document.querySelectorAll("main > .act")].map((section) => {
-      if (w <= NARROW) return { left: 0, right: w, top, bottom: h * 0.5 };
-      const words = document.createTreeWalker(section.querySelector(".act-pin") || section, NodeFilter.SHOW_TEXT);
-      const range = document.createRange();
-      let ends = 0;
-      while (words.nextNode()) {
-        if (!words.currentNode.textContent.trim()) continue;
-        range.selectNodeContents(words.currentNode);
-        for (const box of range.getClientRects()) ends = Math.max(ends, box.right);
-      }
-      // Clear of the words on one side, and of the marks for the acts on the other.
-      return { left: Math.min(ends + 40, w * 0.62), right: w - 56, top: top + 12, bottom: h - 44 };
-    });
-  }
-  return free.rooms[act];
-}
 
 // --- the ground ---
 

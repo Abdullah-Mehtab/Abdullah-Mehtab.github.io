@@ -2,34 +2,25 @@
 // ABOUTME: The print-out comes up line by line beside the stack, and ends as the program ends.
 import { THREE, ease, lerp } from "../kit.js";
 import { PAGE_H } from "./listing.js";
-import { labeller, shadowUnder } from "./paper.js";
+import { says, shadowUnder } from "./paper.js";
 import { HELD, rowsOn } from "./row.js";
 import { ROWS, SLOPE, START, THE_98 } from "./run.js";
 import { printOut } from "./sheets.js";
 import { SLIP, levelOf, slips } from "./slips.js";
-import { FITTING, during, mixed, share } from "./stage.js";
+import { FITTING, drifting, mixed, share } from "./stage.js";
 
 const HOLD = 0.95;
 // When each thing happens, as shares of the act: the sleeve comes off, the reader leans in to see how near it is and then steps back, and
-// the print-out comes up.
+// the print-out comes up, which is named from before its first line.
 const UNCOVERED = [0.17, 0.3];
 const LEAN_IN = [0.23, 0.36];
 const STEP_BACK = [0.49, 0.61];
 const PRINTS = [0.57, 0.92];
+const PRINTED = 0.6;
 // The three views, from the stack: on the ride's last step, leaning in, and back far enough for the print-out.
-const NEAR = { s: 2.5, aside: 0, up: 38.4, eye: 43, across: 27, high: 16 };
+const NEAR = { s: 2.5, aside: 0, up: 38.4, eye: 43, across: 27, high: 26 };
 const CLOSE = { s: 1.6, aside: 0, up: 41.6, eye: 43.4, across: 18, high: 12 };
 const REST = { s: 25.4, aside: -15, up: 27, eye: 30, across: 58, high: 72 };
-
-const [right, up, back, toPlace] = Array.from({ length: 4 }, () => new THREE.Vector3());
-// Moves a place so many of the page's pixels to the right and up, as the reader sees it. A label keeps one size in every window, and what it
-// stands beside does not.
-function asSeen(place, camera, across, over) {
-  camera.matrixWorld.extractBasis(right, up, back);
-  const depth = Math.max(1, -back.dot(toPlace.copy(place).sub(camera.position)));
-  const dot = (2 * depth * Math.tan((camera.fov * Math.PI) / 360)) / window.innerHeight;
-  return place.addScaledVector(right, across * dot).addScaledVector(up, over * dot);
-}
 
 export function buildTesting(stage) {
   const { palette, tones, light, listing } = stage;
@@ -52,11 +43,12 @@ export function buildTesting(stage) {
   // On the page after the one that the line is fitted by, from its foot up.
   const taped = new THREE.Matrix4().setPosition(0.4, -PAGE_H / 2, 0.35);
 
-  const label = labeller(inner, palette, tones);
-  const predicted = label(`Predicted ${(START + SLOPE * place).toFixed(2)}`, "by the line", true);
-  predicted.userData.names.copy(row.at(9.5, HELD, START + SLOPE * 9.5 - 0.4));
-  const actual = label(`Actual ${count}`, "half a slip more", true);
-  actual.userData.names.copy(row.at(8.75, SLIP.d / 2, count));
+  const sheetEdge = new THREE.Vector3();
+  const say = says(3, inner, palette, tones, [
+    [0, `Predicted ${(START + SLOPE * place).toFixed(2)}`, "by the line", row.at(9.5, HELD, START + SLOPE * 9.5 - 0.4)],
+    [UNCOVERED[1], `Actual ${count}`, "half a slip more", row.at(8.75, SLIP.d / 2, count)],
+    [PRINTED, "Its print-out", "word for word", sheetEdge]
+  ]);
 
   const viewOf = ({ s, aside, ...how }) => stage.frame(3, { s: own.s + s, aside: own.aside + aside, turn: -90, ...how });
   const lamp = { at: row.at(11.5, 58).setY(70), pool: row.at(9.5, 16), reach: 62 };
@@ -64,7 +56,11 @@ export function buildTesting(stage) {
     inner,
     faces: own.s,
     hold: HOLD,
-    seen: (p) => mixed(mixed(viewOf(NEAR), viewOf(CLOSE), ease(share(LEAN_IN, p))), viewOf(REST), ease(share(STEP_BACK, p))),
+    seen: (p) => mixed(
+      mixed(viewOf(NEAR), viewOf(CLOSE), drifting(LEAN_IN, [0, STEP_BACK[0]], 0.3, p)),
+      viewOf(REST),
+      drifting(STEP_BACK, [STEP_BACK[0], HOLD], 0.1, p)
+    ),
     lamp: () => lamp,
     update(time, p, past, camera) {
       const here = past >= 0;
@@ -83,13 +79,8 @@ export function buildTesting(stage) {
       sheet.feed(share(PRINTS, p), 53);
       sheet.group.visible = here;
 
-      // Both are over the stack's top and at one height. The one for the line starts further out, clear of the sleeve, and comes nearer as the
-      // reader does, or it would run out of the window.
-      const out = lerp(70, -14, ease(share(LEAN_IN, p)));
-      predicted.position.copy(asSeen(row.at(9.55, HELD, count), camera, out, 92));
-      predicted.show(here && during([0.02, STEP_BACK[0]], p));
-      actual.position.copy(asSeen(row.at(8.75, HELD, count), camera, -26, 92));
-      actual.show(here && p > UNCOVERED[1]);
+      sheetEdge.copy(sheet.edge).applyMatrix4(sheet.group.matrix);
+      say(p, here, time, camera);
     }
   });
 }

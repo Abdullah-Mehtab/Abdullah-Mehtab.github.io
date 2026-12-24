@@ -11,7 +11,7 @@ import { SQUARE } from "./sheets.js";
 export const GROWN = 1.8;
 const APART = 3.6;
 // Where they hang once they are off, and how high they hang where they are read.
-export const OFF = { s: 28, aside: 21, up: 33 };
+const OFF = { s: 28, aside: 21, up: 33 };
 const READ_AT = 24;
 
 const UP = new THREE.Vector3(0, 1, 0);

@@ -5,6 +5,7 @@
 // as bright, which suits a machine and leaves nothing of a page that has to be read.
 import { LIGHT_FROM, THREE, addToShader, nameplate, painted } from "../kit.js";
 import { hex } from "../materials.js";
+import { oneAtATime } from "../names.js";
 
 export const MONO = "'IBM Plex Mono', Consolas, monospace";
 
@@ -135,16 +136,17 @@ export function shadowUnder(palette, wide = 27) {
 
 // --- words ---
 
-// Labels on tags of note paper, because what stands behind them is full of words already. `names` gives a tag the thin line to a part.
-export function labeller(group, palette, tones) {
-  return (words, sub, names = false) => {
+// What an act says, one name at a time. They are on tags of note paper, because what stands behind them is full of words already. What it is
+// handed is in names.js.
+export function says(act, group, palette, tones, names) {
+  const tag = (words, sub) => {
     const plate = nameplate(words, sub, palette.accents[0], palette.deep, 40, true);
     Object.assign(plate.userData, { primary: true, tag: { paper: hex(tones.note), ink: hex(tones.onNote) } });
-    if (names) plate.userData.names = new THREE.Vector3();
     plate.show = (shown) => { plate.material.opacity = shown ? 1 : 0; };
     group.add(plate);
     return plate;
   };
+  return oneAtATime(tag, names, { act, colour: palette.accents[act] });
 }
 
 // --- shapes ---

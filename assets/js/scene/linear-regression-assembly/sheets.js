@@ -102,6 +102,8 @@ export function dataStrip(palette, tones, light) {
   whole.add(slot, group);
   return {
     group: whole,
+    // A place on its right edge, on the way to its upper end, in its own measures.
+    edge: new THREE.Vector3(STRIP.w / 2, STRIP.h * 0.72, 0.3),
     // Lets it down through the slot, `k` of the way, once the tape has let go. The slot closes behind the last of it.
     takeIn(k) {
       hang(STRIP.h * (1 - k), 1 - clamp01(k * 12));
@@ -160,14 +162,17 @@ export function printOut(palette, tones, light) {
     bits: [{ across: -0.36 * SHEET.w, down: 0, turn: 0.06 }, { across: 0.36 * SHEET.w, down: 0, turn: -0.05 }],
     shadow: { past: [4, 3], at: [-0.6, -0.6], strength: palette.lightRoom ? 0.28 : 0.6, dots: [256, 256], box: [0.06, 0.03, 0.88, 0.9], soft: 8 }
   });
+  // The middle of its upper edge, in its own measures.
+  const edge = new THREE.Vector3(0, 0, 0.3);
   return {
-    group,
+    group, edge,
     // It comes up from the foot of the page as a printer feeds paper, a line at a time, until its top edge is `top` from the ground, and is
     // taped there. `k` is how much of the way it has come. The edge of the paper is out before anything is printed.
     feed(k, top) {
       const lines = k * OUTPUT.length;
       const whole = Math.min(Math.floor(lines), OUTPUT.length);
-      hang(lerp(PRINT.head, top, (whole + ease(clamp01((lines - whole) * 1.7))) / OUTPUT.length), clamp01((k - 0.97) / 0.03));
+      edge.y = lerp(PRINT.head, top, (whole + ease(clamp01((lines - whole) * 1.7))) / OUTPUT.length);
+      hang(edge.y, clamp01((k - 0.97) / 0.03));
     }
   };
 }

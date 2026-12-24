@@ -34,9 +34,18 @@ body.film [data-frame="coda"] > .goodbye {
   margin: 0 0 var(--s5);
 }
 
-/* Three of the acts show more steps than the shared 240vh leaves time to read. */
+/* The names in the scene stand at the top of the picture, which the shared layout shades, by a different amount in each act: at the 0.74 it has
+   for act four their note paper went as grey as the ground. The amount of act three, in all four. The two light themes keep their own. */
+body.film[data-scene] {
+  --film-vignette: 0.34;
+}
+
+/* An act is as tall as what happens in it takes: each of its names stays for four fifths of the window's height, which is eight turns of a wheel
+   in a window 985px tall and a little over three seconds when the film plays, and what is left is the ride to the next act, as long as it was
+   made (owner, 2026-12-24: at the heights they had, a reader who scrolls found it "feels too quick"). */
 @media (min-width: 901px) and (min-height: 641px) and (prefers-reduced-motion: no-preference) {
-  body.film #reading { height: 380vh; }
-  body.film #fitting { height: 340vh; }
-  body.film #testing { height: 330vh; }
+  body.film #overview { height: 435vh; }
+  body.film #reading { height: 545vh; }
+  body.film #fitting { height: 377vh; }
+  body.film #testing { height: 445vh; }
 }
