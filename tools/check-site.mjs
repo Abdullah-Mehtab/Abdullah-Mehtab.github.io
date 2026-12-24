@@ -3825,13 +3825,10 @@ async function checkFilmLabelContrast(baseUrl) {
           failures.push(`${route}${themeName} did not publish its scene through ?scene-debug, so its labels could not be read against the room.`);
           continue;
         }
-        const bands = await page.evaluate(() => {
-          document.documentElement.style.scrollBehavior = 'auto';
-          return [...document.querySelectorAll('main > .act')].map((act) => ({
-            top: Math.round(act.getBoundingClientRect().top + window.scrollY),
-            span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
-          }));
-        });
+        const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act) => ({
+          top: Math.round(act.getBoundingClientRect().top + window.scrollY),
+          span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
+        })));
         let measured = 0;
         const low = [];
         for (let a = 0; a < bands.length; a++) {
@@ -3956,7 +3953,18 @@ async function checkFilmLabelContrast(baseUrl) {
 // with different arithmetic, a segment against each other node's box, so it is not the engine
 // checking itself: for each drawn plate that hangs from a node, does a solid body of another
 // node lie between the camera and the middle of that node.
+//
+// A label that hangs from no part of its own says what it names with the end of its line. Since 2026-12-24 that is every name of three of the
+// films, and this looked at none of them. So the way from the reader's eye to the end of such a line is followed through the bodies themselves,
+// and the first one met has to be what the line ends on. Where a line ends in the middle of a thing, as on the Expression Parser's crates, that
+// is 4.2 units before its end at most; a wagon that stands in front of another is 12 or more. Asked further into an act too, because names stay up
+// for as long as an act is read.
+//
+// Two of Cyber Sentinel's lines go to a part that is covered, as it is on the real board: the chip is under the cooler and the pins behind it.
 const OWN_NODE_DEPTHS = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+const LINE_END_DEPTHS = [...OWN_NODE_DEPTHS, 0.7, 0.8, 0.9];
+const LINE_END_BEHIND = 6; // units
+const LINE_ENDS_COVERED = { '/chapters/cyber-sentinel.html': ['BCM2712', '2x20 GPIO'] };
 
 async function checkFilmPlatesOnOwnNode(baseUrl) {
   const routes = await filmRoutes();
@@ -3977,20 +3985,19 @@ async function checkFilmPlatesOnOwnNode(baseUrl) {
         failures.push(`${route} did not publish its scene through ?scene-debug, so where its labels sit could not be checked.`);
         continue;
       }
-      const bands = await page.evaluate(() => {
-        document.documentElement.style.scrollBehavior = 'auto';
-        return [...document.querySelectorAll('main > .act')].map((act) => ({
-          top: Math.round(act.getBoundingClientRect().top + window.scrollY),
-          span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
-        }));
-      });
+      const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act) => ({
+        top: Math.round(act.getBoundingClientRect().top + window.scrollY),
+        span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
+      })));
       let measured = 0;
       const misplaced = [];
+      const covered = [];
       for (let a = 0; a < bands.length; a++) {
-        for (const depth of OWN_NODE_DEPTHS) {
+        for (const depth of LINE_END_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(bands[a].top + bands[a].span * depth));
           await settleFrozenFilm(page);
-          const found = await page.evaluate((index) => {
+          const found = await page.evaluate(async (index, onlyLines, behind) => {
+            const { Raycaster } = await import('/assets/vendor/three/three.module.min.js');
             const film = window.chapterFilm;
             const group = film.stations[index].group;
             const camera = film.camera;
@@ -4021,6 +4028,14 @@ async function checkFilmPlatesOnOwnNode(baseUrl) {
               }
               solids.push({ node: top, lo, hi });
             });
+            // And everything a line could go through, out of the whole scene: a film whose acts share one place has most of it outside its sets.
+            const bodies = [];
+            film.scene.traverseVisible((n) => {
+              if (!n.isMesh) return;
+              for (let p = n; p; p = p.parent) if (p.userData.ambient || p.userData.caption || p.userData.connective) return;
+              const m = Array.isArray(n.material) ? n.material[0] : n.material;
+              if (m && !(m.transparent && m.opacity < 0.5)) bodies.push(n);
+            });
             // Does the segment from a to b pass through the box, short of b.
             const crosses = (a, b, lo, hi) => {
               let t0 = 0;
@@ -4041,35 +4056,53 @@ async function checkFilmPlatesOnOwnNode(baseUrl) {
               }
               return true;
             };
-            const out = { plates: 0, wrong: [] };
+            const out = { plates: 0, wrong: [], covered: [] };
             group.traverse((n) => {
               if (!n.userData || !n.userData.caption || !n.material) return;
-              if (!n.parent || n.parent === group) return;
+              if (!n.parent) return;
               if (n.material.opacity < 0.75) return;
               // Only a plate a reader can see. Past a node the camera has flown by, its plate is
               // behind the lens, and a plate nobody sees cannot sit on the wrong object.
               const seen = new V().setFromMatrixPosition(n.matrixWorld).project(camera);
               if (seen.z > 1 || Math.abs(seen.x) > 1 || Math.abs(seen.y) > 1) return;
-              out.plates++;
               const anchor = n.parent;
-              const middle = new V().setFromMatrixPosition(anchor.matrixWorld);
               const own = (s) => {
                 for (let p = s.node; p; p = p.parent) if (p === anchor) return true;
                 for (let p = anchor; p; p = p.parent) if (p === s.node) return true;
                 return false;
               };
+              // From the set as a whole, and not from one part of it.
+              if (anchor === group || solids.every(own)) {
+                const { names } = n.userData;
+                if (!names || names.distanceTo(n.position) < 1e-3) return;
+                out.plates++;
+                const way = anchor.localToWorld(names.clone()).sub(eye);
+                const far = way.length();
+                const [met] = new Raycaster(eye, way.normalize(), 0.1, far).intersectObjects(bodies, false);
+                if (met && far - met.distance > behind) out.covered.push(n.userData.caption);
+                return;
+              }
+              if (onlyLines) return;
+              out.plates++;
+              const middle = new V().setFromMatrixPosition(anchor.matrixWorld);
               const blocker = solids.find((s) => !own(s) && crosses(eye, middle, s.lo, s.hi));
               if (blocker) out.wrong.push(n.userData.caption);
             });
             return out;
-          }, a);
+          }, a, !OWN_NODE_DEPTHS.includes(depth), LINE_END_BEHIND);
           measured += found.plates;
           for (const name of found.wrong) misplaced.push(`"${name}" in act ${a + 1} at ${Math.round(depth * 100)}%`);
+          for (const name of found.covered) if (!LINE_ENDS_COVERED[route]?.includes(name)) covered.push(`"${name}" in act ${a + 1} at ${Math.round(depth * 100)}%`);
         }
       }
       if (measured === 0) {
-        failures.push(`${route} drew no label hanging from a node of its own at any sampled depth, so the check that labels sit on their own node measured nothing.`);
+        failures.push(`${route} drew no label hanging from a node of its own and none with a line at any sampled depth, so the check that labels sit on their own node measured nothing.`);
         continue;
+      }
+      if (covered.length) {
+        failures.push(
+          `${route} draws a label's line to something a reader cannot see, because another part stands in front of it: ${covered.slice(0, 6).join('; ')}. End the line on the side of the thing that is in the picture.`
+        );
       }
       if (misplaced.length) {
         failures.push(
@@ -4118,13 +4151,10 @@ async function checkFilmHoldsNamed(baseUrl) {
         failures.push(`${route} did not publish its scene through ?scene-debug, so whether its acts carry names could not be checked.`);
         continue;
       }
-      const bands = await page.evaluate(() => {
-        document.documentElement.style.scrollBehavior = 'auto';
-        return [...document.querySelectorAll('main > .act')].map((act) => ({
-          top: Math.round(act.getBoundingClientRect().top + window.scrollY),
-          span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
-        }));
-      });
+      const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act) => ({
+        top: Math.round(act.getBoundingClientRect().top + window.scrollY),
+        span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
+      })));
       const unnamed = [];
       const strangers = [];
       for (let a = 0; a < bands.length; a++) {
@@ -4266,7 +4296,6 @@ async function checkFilmActColour(baseUrl) {
     for (const route of routes) {
       await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true });
       await page.evaluate(() => new Promise((done) => setTimeout(done, 1800)));
-      await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
       const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act, i) => ({
         act: i + 1,
         top: Math.round(act.getBoundingClientRect().top + window.scrollY),
@@ -4831,94 +4860,201 @@ async function checkFilmAutoplay(baseUrl) {
   }
 }
 
-// Playing, the film stops at each act for as long as the act's words take to read.
+// Playing, a film never stands still, and everything in it is there for long enough to be read.
 //
-// At a constant 240px a second an act was on screen for about nine seconds, and act two has
-// nineteen seconds of reading in it at the 238 words a minute adults read. The owner chose on
-// 2026-10-05 to keep the travel speed and stop at each act's top for its word count divided by
-// four seconds. Measured on one act rather than the whole chapter, which would take two minutes
-// of real time: play is pressed two seconds short of act two, and every frame's scroll position
-// is recorded through the arrival, the stop and two seconds of travel after it.
+// It used to hold at each act for as long as the act's words take to read, and this check held it to that: up to 25 seconds in which the page
+// did not move. The owner, 2026-12-24: "the autoplay gets extremely slow BETWEEN ACTS to a point it seems like its not even playing", and of
+// the names in the scenes, for a reader who scrolls: "it feels too quick". Since then a film does not hold, and the time to read is in how tall
+// its acts are, where a reader who scrolls has it too. Every film is played from its first act to the end of its last, and five things asked:
 //
-// The hold may be up to a second long, for frame timing, and not short at all beyond half a
-// second: a stop shorter than the reading time is the fault this exists to catch. The travel on
-// either side has to stay near the speed the owner chose, so a stop cannot be bought by slowing
-// the whole film down.
-const PLAY_HOLD_EARLY = 0.5;
-const PLAY_HOLD_LATE = 1;
-const PLAY_TRAVEL = [200, 280];
+//   pace     no second of it goes slower or faster than PLAY_TRAVEL
+//   picture  something in it is always moving: it is looked at twice a second, and PLAY_STILL.looks times in a row with less than
+//            PLAY_STILL.share of it changed is a film that seems to have stopped. The page went on, and in the second act of Linear Regression the
+//            picture stood for two seconds while a name was being read
+//   words    an act's words stand still for PLAY_READ of the time it takes to read them all
+//   names    a name in the scene, once it is up, stays for PLAY_NAME_LEAST of the window's height: over three seconds, about eight turns of a wheel
+//   spot     a film's names come one at a time and at one spot of the window, and while an act is read there is always one
+//
+// The picture is drawn at a quarter of its size, which is enough to see that it moves and costs a sixteenth.
+//
+// NAMED_IN_PLACE has the acts whose names may stand on the things they name instead, by the owner's leave that day: all of Cyber Sentinel's, which
+// stay on its machines for as long as those are in the picture, and the sums of the Expression Parser's second act, which come in pairs, one
+// beside each of its two trains, because the one is only wrong because of the other. The other four are asked of those too.
+const PLAY_TRAVEL = [200, 280]; // px a second, in a window 900px tall
+const PLAY_STILL = { looks: 2, share: 0.003, change: 10 }; // the change is how much of 255 a dot has to change to count
+const PLAY_DRAWN = 0.25; // of its size
 const PLAY_WORDS_PER_SECOND = 4;
+const PLAY_READ = 0.6;
+const PLAY_READ_SLACK = 0.1; // seconds
+const PLAY_NAME_LEAST = 0.78; // of the window's height
+const PLAY_SPOT_MOVED = 4; // px
+const PLAY_UNNAMED_MOST = 0.1; // of the window's height: the scene glides after the scroll, and is this far behind it when an act begins
+const PLAY_EVERY = 3; // frames, of the sixty in a second
+const NAMED_IN_PLACE = {
+  '/chapters/cyber-sentinel.html': { 1: 'any', 2: 'any', 3: 'any', 4: 'any' },
+  '/chapters/expression-parser.html': { 2: 'pairs' }
+};
 
-async function checkFilmPlayPauses(baseUrl) {
+// Runs in the page, under a held clock. Plays on for a second, and says for one frame in PLAY_EVERY where the page is, where the words of each act
+// are in the window, and which names are in the picture, each with where it stands in the window. At each half of the second also how much of the
+// picture has `changed` since the last time, as a share of it.
+function readWhilePlaying(every, change) {
+  const { camera, stations } = window.chapterFilm;
+  const pins = [...document.querySelectorAll('main > .act')].map((act) => act.querySelector('.act-pin'));
+  const canvas = document.getElementById('chapter-scene');
+  window.lookedAt ??= { pen: new OffscreenCanvas(canvas.width, canvas.height).getContext('2d', { willReadFrequently: true }), dots: null };
+  const spot = camera.position.clone();
+  const read = [];
+  for (let frame = every; frame <= 60; frame += every) {
+    const look = frame % 30 === 0;
+    window.heldClock.run(every, look);
+    let changed = null;
+    if (look) {
+      const { pen, dots: before } = window.lookedAt;
+      pen.drawImage(canvas, 0, 0);
+      const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
+      if (before) {
+        changed = 0;
+        for (let i = 0; i < data.length; i += 4) if ([0, 1, 2].some((c) => Math.abs(data[i + c] - before[i + c]) > change)) changed += 4 / data.length;
+      }
+      window.lookedAt.dots = data;
+    }
+    camera.updateMatrixWorld();
+    const names = [];
+    stations.forEach(({ group }, i) => group.traverseVisible((node) => {
+      const { caption, sub, swarm, transient } = node.userData;
+      if (!caption || swarm || transient || !(node.material.opacity >= 0.5)) return;
+      spot.setFromMatrixPosition(node.matrixWorld).project(camera);
+      if (spot.z > 1 || Math.abs(spot.x) > 1 || Math.abs(spot.y) > 1) return;
+      names.push({ act: i + 1, words: sub ? caption + ', ' + sub : caption, x: ((spot.x + 1) * innerWidth) / 2, y: ((1 - spot.y) * innerHeight) / 2 });
+    }));
+    read.push({ at: window.scrollY, words: pins.map((pin) => pin.getBoundingClientRect().top), names, changed });
+  }
+  return { read, playing: document.body.classList.contains('is-playing') };
+}
+
+async function checkFilmPlaysThrough(baseUrl) {
   const routes = await filmRoutes();
   if (routes.length === 0) {
-    failures.push('The play pause check found no page carrying the film body class, so it measured nothing.');
+    failures.push('The check of what a film shows while it plays found no page carrying the film body class, so it measured nothing.');
     return;
   }
 
+  const tall = 900;
+  const second = 60 / PLAY_EVERY;
   const browser = await launchTestBrowser('scene');
   try {
-    const page = await browser.newPage();
-    await page.setCacheEnabled(false);
-    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
     for (const route of routes) {
-      await openPage(page, `${baseUrl}${route}`, { autoplay: true });
-      await page.evaluate(() => new Promise((done) => setTimeout(done, 1500)));
-      const act = await page.evaluate(() => {
-        const second = document.querySelectorAll('main > .act')[1];
-        if (!second || !document.querySelector('.film-play')) return null;
-        return {
-          top: Math.round(second.getBoundingClientRect().top + window.scrollY),
-          words: second.innerText.split(/\s+/).filter(Boolean).length
-        };
-      });
-      if (!act) {
-        failures.push(`${route} has no play control or no second act, so the play pause check measured nothing.`);
+      // A page for each: the clock is held by a script that would run twice in a page that opens a second film.
+      const page = await browser.newPage();
+      await page.setCacheEnabled(false);
+      await page.setViewport({ width: 1440, height: tall, deviceScaleFactor: PLAY_DRAWN });
+      await openPage(page, `${baseUrl}${route}?scene-debug`, { scene: true, heldClock: true });
+      if (!await page.evaluate(() => Boolean(window.chapterFilm && document.querySelector('.film-play')))) {
+        failures.push(`${route} has no play control or did not publish its scene through ?scene-debug, so what it shows while it plays was not measured.`);
         continue;
       }
-      const expected = act.words / PLAY_WORDS_PER_SECOND;
-      await page.evaluate((to) => {
-        document.documentElement.style.scrollBehavior = 'auto';
-        window.scrollTo(0, to);
-        document.documentElement.style.scrollBehavior = '';
-      }, act.top - 480);
-      await page.evaluate(() => new Promise((done) => setTimeout(done, 700)));
-      const samples = await page.evaluate((seconds) => new Promise((done) => {
-        const out = [];
-        const start = performance.now();
+      const acts = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act) => ({
+        top: act.getBoundingClientRect().top + window.scrollY,
+        words: act.innerText.split(/\s+/).filter(Boolean).length
+      })));
+      const rides = await filmRides(page);
+      const end = await page.evaluate(() => {
+        window.heldClock.run(60, false);
         document.querySelector('.film-play').click();
-        const tick = (now) => {
-          out.push([(now - start) / 1000, window.scrollY]);
-          if (now - start < seconds * 1000) requestAnimationFrame(tick);
-          else done(out);
-        };
-        requestAnimationFrame(tick);
-      }), 2 + expected + PLAY_HOLD_LATE + 2.5);
-      await page.evaluate(() => { const el = document.querySelector('.film-play'); if (el && el.textContent.trim() === 'Stop') el.click(); });
+        return Math.floor([...document.querySelectorAll('main > .act')].at(-1).getBoundingClientRect().bottom + window.scrollY - window.innerHeight);
+      });
 
-      const arrived = samples.findIndex(([, y]) => Math.abs(y - act.top) <= 2);
-      if (arrived < 0) {
-        failures.push(`${route} play control never brought act two's top to the top of the screen, so it never stopped there to be read.`);
+      // A second at a time, with the page told in between where it has got to: its words arrive by an observer, and names keep clear of them.
+      const played = [];
+      for (let playing = true; playing && played.length < (end / PLAY_TRAVEL[0] + 5) * second;) {
+        const part = await page.evaluate(readWhilePlaying, PLAY_EVERY, PLAY_STILL.change);
+        played.push(...part.read);
+        playing = part.playing;
+        await page.evaluate(() => window.heldClock.settle());
+      }
+      const ended = played.findIndex(({ at }) => at >= end - 1);
+      if (ended >= 0) played.length = ended + 1;
+      const actAt = (at) => acts.filter(({ top }) => top <= at + 1).length || 1;
+
+      const paces = played.slice(second).map(({ at }, i) => ({ px: Math.round(at - played[i].at), act: actAt(played[i].at) }));
+      const slowest = paces.reduce((a, b) => (b.px < a.px ? b : a));
+      const fastest = paces.reduce((a, b) => (b.px > a.px ? b : a));
+      if (slowest.px < PLAY_TRAVEL[0] || fastest.px > PLAY_TRAVEL[1]) {
+        failures.push(`${route} does not play at one pace: ${slowest.px}px a second at its slowest, in act ${slowest.act}, and ${fastest.px}px a second, in act ${fastest.act}, at its fastest, outside ${PLAY_TRAVEL[0]} to ${PLAY_TRAVEL[1]}. A film that slows down reads as one that has stopped playing: see PLAY_SPEED in assets/js/film.js.`);
+      }
+      if (ended < 0) {
+        failures.push(`${route} does not play to the end of its last act: in the time that takes at ${PLAY_TRAVEL[0]}px a second it got to ${Math.round(played.at(-1).at)}px of ${end}px. See stepPlay in assets/js/film.js.`);
         continue;
       }
-      const left = samples.findIndex(([, y], i) => i > arrived && y > act.top + 2);
-      const held = (left < 0 ? samples[samples.length - 1][0] : samples[left][0]) - samples[arrived][0];
-      const speed = (from, to) => (samples[to][1] - samples[from][1]) / Math.max(0.001, samples[to][0] - samples[from][0]);
-      const before = arrived > 0 ? speed(0, arrived) : null;
-      const afterEnd = left < 0 ? -1 : samples.findIndex(([t]) => t >= samples[left][0] + 2);
-      const after = left < 0 || afterEnd < 0 ? null : speed(left, afterEnd);
-      if (held < expected - PLAY_HOLD_EARLY) {
-        failures.push(`${route} play control stops at act two for ${held.toFixed(1)}s, against ${expected.toFixed(1)}s for its ${act.words} words at ${PLAY_WORDS_PER_SECOND} a second. The film leaves before the reader has read the act. See readingStops in film.js.`);
-      } else if (held > expected + PLAY_HOLD_LATE) {
-        failures.push(`${route} play control stays at act two for ${held.toFixed(1)}s, against ${expected.toFixed(1)}s for its ${act.words} words. A film that does not start again reads as a control that stopped working.`);
+
+      const looks = played.filter(({ changed }) => changed !== null);
+      const stood = looks.map((_, i) => looks.slice(i, i + PLAY_STILL.looks))
+        .find((row) => row.length === PLAY_STILL.looks && row.every(({ changed }) => changed < PLAY_STILL.share));
+      if (looks.length < 20) failures.push(`${route} was looked at ${looks.length} times while it played, so whether its picture moves was not measured.`);
+      if (stood) {
+        failures.push(`${route} shows a picture that stands still while the film plays: ${PLAY_STILL.looks} times in a row, half a second apart, no more than ${(Math.max(...stood.map(({ changed }) => changed)) * 100).toFixed(2)}% of it changed, from ${Math.round(stood[0].at)}px down the page, in act ${actAt(stood[0].at)}, floor ${PLAY_STILL.share * 100}%. Let the camera drift while it waits.`);
       }
-      for (const [name, value] of [['into act two', before], ['out of act two', after]]) {
-        if (value === null) {
-          failures.push(`${route} play control's travel ${name} could not be measured, so the play pause check could not tell a stop from a slower film.`);
-        } else if (value < PLAY_TRAVEL[0] || value > PLAY_TRAVEL[1]) {
-          failures.push(`${route} play control travels ${name} at ${Math.round(value)}px a second, outside ${PLAY_TRAVEL[0]} to ${PLAY_TRAVEL[1]}. The stops give reading time; the travel between them stays at the speed the owner chose.`);
+
+      const unread = acts.map(({ words }, i) => {
+        const still = played.filter((now, n) => n > 0 && Math.abs(now.words[i] - played[n - 1].words[i]) < 0.5 && Math.abs(now.words[i]) < tall).length / second;
+        return { act: i + 1, words, still, takes: words / PLAY_WORDS_PER_SECOND };
+      }).filter(({ still, takes }) => still < takes * PLAY_READ - PLAY_READ_SLACK);
+      if (unread.length) {
+        failures.push(`${route} plays past words before a reader can take them in: ${unread.map(({ act, words, still, takes }) => `act ${act}'s ${words} words stand still for ${still.toFixed(1)}s of the ${takes.toFixed(1)}s it takes to read them`).join('; ')}, floor ${PLAY_READ * 100}%. Make the act taller, in the film's own stylesheet.`);
+      }
+
+      const named = NAMED_IN_PLACE[route] ?? {};
+      const up = new Map();
+      const brief = [];
+      const goes = ({ words, act, first, last }) => {
+        if (last - first < PLAY_NAME_LEAST * tall) brief.push(`"${words}" in act ${act} after ${Math.round(last - first)}px`);
+      };
+      const crowded = new Set();
+      const moved = new Set();
+      let spot = null;
+      const unnamed = acts.map(() => ({ from: null, most: 0 }));
+      for (const { at, names } of played) {
+        const there = new Set(names.map(({ act, words }) => `${act} ${words}`));
+        for (const [key, name] of up) if (!there.has(key)) { goes(name); up.delete(key); }
+        for (const { act, words } of names) {
+          const key = `${act} ${words}`;
+          if (!up.has(key)) up.set(key, { act, words, first: at });
+          up.get(key).last = at;
         }
+
+        const asked = names.filter(({ act }) => named[act] !== 'any');
+        const pair = asked.length === 2 && asked.every(({ act }) => named[act] === 'pairs');
+        if (asked.length > 1 && !pair) crowded.add(asked.map(({ words }) => `"${words}"`).join(' with '));
+        if (asked.length === 1) {
+          const [{ words, x, y }] = asked;
+          spot ??= { words, x, y };
+          const off = Math.hypot(x - spot.x, y - spot.y);
+          if (off > PLAY_SPOT_MOVED) moved.add(`"${words}" stands ${Math.round(off)}px from where "${spot.words}" does`);
+        }
+
+        const act = actAt(at);
+        const gap = unnamed[act - 1];
+        const read = named[act] !== 'any' && at >= acts[act - 1].top && at <= (rides[act - 1]?.from ?? end);
+        if (!read || asked.length) gap.from = null;
+        else gap.most = Math.max(gap.most, at - (gap.from ??= at));
       }
+      for (const name of up.values()) goes(name);
+      if (up.size === 0) failures.push(`${route} has no name in the picture at the end of its last act, so how long its names stay cannot have been measured rightly.`);
+      if (brief.length) {
+        failures.push(`${route} takes names away before a reader has had them: ${brief.slice(0, 6).join('; ')}, floor ${Math.round(PLAY_NAME_LEAST * tall)}px. Start the next name of that act later, or make the act taller.`);
+      }
+      if (crowded.size) {
+        failures.push(`${route} has several names in the picture at once: ${[...crowded].slice(0, 4).join('; ')}. A reader who goes by looks at one: see oneAtATime in assets/js/scene/names.js.`);
+      }
+      if (moved.size) {
+        failures.push(`${route} does not keep its names at one spot of the window: ${[...moved].slice(0, 4).join('; ')}. See say in assets/js/scene/names.js.`);
+      }
+      const bare = unnamed.map(({ most }, i) => ({ act: i + 1, most })).filter(({ most }) => most > PLAY_UNNAMED_MOST * tall);
+      if (bare.length) {
+        failures.push(`${route} names nothing for a while in the middle of an act: ${bare.map(({ act, most }) => `${Math.round(most)}px of act ${act}`).join('; ')}, ceiling ${PLAY_UNNAMED_MOST * tall}px. Let each name stay until the next one takes over.`);
+      }
+      await page.close();
     }
   } finally {
     await browser.close();
@@ -5109,18 +5245,22 @@ function refusedRequests(page) {
 // pixels two pictures of a settled page differ by. At 3 frames it did not: a fifth of the places were still being drawn, by up
 // to 107,841 pixels, because labels are placed and the scene is faded behind the copy over a few frames after the camera lands.
 //
-// So not a smaller fixed number either. The scene is watched: its camera, every part's visibility and strength, every label's
-// slot and place. The wait ends when none of that has changed for FROZEN_SETTLE.steady frames in a row and at least
-// FROZEN_SETTLE.least frames have passed, and never later than FROZEN_SETTLE.most, which is what every check waited before.
+// So not a smaller fixed number either. The page is watched: how far it is scrolled, its camera, every part's visibility and strength,
+// every label's slot and place. The wait ends when none of that has changed for FROZEN_SETTLE.steady frames in a row and at least
+// FROZEN_SETTLE.least frames have passed.
+//
+// A film still changing after FROZEN_SETTLE.most frames is not at the place it was asked for, so nothing read from it counts and the
+// check stops. On 2026-12-24 a wait that ran out in silence had left the page 30 to 60px short of that place and still scrolling, and
+// checkFilmActsMove took the last of the scroll for something in the act that moves by itself.
 const FROZEN_SETTLE = { least: 12, steady: 6, most: 50 };
 
 async function settleFrozenFilm(page) {
-  await page.evaluate(({ least, steady, most }) => new Promise((done) => {
+  const settled = await page.evaluate(({ least, steady, most }) => new Promise((done) => {
     const film = window.chapterFilm;
     const round = (value) => Math.round(value * 1e4) / 1e4;
     const state = () => {
       if (!film) return '';
-      const out = [...film.camera.matrixWorld.elements.map(round), round(film.camera.fov)];
+      const out = [window.scrollY, ...film.camera.matrixWorld.elements.map(round), round(film.camera.fov)];
       film.scene.traverse((node) => {
         out.push(node.visible ? 1 : 0);
         if (node.material && node.material.opacity !== undefined) out.push(round(node.material.opacity));
@@ -5137,11 +5277,13 @@ async function settleFrozenFilm(page) {
       same = now === last ? same + 1 : 0;
       last = now;
       // With no scene to watch the wait is the full one, as it was.
-      if (frame >= most || (film && frame >= least && same >= steady)) done();
+      if (film && frame >= least && same >= steady) done(true);
+      else if (frame >= most) done(!film);
       else requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   }), FROZEN_SETTLE);
+  if (!settled) throw new Error(`${new URL(page.url()).pathname} was still changing ${FROZEN_SETTLE.most} frames after a jump with its clock held, at ${await page.evaluate(() => Math.round(window.scrollY))}px.`);
 }
 
 // A film page plays itself after ten idle seconds, and a check holding one for a measurement is idle. On a fast machine most
@@ -5160,6 +5302,9 @@ async function openPage(page, url, { scene = false, autoplay = false, heldClock 
   }
   await page.goto(url, { waitUntil: 'load' });
   const loaded = Date.now();
+  // A frozen film is read by jumping from place to place, and the root scrolls smoothly, so each jump would be a scroll the browser
+  // animates for the better part of a second.
+  if (new URL(url).searchParams.has('still')) await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
   try {
     await page.evaluate(() => document.fonts.ready.then(() => true));
     if (!scene) return;
@@ -5858,13 +6003,10 @@ async function checkFilmSetsFaceReader(baseUrl) {
         failures.push(`${route} did not publish its scene through ?scene-debug, so whether its sets face the reader could not be checked.`);
         continue;
       }
-      const bands = await page.evaluate(() => {
-        document.documentElement.style.scrollBehavior = 'auto';
-        return [...document.querySelectorAll('main > .act')].map((act) => ({
-          top: Math.round(act.getBoundingClientRect().top + window.scrollY),
-          span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
-        }));
-      });
+      const bands = await page.evaluate(() => [...document.querySelectorAll('main > .act')].map((act) => ({
+        top: Math.round(act.getBoundingClientRect().top + window.scrollY),
+        span: Number(act.dataset.stationSpan) || Math.round(act.getBoundingClientRect().height)
+      })));
       let measured = 0;
       const turned = [];
       for (let i = 0; i < bands.length; i++) {
@@ -7528,7 +7670,6 @@ async function checkFilmCameraGlides(baseUrl) {
         continue;
       }
       const { tops, end } = await page.evaluate(() => {
-        document.documentElement.style.scrollBehavior = 'auto';
         const boxes = [...document.querySelectorAll('main > .act')].map((act) => act.getBoundingClientRect());
         return { tops: boxes.map((box) => box.top + window.scrollY), end: Math.floor(boxes.at(-1).bottom + window.scrollY - window.innerHeight) };
       });
@@ -7758,10 +7899,7 @@ async function checkFilmContextRecovery(baseUrl) {
         failures.push(`${route} never started its scene, so its context recovery was not measured.`);
         continue;
       }
-      await page.evaluate(() => {
-        document.documentElement.style.scrollBehavior = 'auto';
-        window.scrollTo(0, Math.round(document.documentElement.scrollHeight * 0.18));
-      });
+      await page.evaluate(() => window.scrollTo(0, Math.round(document.documentElement.scrollHeight * 0.18)));
       await frames(90);
       await showOnlyTheCanvas(page);
       const before = await page.screenshot({ encoding: 'base64' });
@@ -8087,8 +8225,11 @@ const CHECKS = [
     fault: { breaks: "half faded labels are drawn", file: "assets/js/scene/engine.js", find: "if (shown > 0 && shown < NAMEPLATE_LEGIBLE) plate.node.material.opacity = 0;", replace: "", says: "with the ground faded out from under the words" } },
   { run: checkFilmLabelContrast, served: true, guarantees: "On every film, in the default theme and Light mode, every solid label reads at 4.5:1 or better at every sampled depth.",
     fault: { breaks: "label words are painted close to the colour of their ground", file: "assets/js/scene/lit.js", find: "g.fillStyle = pale ? \"#0b0f14\" : \"#f2f7fb\";", replace: "g.fillStyle = pale ? \"#c8ccd0\" : \"#3a4048\";", says: "draws labels a reader cannot separate from what is behind them" } },
-  { run: checkFilmPlatesOnOwnNode, served: true, guarantees: "On every film, no visible label is drawn while another solid part stands between the camera and the part it names.",
-    fault: { breaks: "the pipeline is seen from low down, one machine before the next, and the engine is told that none of them is solid", file: "assets/js/scene/cyber-sentinel/03-pipeline.js", find: "dy: 104 - 4 * settle - 6 * enter,", replace: "dy: (group.userData.plateSolids = [], 4),", says: "draws a label while another node stands in front of the one it names" } },
+  { run: checkFilmPlatesOnOwnNode, served: true, guarantees: "On every film, no visible label is drawn while another solid part stands between the camera and the part it names, or the place its line ends at.",
+    fault: [
+      { breaks: "the pipeline is seen from low down, one machine before the next, and the engine is told that none of them is solid", file: "assets/js/scene/cyber-sentinel/03-pipeline.js", find: "dy: 104 - 4 * settle - 6 * enter,", replace: "dy: (group.userData.plateSolids = [], 4),", says: "draws a label while another node stands in front of the one it names" },
+      { breaks: "the line of the Home Lab's first name goes to the desk behind the PC", file: 'assets/js/scene/offensive-security-home-lab/01-desk.js', find: '[0, "Home PC", "runs it all", over(PC.at, 4, PC.high + 0.5)],', replace: '[0, "Home PC", "runs it all", [PC.at[0] + 4, 14, PC.at[2] - 34]],', says: "draws a label's line to something a reader cannot see" }
+    ] },
   { run: checkFilmHoldsNamed, served: true, guarantees: "On every film, each act has at least one solid name label on screen at 30, 40 and 50 percent through, and while its camera is parked no name from another act.",
     fault: { breaks: "every label is hidden", file: "assets/js/scene/engine.js", find: "const NAMEPLATE_LEGIBLE = 0.75;", replace: "const NAMEPLATE_LEGIBLE = 2;", says: "shows a set with no name on it while its act is being read" } },
   { run: checkFilmLabelSteadiness, served: true, guarantees: "On every film, labels do not flicker or jump while the reader holds still for eight seconds in each act.",
@@ -8099,8 +8240,16 @@ const CHECKS = [
     fault: { breaks: "screens fade behind the copy like scenery", file: "assets/js/scene/engine.js", find: "if (node.userData && node.userData.screen && !node.userData.fadesBehindText) return;", replace: "", says: "A screen's content stays whole" } },
   { run: checkFilmPlayControl, served: true, guarantees: "On every film, play scrolls forward, yields to a key press, hides below the last act and looks unlike the video mark.",
     fault: { breaks: 'a key press no longer stops the film playing', file: 'assets/js/film.js', find: '["wheel", "touchstart", "keydown", "pointerdown"]) {', replace: '["wheel", "touchstart", "pointerdown"]) {', says: 'keeps playing after the reader presses a key' } },
-  { run: checkFilmPlayPauses, served: true, guarantees: "On every film, play holds at act two for its reading time and travels at 200 to 280px a second either side.",
-    fault: { breaks: 'play travels at 600px a second', file: 'assets/js/film.js', find: 'const PLAY_SPEED = 240;', replace: 'const PLAY_SPEED = 600;', says: 'px a second, outside' } },
+  { run: checkFilmPlaysThrough, served: true, guarantees: "Every film plays from its first act to the end of its last at one pace, with something in its picture always moving, with time to read its words, and with its names up one at a time, long enough, at one spot of the window.",
+    fault: [
+      { breaks: 'a film crawls at the start of every act', file: 'assets/js/film.js', find: 'playFrom += PLAY_SPEED * window.innerHeight * seconds;', replace: 'playFrom += PLAY_SPEED * window.innerHeight * seconds * (acts.some((act) => Math.abs(act.getBoundingClientRect().top) < 60) ? 0.1 : 1);', says: 'does not play at one pace' },
+      { breaks: "Linear Regression's reader stands still once its ten rows are counted out", file: 'assets/js/scene/linear-regression-assembly/02-reading.js', find: 'const nearer = share([STEP_BACK[0], HOLD], p);', replace: 'const nearer = 0;', says: 'shows a picture that stands still while the film plays' },
+      { breaks: "Linear Regression's last act is no taller than the shared height", file: 'assets/css/film-linear-regression-assembly.css', find: 'body.film #testing { height: 445vh; }', replace: '', says: 'plays past words before a reader can take them in' },
+      { breaks: "one name of the Expression Parser's first act is taken over from in half its time", file: 'assets/js/scene/expression-parser/01-arrival.js', find: 'operator: 0.366,', replace: 'operator: 0.27,', says: 'takes names away before a reader has had them' },
+      { breaks: 'a name stays up when the next one comes', file: 'assets/js/scene/names.js', find: 'plate.show(name === up);', replace: 'plate.show(name === up || (here && p >= name.from));', says: 'has several names in the picture at once' },
+      { breaks: 'each act has a spot of its own for its names', file: 'assets/js/scene/names.js', find: 'const down = top + INSIDE;', replace: 'const down = top + INSIDE + act * 60;', says: 'does not keep its names at one spot' },
+      { breaks: 'a name goes before the next one comes', file: 'assets/js/scene/names.js', find: 'const hurried = fast(time);', replace: 'const hurried = fast(time) || (p * 8) % 1 < 0.4;', says: 'names nothing for a while' }
+    ] },
   { run: checkFilmAutoplay, served: true, guarantees: "Every film's autoplay waits ten idle seconds, stops when the mouse moves, loops, and never runs when Off or under reduced motion.",
     fault: { breaks: 'autoplay starts after three idle seconds', file: 'assets/js/film.js', find: 'const IDLE_MS = 10000;', replace: 'const IDLE_MS = 3000;', says: 'The film must wait' } },
   { run: checkFilmJumpLanding, served: true, guarantees: "On every film, rail jumps and a deep link land each act within 2px of its lock point and name it correctly.",
