@@ -2,6 +2,7 @@
 // ABOUTME: One board turns a slat up for each of its lines; the other is a printed roll that winds up a row at a time.
 import { THREE, assembled, clamp01, ease, nameplate, painted, pasted } from "../kit.js";
 import { hex, readyPicture } from "../materials.js";
+import { oneAtATime } from "../names.js";
 import { MONO, box, clearOfFog, laidOver, shade } from "./yard.js";
 import { wagonTones } from "./wagons.js";
 
@@ -198,16 +199,24 @@ export function rollBoard({ width, row, legs, shown, what, columns, rows }, pale
   return board;
 }
 
-// The labels of one scene, their type `size` high. Each is a name and a quieter line under it, at a place in the yard, or on the wagon it is
-// given as `on`; `names`, where it is given, is the point a thin line runs to from it, and may be moved.
-export function labeller(group, palette, accent, size = 46) {
-  return (words, sub, place, { names, primary = false, on = group } = {}) => {
-    const plate = nameplate(words, sub, accent, palette.deep, size, true);
-    plate.position.copy(place);
+// The labels of one act, each a name and a quieter line under it. `says` has them said one at a time, all in the upper right corner of the
+// picture, which the yards leave free; what it is handed is in names.js. A `label` stays at its `place` in the yard, with a thin line to the point
+// `names`: that is for two things that are only understood side by side.
+export function labeller(act, group, palette) {
+  const accent = palette.accents[act];
+  const label = (words, sub, place, names) => {
+    const plate = nameplate(words, sub, accent, palette.deep, 46, true);
+    plate.userData.primary = !place;
+    if (place) plate.position.copy(place);
     if (names) plate.userData.names = names;
-    plate.userData.primary = primary;
     plate.show = (shown) => { plate.material.opacity = shown ? 1 : 0; };
-    on.add(plate);
+    group.add(plate);
     return plate;
   };
+  return { label, says: (names) => oneAtATime(label, names, { act, colour: accent, corner: true }) };
+}
+// Where a line to a wagon ends: on its roof, `y` up, or on a flat wagon's crate. It goes with the wagon once `follow` is called.
+export function roofsOf(cars, y = 9.9) {
+  const roofs = cars.map(() => new THREE.Vector3());
+  return { roofs, follow: () => cars.forEach(({ node }, i) => roofs[i].copy(node.position).setY(y)) };
 }

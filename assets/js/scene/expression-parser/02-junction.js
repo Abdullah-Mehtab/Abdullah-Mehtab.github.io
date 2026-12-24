@@ -7,7 +7,7 @@
 import { THREE, clamp01, ease, lerp } from "../kit.js";
 import { BESIDE, BEYOND, at, goesBehindWords, lightFrom, over, overlook, railLights, rideBeside, road, semaphore, straight, track, yardGround, yardLamps } from "./yard.js";
 import { SHOWS, TOKENS, crateColour, depart, seat, shadowsUnder, sinks, standing, wagons } from "./wagons.js";
-import { labeller, slatBoard } from "./signs.js";
+import { labeller, roofsOf, slatBoard } from "./signs.js";
 
 // This yard's stretch of the line, along it from the yard's middle, and the road beside it.
 const FROM = -118;
@@ -25,14 +25,15 @@ const END_MARK = -78;
 // this far off, and stops as theirs does.
 const BACKS_IN = { from: 88, since: -0.16 };
 
-// The shares of the act at which each thing happens. A reader takes in the values, the first sum on both roads, the second, then the two
-// readings by name, and then the rule.
-const VALUES = [0.03, 0.09];
-const FIRST = [0.14, 0.18];
-const SECOND = [0.24, 0.28];
-const NAMED = 0.34;
-const RULE = [0.38, 0.47];
-const CLOSED = [0.45, 0.52];
+// The share of the act that the reader stays for, and the shares at which each thing happens. A reader takes in the values, the first sum on
+// both roads, the second, then the two readings by name, and then the rule.
+const HOLD = 0.792;
+const VALUES = [0.019, 0.058];
+const FIRST = [0.15, 0.181];
+const SECOND = [0.308, 0.338];
+const NAMED = 0.475;
+const RULE = [0.529, 0.625];
+const CLOSED = [0.625, 0.673];
 const through = ([from, to], p) => ease(clamp01((p - from) / (to - from)));
 
 export function buildJunction(palette) {
@@ -82,19 +83,18 @@ export function buildJunction(palette) {
   const passing = goesBehindWords(rule.node, ...[...signals, ...front, ...twin].map(({ node }) => node));
 
   // --- the words ---
-  const label = labeller(group, palette, accent);
-  const under = over(-24, -20, 2);
-  const above = over(-4, APART, 20);
-  // A crate's working is named beside it, with a line to the crate that shows it.
-  const sum = (words, sub, car, place, y) => label(words, sub, place, { names: new THREE.Vector3(car.node.position.x, y, car.node.position.z) });
-  const values = label("a = 2, b = 3, c = 4", "the same on both tracks", under);
-  const sums = [
-    [sum("3×4 = 12", "worked out first", front[3], over(-32, -14, 2), 2.6), sum("2+3 = 5", "worked out first", twin[1], over(6, APART, 18.5), 9.8)],
-    [sum("2+12 = 14", "and then the +", front[1], over(-1, -12, 2), 2.6), sum("5×4 = 20", "and then the ×", twin[3], over(-14, APART, 18.5), 9.8)]
-  ];
-  const fourteen = label("2+(3×4) = 14", "the other way", under);
-  const twenty = label("(2+3)×4 = 20", "one way to read it", above);
-  const left = label("2+(3×4) = 14", "the only reading left", under, { primary: true });
+  const { label, says } = labeller(1, group, palette);
+  // The two trains' sums are said together, each beside its own train: the one is only wrong because of the other. A crate's working has a line
+  // to the crate that shows it.
+  const sum = (words, sub, car, place, y) => label(words, sub, place, new THREE.Vector3(car.node.position.x, y, car.node.position.z));
+  const [{ roofs, follow }, { roofs: twinRoofs, follow: followTwin }] = [roofsOf(front, 7.6), roofsOf(twin)];
+  const say = says([
+    [0, "a = 2, b = 3, c = 4", "the same on both tracks", twinRoofs[4]],
+    [FIRST[0] + 0.01, [sum("3×4 = 12", "worked out first", front[3], over(-32, -14, 2), 2.6), sum("2+3 = 5", "worked out first", twin[1], over(6, APART, 18.5), 9.8)]],
+    [SECOND[0] + 0.01, [sum("2+12 = 14", "and then the +", front[1], over(-1, -12, 2), 2.6), sum("5×4 = 20", "and then the ×", twin[3], over(-14, APART, 18.5), 9.8)]],
+    [NAMED, [label("2+(3×4) = 14", "the other way", over(-24, -20, 2)), label("(2+3)×4 = 20", "one way to read it", over(-4, APART, 20))]],
+    [CLOSED[0] + 0.01, "2+(3×4) = 14", "the only reading left", roofs[1]]
+  ]);
 
   const home = crateColour(accent, palette);
   // Nearer as the working goes on, and nearest for the rule that settles it.
@@ -106,7 +106,7 @@ export function buildJunction(palette) {
     group,
     contained: true,
     aimFollow: 0.35,
-    hold: 0.55,
+    hold: HOLD,
     floor: 0,
     ground: yardGround([[-60, -80], [95, 100]], [main, back], palette, 47),
     lamp,
@@ -143,7 +143,7 @@ export function buildJunction(palette) {
         const each = (to - from) / 3;
         rule.turn(i, through([from + i * each * 0.8, from + i * each * 0.8 + each * 1.4], p));
       }
-      signals[1].set(1 - through([CLOSED[0], CLOSED[0] + 0.03], p));
+      signals[1].set(1 - through([CLOSED[0], CLOSED[0] + 0.014], p));
       sunk.value = 0.8 * closed;
       backLamps.burn(1 - closed);
       const open = 1 - clamp01(flown / 0.05);
@@ -172,16 +172,9 @@ export function buildJunction(palette) {
       });
       twinShadows.follow();
 
-      const shown = here && flown < 0.02;
-      const during = (from, to) => shown && p >= from && p < to;
-      values.show(during(VALUES[0], FIRST[0] - 0.01));
-      sums.forEach((pair, i) => {
-        const [from, to] = [[FIRST[0] + 0.02, SECOND[0] - 0.01], [SECOND[0] + 0.02, NAMED - 0.01]][i];
-        pair.forEach((plate) => plate.show(during(from, to)));
-      });
-      fourteen.show(during(NAMED, CLOSED[0]));
-      twenty.show(during(NAMED, CLOSED[0]));
-      left.show(during(CLOSED[0] + 0.01, 2));
+      follow();
+      followTwin();
+      say(p, here && flown < 0.02, t, camera);
     }
   };
   // From above, so the stack comes into the picture ahead of the train. Any steeper or further round and its letters are seen edge on.

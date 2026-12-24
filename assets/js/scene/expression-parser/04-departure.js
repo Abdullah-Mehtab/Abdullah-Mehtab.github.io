@@ -8,7 +8,7 @@ import { THREE, clamp01, ease, lerp } from "../kit.js";
 import { BESIDE, BEYOND, at, goesBehindWords, lightFrom, over, overlook, railLights, road, track, ways, yardGround, yardLamps } from "./yard.js";
 import { SHOWS, TOKENS, crateColour, outer, seat, shadowsUnder, standing, wagons } from "./wagons.js";
 import { ENGINE_LENGTH, shunter } from "./shunter.js";
-import { labeller, slatBoard } from "./signs.js";
+import { labeller, roofsOf, slatBoard } from "./signs.js";
 
 const LINES = [["LI", "R0, a"], ["LI", "R1, b"], ["LI", "R2, c"], ["MUL", "R3, R1, R2"], ["ADD", "R4, R0, R3"]];
 const ORDER = ["a", "b", "c", "*", "+"];
@@ -28,9 +28,9 @@ const bent = (turn, on = 0) => at(
 // The shares of the act: each line is written over WRITING, the first at FIRST and one every EACH, and with the last one written the train
 // leaves. It has to be gone by the end of the act: that is when the page's words let go and scroll up through where it went.
 const FIRST = 0.05;
-const EACH = 0.095;
-const WRITING = 0.055;
-const LEAVES = 0.52;
+const EACH = 0.11;
+const WRITING = 0.064;
+const LEAVES = 0.62;
 // How far the train goes, which is out of the picture on a wide window too, and the slack in each coupling, taken up one wagon after
 // another.
 const GOES = 260;
@@ -43,7 +43,8 @@ export function buildDeparture(palette) {
 
   const main = ways([at(FROM), at(BENDS), ...Array.from({ length: 14 }, (_, i) => bent((BEND.turn * (i + 1)) / 14)), bent(BEND.turn, GOES_ON)]);
   const beside = road(13, { leaves: [-114, -52], joins: [34, BENDS - 2] });
-  const lamps = [[...at(82, BESIDE), BEYOND], [...at(12, 26), BEYOND]];
+  // The second one stands far enough along to be clear of the names in the upper right corner of the picture.
+  const lamps = [[...at(82, BESIDE), BEYOND], [...at(36, 26), BEYOND]];
   const light = lightFrom(lamps, palette);
   // Shorter than the other yards' lamps: the reader is lower here, and would see the posts go up out of the picture.
   group.add(track([main, beside], palette, light, { used: 1 }), yardLamps(lamps, palette, accent, 16.5).group);
@@ -71,8 +72,14 @@ export function buildDeparture(palette) {
   const passing = goesBehindWords(board.node, engine.node, ...cars.map(({ node }) => node));
 
   // --- the words ---
-  const label = labeller(group, palette, accent);
-  const out = label("The train out", "one wagon per instruction", over(4, -19, 2), { primary: true });
+  const { roofs, follow } = roofsOf(cars);
+  // On the wagon that is getting its register, and at last on the board's upper corner.
+  const register = new THREE.Vector3();
+  const say = labeller(3, group, palette).says([
+    [0, "The train out", "one wagon per instruction", roofs[2]],
+    [0.22, "Registers", "one for every value", register],
+    [LEAVES - 0.02, "The finished program", "five lines of assembly", board.node.position.clone().add(new THREE.Vector3(6.3, 10.4, 0))]
+  ]);
 
   const home = crateColour(accent, palette);
   // Closer and lower than the other yards: this one is about what is written on five wagons. As they leave, the reader comes down to the
@@ -133,7 +140,9 @@ export function buildDeparture(palette) {
       lamp.reach = arrival.lampReach;
       lamp.colour.copy(accent);
 
-      out.show(here && leaving === 0);
+      follow();
+      register.lerpVectors(roofs[Math.max(now - 1, 0)], roofs[now], ease(clamp01((written - now) / 0.4)));
+      say(p, here, t, camera);
     }
   };
 }

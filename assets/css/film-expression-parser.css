@@ -25,12 +25,22 @@ body.film .run-output {
   }
 }
 
-/* Act three plays eleven rows of a table, and act four's train has to come in, be named and leave. At the shared 240vh a row had 95px of
-   scroll, less than one notch of a wheel, and the act went by before it could be read (owner, 2026-12-23: slower, and not too slow). At
-   440vh a row has two notches, and enough is left for the ride out of the act to go no faster than the other two. */
+/* The names in the scene stand in the upper right corner of the picture, which is where the shared layout shades it the most, and by a different
+   amount in each act: at the 0.74 it has for act four a name's letters measured 120 of 255 in brightness, against 185 at act three's. The amount
+   of act three, in all four. The two light themes keep their own. */
+body.film[data-scene] {
+  --film-vignette: 0.34;
+}
+
+/* An act is as tall as what happens in it takes: each of its names stays for four fifths of the window's height, which is eight turns of a wheel
+   in a window 985px tall and a little over three seconds when the film plays, and what is left is the ride to the next yard, as long as it was
+   made. At the shared 240vh the names of act two were gone after two turns (owner, 2026-12-24: it "feels too quick"). Act three plays eleven
+   rows of a table, each about three turns: slower, and not too slow (owner, 2026-12-23). */
 @media (min-width: 901px) and (min-height: 641px) and (prefers-reduced-motion: no-preference) {
-  body.film #descent { height: 440vh; }
-  body.film #assembly { height: 300vh; }
+  body.film #overview { height: 470vh; }
+  body.film #meanings { height: 520vh; }
+  body.film #descent { height: 555vh; }
+  body.film #assembly { height: 475vh; }
 
   /* The words of acts three and four stand lower than the middle of the window, by half of what is added here: the road runs across the
      picture from the top left down to the right, and what stands on it is over the words. From the middle, the line across act three's

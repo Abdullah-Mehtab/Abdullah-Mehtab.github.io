@@ -3,7 +3,7 @@
 import { THREE, clamp01, ease, lerp } from "../kit.js";
 import { BESIDE, BEYOND, NEARER, at, lightFrom, over, overlook, rideBeside, road, straight, track, yardGround, yardLamps } from "./yard.js";
 import { TOKENS, crateColour, depart, seat, shadowsUnder, standing, wagons } from "./wagons.js";
-import { labeller } from "./signs.js";
+import { labeller, roofsOf } from "./signs.js";
 
 // This yard's stretch of the line, along it from the yard's middle.
 const FROM = -130;
@@ -13,9 +13,14 @@ const BUFFERS = -42;
 const GAP = 3;
 // How far back the train is when the page opens, and how long it takes to roll in.
 const ROLLS_IN = { from: 96, seconds: 4.6 };
-// The shares of the act over which each wagon is drawn off the ones behind it.
-const CUT = { from: 0.04, each: 0.042, takes: 0.115 };
+// The share of the act that the reader stays for, and the shares of it over which each wagon is drawn off the ones behind it.
+const HOLD = 0.723;
+const CUT = { from: 0.021, each: 0.0215, takes: 0.0585 };
 const cutOf = (i, p) => ease(clamp01((p - CUT.from - i * CUT.each) / CUT.takes));
+// Once it is cut, each kind of wagon is named, from this share of the act on, and stands out from the others until the next one is.
+const NAMED = { name: 0.185, operator: 0.366, end: 0.547 };
+const ENDS = { name: NAMED.operator, operator: NAMED.end, end: 0.7 };
+const during = (from, to, p) => ease(clamp01((p - from) / 0.022)) - ease(clamp01((p - to) / 0.022));
 // The light that reads the line, wagon by wagon: how long one reading takes.
 const READING = 6.5;
 
@@ -43,14 +48,17 @@ export function buildArrival(palette) {
   group.add(shadows.mesh);
 
   // --- the words ---
-  const label = labeller(group, palette, accent, 40);
-  const line = label("One line of text", "a+b*c$", over(8, 14, 24));
-  const tokens = label("The tokens", "a+b*c$, cut into six", over(8, 14, 24), { primary: true });
-  // What each kind of wagon is, hung over one of its kind with a line down to its roof. Three that stand well apart, so no name has to give
-  // way to another.
-  const named = [["Name", 0], ["Operator", 3], ["End mark", 5]].map(([words, i]) => (
-    { i, plate: label(words, "", new THREE.Vector3(0, 14, 0), { on: cars[i].node, names: new THREE.Vector3(0, 9.9, 0) }) }
-  ));
+  const { roofs, follow } = roofsOf(cars);
+  const say = labeller(0, group, palette).says([
+    [0, "One line of text", "a+b*c$, cut into six tokens", roofs[2]],
+    [NAMED.name, "Names", "a, b and c hold values", roofs[4]],
+    [NAMED.operator, "Operators", "+ and * say what to do", roofs[3]],
+    [NAMED.end, "End mark", "$ closes the line", roofs[5]]
+  ]);
+
+  // How brightly a wagon is lit for that: in a dark room the others go darker, and in a pale one paler, which is how each steps back there.
+  const [others, named] = palette.lightRoom ? [1.4, 0.85] : [0.55, 1.4];
+  const litFor = (kind, p) => lerp(1, lerp(others, named, during(NAMED[kind], ENDS[kind], p)), during(NAMED.name, ENDS.end, p));
 
   const home = crateColour(accent, palette);
   // The reader comes nearer as the line is cut, and is nearest when each piece stands by itself.
@@ -63,6 +71,7 @@ export function buildArrival(palette) {
     group,
     contained: true,
     aimFollow: 0.35,
+    hold: HOLD,
     floor: 0,
     ground: yardGround([[-70, -80], [95, 110]], roads, palette),
     lamp,
@@ -93,16 +102,14 @@ export function buildArrival(palette) {
         car.node.visible = here;
         if (flown > 0) return;
         seat(car, main, parked[i]);
-        car.shine(light(car.node.position.x, car.node.position.z));
+        car.shine(light(car.node.position.x, car.node.position.z) * litFor(car.kind, p));
         car.tint(home, accent);
       });
       if (flown > 0 && here && station.onward) depart(station, cars, parked, flown, palette, accent);
       shadows.follow();
 
-      const shown = flown <= 0.02;
-      line.show(shown && p < 0.16);
-      tokens.show(shown && p >= 0.2);
-      for (const { plate, i } of named) plate.show(shown && cutOf(i, p) > 0.98);
+      follow();
+      say(p, flown <= 0.02, t, camera);
     }
   };
   // From the reader's side of the train round to where its six letters read as the line of text they are.

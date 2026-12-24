@@ -9,7 +9,7 @@
 import { THREE, clamp01, ease, lerp } from "../kit.js";
 import { BESIDE, BEYOND, NEARER, at, bufferStop, goesBehindWords, lightFrom, over, overlook, railLights, rideBeside, semaphore, straight, track, ways, yardGround, yardLamps } from "./yard.js";
 import { TOKENS, crateColour, depart, outer, seat, shadowsUnder, wagons } from "./wagons.js";
-import { labeller, rollBoard } from "./signs.js";
+import { labeller, roofsOf, rollBoard } from "./signs.js";
 
 const TABLE = [
   ["$", "a+b*c$", "", ""],
@@ -28,26 +28,31 @@ const TABLE = [
 // The wagon each row after the first moves. It goes in the first time it is named and comes out the second.
 const MOVES = ["a", "a", "+", "b", "b", "*", "c", "c", "*", "+"];
 
-// When each row is played, as shares of the act: the first begins at FIRST, and each has EACH to itself, of which the wagon moves for all
-// but the last part, so there is a moment to read the row before the next.
-const FIRST = 0.0286;
-const EACH = 0.0543;
+// When each row is played, as shares of the act, and when the last of them is done. The first two are slower, for a reader who has not seen a
+// push or a pop yet, and so are the ones that work something out. The wagon moves for all but the last part of its row, so there is a moment to
+// read that before the next.
+const PLAYED = [0.018, 0.083, 0.1485, 0.198, 0.247, 0.297, 0.346, 0.396, 0.4455, 0.519, 0.594, 0.667];
 const MOVING = 0.86;
-const startOf = (row) => FIRST + (row - 1) * EACH;
-const goesIn = (text) => startOf(MOVES.indexOf(text) + 1);
-const comesOut = (text) => startOf(MOVES.lastIndexOf(text) + 1);
-const CLOSES = startOf(MOVES.length + 1);
-// The page's own words stay up until 0.77 of the act, so the reader has them for every row. What is left is the ride, which is the longest
+const CLOSES = PLAYED[MOVES.length];
+// How many rows are done, with how much of the one that is being played.
+const playedBy = (p) => {
+  let row = 0;
+  while (row < MOVES.length && p >= PLAYED[row + 1]) row++;
+  return Math.min(MOVES.length, row + clamp01((p - PLAYED[row]) / (PLAYED[row + 1] - PLAYED[row])));
+};
+// The page's own words stay up a little longer than this, so the reader has them for every row. What is left is the ride, which is the longest
 // of the three and needs the most scroll to go no faster than the others.
-const HOLD = 0.675;
-// The four steps on the page, each under its own name while it is played, from the moves it tells of: a caption never says that a wagon waits
+const HOLD = 0.742;
+// The four steps on the page, each under its own name while it is played, from the moves it tells of: a name never says that a wagon waits
 // before it does. The second is in two parts, because nothing waits on top of + until * goes in.
+const goesIn = (text) => PLAYED[MOVES.indexOf(text)];
+const comesOut = (text) => PLAYED[MOVES.lastIndexOf(text)];
 const STEPS = [
-  ["01 Push and pop", "a goes in and out, 2 stays", 0.012, goesIn("+")],
-  ["02 Operators wait", "+ stays on the stack", goesIn("+"), goesIn("*")],
-  ["02 Operators wait", "* waits on top of +", goesIn("*"), comesOut("*")],
-  ["03 Back out", "3*4 is 12, then 2+12 is 14", comesOut("*"), CLOSES],
-  ["04 Accepted", "$ against $", CLOSES, HOLD - 0.03]
+  [0, "01 Push and pop", "onto the stack and off again"],
+  [goesIn("+"), "02 Operators wait", "+ stays on the stack"],
+  [goesIn("*"), "02 Operators wait", "* waits on top of +"],
+  [comesOut("*"), "03 Back out", "3*4 is 12, then 2+12 is 14"],
+  [CLOSES, "04 Accepted", "$ against $"]
 ];
 
 // This yard's stretch of the line, along it from where the dead end leaves it.
@@ -149,10 +154,12 @@ export function buildSiding(palette) {
 
   // --- the board, and the signal that lets the train go ---
   const board = rollBoard({
-    width: 74, row: 5.8, legs: 5, shown: 5, what: "the stack table",
+    width: 66, row: 5.2, legs: 2.5, shown: 5, what: "the stack table",
     columns: [["Stack", 0.035], ["Input", 0.245], ["Action", 0.475], ["| values", 0.76]], rows: TABLE
   }, palette, accent);
-  board.node.position.set(8, 0, -54);
+  // Low enough to leave the upper right corner of the picture to the names, and no further left, where the wagons that have left would hide its
+  // last row.
+  board.node.position.set(12, 0, -54);
   group.add(board.node);
   const signal = semaphore([...at(94, 5.5), BEYOND], palette, accent);
   group.add(signal.node);
@@ -163,13 +170,10 @@ export function buildSiding(palette) {
   group.add(running.mesh);
 
   // --- the words ---
-  const label = labeller(group, palette, accent);
-  // The step being played is one caption whose words change. It goes along with the reader, so it keeps its place in the picture, below the
-  // wagons and clear of the page's own steps, and comes up as the wagons on the way in run out. Its place is given from the point the
-  // reader looks at.
-  const CAPTION = { from: [30, 39], to: [47, 20] };
-  const steps = STEPS.map(([words, sub, from, to]) => ({ from, to, plate: label(words, sub, new THREE.Vector3(), { primary: true }) }));
-  const stack = label("The stack", "a dead end: last in, first out", over(-26, 34, 2));
+  // The first name's line shows which part of all this is the stack. The others have none: once the table is full, a line to anything in the yard
+  // runs across what is printed on it.
+  const { roofs: [theStack], follow } = roofsOf([stackEnd]);
+  const say = labeller(2, group, palette).says(STEPS.map((step, i) => (i === 0 ? [...step, theStack] : step)));
 
   const home = crateColour(accent, palette);
   // The reader goes along with the story, from the line of text still to come to the wagons that have left, and rises on the way: the yard
@@ -201,7 +205,7 @@ export function buildSiding(palette) {
     update(t, p, camera, past) {
       const flown = clamp01(past);
       const here = past >= 0 && past < 1;
-      const played = clamp01((p - FIRST) / (EACH * MOVES.length)) * MOVES.length;
+      const played = playedBy(p);
       const row = Math.min(MOVES.length, Math.floor(played));
       const k = clamp01((played - row) / MOVING);
       play(row, k);
@@ -209,7 +213,7 @@ export function buildSiding(palette) {
       board.show(past);
 
       // The board prints a row as its wagon sets off.
-      const accepted = clamp01((p - CLOSES) / (EACH * MOVING));
+      const accepted = clamp01((p - CLOSES) / ((PLAYED[MOVES.length + 1] - CLOSES) * MOVING));
       board.print(row + ease(clamp01(k / 0.55)) + ease(clamp01(accepted / 0.55)));
       const signalClear = ease(clamp01((accepted - 0.4) / 0.6));
       signal.set(signalClear);
@@ -225,7 +229,7 @@ export function buildSiding(palette) {
       walk(walked[row], walks);
       if (k === 1 && row < MOVES.length) walks.lerp(walk(walked[row + 1], walksNext), ease(clamp01((played - row - MOVING) / (1 - MOVING))));
       walks.y = WALKS.high;
-      const begun = ease(clamp01(p / FIRST));
+      const begun = ease(clamp01(p / PLAYED[0]));
       lamp.at.lerpVectors(arrival.lampAt, walks, begun);
       lamp.reach = lerp(arrival.lampReach, WALKS.reach, begun);
       lamp.colour.copy(accent).multiplyScalar(palette.lightRoom ? 1 : 1 + begun);
@@ -238,15 +242,8 @@ export function buildSiding(palette) {
       if (flown > 0 && here && station.onward) depart(station, leaving, parked, flown, palette, accent);
       shadows.follow();
 
-      const shown = here && flown < 0.02;
-      const held = clamp01(p / HOLD);
-      const { look } = view.camera(held);
-      const [x, z] = CAPTION.from.map((from, i) => lerp(from, CAPTION.to[i], ease(clamp01(held / ALONG))));
-      for (const { from, to, plate } of steps) {
-        plate.position.set(look.x + x, 2, look.z + z);
-        plate.show(shown && p >= from && p < to);
-      }
-      stack.show(shown && p < startOf(5));
+      follow();
+      say(p, here && flown < 0.02, t, camera);
     }
   };
   // Down beside the wheels, with the engine ahead.
