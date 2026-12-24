@@ -899,9 +899,11 @@ async function checkFilmCopyClearOfHeldSet(baseUrl) {
 // have something there which stands COLUMN_SEEN or more of 255 off the bare picture. A road is ground here, as whatever a set marks as ambient
 // is. The most on 2026-12-23 was 1px, on both films drawn lit and in both windows; the two planted faults gave 74 and 90.
 //
-// Only a film drawn lit is held to it. The one that is not yet, the Home Lab, has up to 17px of a line crossed in the smaller window, which
-// is for its own redraw.
-const COLUMN_WINDOWS = [[1440, 900], [1366, 657]]; // the second is a page in a browser on a 1366x768 screen
+// The third window is there since 2026-12-24. In it the dashboard of Cyber Sentinel's last act stood behind the ends of three lines, 26px of
+// one of them, and both the others were clear.
+//
+// Only a film drawn lit is held to it, which every film is since 2026-12-24.
+const COLUMN_WINDOWS = [[1440, 900], [1366, 657], [1280, 720]]; // the second is a page in a browser on a 1366x768 screen
 const COLUMN_READ_AT = [0.05, 0.2, 0.35, 0.65, 0.95]; // of what is read of an act
 const COLUMN_SEEN = 40;
 const COLUMN_CROSSED_MOST = 12; // px
@@ -2655,12 +2657,10 @@ const SUBJECT_OVERRUN = 0.2;
 // lowered floor: each act keeps a ceiling of its own, set a little above what was measured when the ruling was made, so it still fails
 // if the act gets worse than what was looked at and accepted, and every run prints what it measured as a warning.
 const FRAMING_TOURS = {
-  // Act one, measured on 2026-10-18: moved 0.10 up at 20%, ran off the bottom with 27% empty at the top at 45%. Owner ruling that day.
-  // Act three, measured on 2026-10-19: moved 0.07 up at 45%, where the camera has gone in from the whole lab map to the one target;
-  // it never ran off an edge, so its overrun ceiling stays the shared one. Owner ruling that day, choosing option A.
+  // Act one goes from the whole desk to the laptop, to the targets and to Kali. Measured on 2026-12-24: at 45%, before the laptop, its things
+  // stand 0.09 higher in the frame than at the opening. It never runs off an edge, so its overrun ceiling is the shared one.
   '/chapters/offensive-security-home-lab.html': {
-    1: { ruling: 'act one tours the desk, owner ruling 2026-10-18', drift: 0.12, overrun: 0.3 },
-    3: { ruling: 'act three moves in on one target of the lab map, owner ruling 2026-10-19', drift: 0.09, overrun: 0.2 }
+    1: { ruling: 'act one tours the desk, owner ruling 2026-10-18', drift: 0.12, overrun: SUBJECT_OVERRUN }
   },
   // Act four, measured on 2026-12-24: at 45% the camera has leaned in on the top of the 98, to show that it stands half a slip over the line.
   // The stack runs off the bottom with 48% of the frame over it, where the program's page is and not an empty room. Owner ruling that day.
@@ -3412,10 +3412,11 @@ const PLATE_DEPTHS = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
 // the displacement pass is not set fighting itself. A label coming up as the camera nears is what
 // a label is for. Decided by the owner on 2026-10-05.
 const LABEL_FLOOR = 12;
-// nameplate() in kit.js paints the title at this size into the plate's own canvas, so the ratio
-// of it to that canvas's height turns a plate's height on screen into a type size. Read from the
-// texture rather than assumed, so a plate with a subtitle and one without both measure correctly.
-const LABEL_TITLE_PX = 46;
+// A label says how much of its own height its title's type takes (typeShare, from nameplate() in
+// kit.js), and that turns its height on screen into a type size. It was worked out from the picture
+// the label is painted in, as 46px of that picture's height. A lit film paints the picture again at
+// the size it is shown at, so until 2026-12-24 every label of one read as 46px, however small it was
+// drawn. A label that does not say counts as nought.
 
 // Every label a set means as a name is readable somewhere in its own act.
 async function checkFilmLabelSize(baseUrl) {
@@ -3450,15 +3451,14 @@ async function checkFilmLabelSize(baseUrl) {
         for (const depth of PLATE_DEPTHS) {
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
           await settleFrozenFilm(page);
-          const reading = await page.evaluate(([i, titlePx]) => {
+          const reading = await page.evaluate((i) => {
             const film = window.chapterFilm;
             const camera = film.camera;
             const out = [];
             film.stations[i].group.traverse((node) => {
               if (!node.userData || !node.userData.caption) return;
               if (!node.visible || !node.material || node.material.opacity <= 0.02) return;
-              const map = node.material.map;
-              if (!map || !map.image || !node.geometry.parameters) return;
+              if (!node.material.map || !node.geometry.parameters) return;
               // The plate's own height on screen, from the two ends of its vertical axis. A
               // plate faces the camera, so its height is what the type scales with and its
               // width is not: a long name and a short one are the same type at the same depth.
@@ -3474,11 +3474,11 @@ async function checkFilmLabelSize(baseUrl) {
               out.push({
                 text: node.userData.caption,
                 swarm: Boolean(node.userData.swarm),
-                type: (titlePx / map.image.height) * Math.abs(ends[0] - ends[1])
+                type: (node.userData.typeShare || 0) * Math.abs(ends[0] - ends[1])
               });
             });
             return out;
-          }, [index, LABEL_TITLE_PX]);
+          }, index);
           for (const plate of reading) {
             const key = `act ${band.act} "${plate.text}"`;
             const had = biggest.get(key);
@@ -3487,15 +3487,14 @@ async function checkFilmLabelSize(baseUrl) {
           // Every plate drawn right now, whichever act it belongs to. The biggest-in-its-act
           // reading above cannot see this: act three's labels are visible from inside act two,
           // a few pixels high, and are only ever sized against act three's own depths.
-          const drawnSmall = await page.evaluate(([titlePx, floor]) => {
+          const drawnSmall = await page.evaluate((floor) => {
             const film = window.chapterFilm;
             const camera = film.camera;
             const out = [];
             film.scene.traverse((node) => {
               if (!node.userData || !node.userData.caption || node.userData.swarm) return;
               if (!node.visible || !node.material || node.material.opacity <= 0.02) return;
-              const map = node.material.map;
-              if (!map || !map.image || !node.geometry.parameters) return;
+              if (!node.material.map || !node.geometry.parameters) return;
               const h = node.geometry.parameters.height;
               const Vector = node.position.constructor;
               const ends = [new Vector(0, h / 2, 0), new Vector(0, -h / 2, 0)].map((v) => {
@@ -3505,11 +3504,11 @@ async function checkFilmLabelSize(baseUrl) {
                 return (-p.y * 0.5 + 0.5) * window.innerHeight;
               });
               if (ends.some((e) => e === null)) return;
-              const type = (titlePx / map.image.height) * Math.abs(ends[0] - ends[1]);
+              const type = (node.userData.typeShare || 0) * Math.abs(ends[0] - ends[1]);
               if (type < floor) out.push({ text: node.userData.caption, type });
             });
             return out;
-          }, [LABEL_TITLE_PX, LABEL_FLOOR]);
+          }, LABEL_FLOOR);
           for (const plate of drawnSmall) {
             smallDrawn.push(`act ${band.act} at ${Math.round(depth * 100)}% "${plate.text}" at ${plate.type.toFixed(1)}px`);
           }
@@ -5180,8 +5179,8 @@ async function openPage(page, url, { scene = false, autoplay = false, heldClock 
 // load does: the scenery drifts with the time, the labels re-read the page's words on a timer and are placed by what they find, and
 // a monitor in the home lab shows the visitor's own time of day.
 //
-// The frames a run passes through are worked out and not painted, only the last one is. In software, painting is most of what a
-// frame costs.
+// The frames a run passes through are worked out and not painted, only the last one is, and not that one either for a check that reads
+// where things are and not how they look. In software, painting is most of what a frame costs.
 function holdPageClock() {
   let clock = 0;
   let waiting = [];
@@ -5202,9 +5201,9 @@ function holdPageClock() {
     WebGL2RenderingContext.prototype[name] = function paintIfAsked(...given) { if (painting) draw.apply(this, given); };
   }
   window.heldClock = {
-    run(count) {
+    run(count, paint = true) {
       for (let i = 1; i <= count; i++) {
-        painting = i === count;
+        painting = paint && i === count;
         clock += 1000 / 60;
         const due = waiting;
         waiting = [];
@@ -5212,11 +5211,12 @@ function holdPageClock() {
       }
     },
     // Waits until the page has been told where the reader has scrolled to. Its copy arrives through an IntersectionObserver, and the
-    // engine fades the scene behind the copy that has arrived, so a frame run too early on a busy machine would be another frame.
-    // Observers are told in the order they were made, so once this one hears, the page's own have heard.
+    // engine fades the scene behind the copy that has arrived, so a frame run too early would be another frame. The browser tells all
+    // observers of one frame in one go, but in no fixed order: on 2026-12-24 this one heard before the page's own in 10 of 18 arrivals.
+    // So the wait ends a task later, when all of them have heard.
     settle: () => new Promise((done) => browserFrame(() => {
-      const last = new IntersectionObserver(() => { last.disconnect(); done(); });
-      last.observe(document.documentElement);
+      const heard = new IntersectionObserver(() => { heard.disconnect(); setTimeout(done); });
+      heard.observe(document.documentElement);
     }))
   };
 }
@@ -5363,8 +5363,8 @@ async function captureScreenshots(baseUrl) {
 // A lit body behind light words takes edge away rather than adding it, so a line washed out is
 // held to a ceiling of its own, drawn the same way through two measurements (2026-10-30): the
 // Expression Parser's act one closed in until a pale wagon sat behind a stat card's words, and
-// that line read -0.163; the home lab's act four, looked at and accepted by the owner, puts a
-// faded lamp's glow behind "~/lab/outcome" and reads -0.030.
+// that line read -0.163; the home lab's act four of that time, looked at and accepted by the
+// owner, put a faded lamp's glow behind "~/lab/outcome" and read -0.030.
 const TEXT_EDGE_CEILING = 0.02;
 const TEXT_WASH_CEILING = 0.08;
 const TEXT_EDGE_DEPTHS = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
@@ -5942,7 +5942,7 @@ const TRANSIT_WHOLE_DEPTH = 0.8;
 const TRANSIT_WHOLE_LEAD = 1.5;
 // The depths above were chosen for an act that holds its camera for the engine's default share of the act, 0.46 (HOLD in
 // engine.js), so 0.7 and 0.8 are 44% and 63% of the way through its flight. An act that asks for a longer hold is still being read
-// at 80% of itself: the Offensive Security Home Lab's act three holds to 82%, and at its 80% the next set is still in the fog. So each
+// at 80% of itself: the Offensive Security Home Lab's act three holds to 87%, and at its 80% the ride has not begun. So each
 // act is measured at the same share of its own flight; an act with the default hold is measured exactly where it was before.
 const TRANSIT_DESIGNED_HOLD = 0.46;
 const transitDepthFor = (depth, hold) => hold + ((depth - TRANSIT_DESIGNED_HOLD) / (1 - TRANSIT_DESIGNED_HOLD)) * (1 - hold);
@@ -6316,8 +6316,7 @@ async function copyNobodyCanRead(page) {
 // the same in both; one that only lies close does not. Measured when this was written, in the share of a screen's dots that change: up to
 // 28% on a crate with the fault, and at most 7% on any screen without it, which is the hairlines round it and the edges of type.
 //
-// Only a film drawn lit is held to it. The one that is not yet, the Home Lab, is due to be redrawn, and one screen in it fails: its laptop,
-// far off in the first flight, loses 8% of its dots at the film's own depth.
+// Only a film drawn lit is held to it, which every film is since 2026-12-24.
 //
 // A board that turns up a slat for each of its lines is whole as well: a line that is not due shows the slat's blank side. Two of the
 // Expression Parser's lay flat until they were due, on 2026-12-23, and each board read as a stack of empty shelves. The film marks such a
@@ -7166,11 +7165,10 @@ async function checkFilmRoadsMeet(baseUrl) {
 // hanging in the yard for up to a quarter of a ride, and every check passed, because each looks at a set once its reader is there.
 //
 // Measured as how much of a screen lies where the fade takes at least half of it: up to 58 and 85% of two of the boards with that fault, and
-// 12% at most of any screen in the two films drawn lit. All of it hidden is right too, because then there is no piece to see. A screen that
+// 12% at most of any screen in the two films drawn lit then. All of it hidden is right too, because then there is no piece to see. A screen that
 // takes less of the picture than RIDE_SCREEN_LEAST is a wagon or a far off thing, and goes by behind words as the rest of the set does.
 //
-// Only a film drawn lit is held to it, as with what is written on a screen above. The one that is not yet, the Home Lab, flies in through a
-// monitor on purpose.
+// Only a film drawn lit is held to it, as with what is written on a screen above.
 const RIDE_SCREEN_LEAST = 0.005; // of the picture
 const RIDE_SCREEN_THERE = 0.5; // opacity
 const RIDE_SCREEN_PIECE = [0.25, 0.95]; // of a screen, behind the words
@@ -7284,9 +7282,11 @@ const OVER_SCREEN_MOST = 12; // px of a line
 function readWordsOverScreens(solid) {
   const { stations, camera } = window.chapterFilm;
   const point = camera.position.clone();
+  // One that its set has fade behind the words is in nobody's way, as long as it takes all of that fade: see behindText in engine.js.
+  const fadesNow = ({ userData, material }) => userData.fadesBehindText && (material.userData.behindText?.value ?? 1) === 1;
   const screens = [];
   stations.forEach((station, set) => station.group.traverse((node) => {
-    if (!node.isMesh || !node.userData.screen || node.userData.fadesBehindText) return;
+    if (!node.isMesh || !node.userData.screen || fadesNow(node)) return;
     for (let up = node; up; up = up.parent) if (!up.visible) return;
     if (Math.max(...[].concat(node.material).map((material) => (material.transparent ? material.opacity : 1))) < solid) return;
     const { index, attributes: { position } } = node.geometry;
@@ -7459,6 +7459,105 @@ async function checkFilmRides(baseUrl) {
       }
     }
     if (withRides === 0) failures.push('The check of what the rides of a film show found no film whose reader rides beside a train, so it measured nothing.');
+  } finally {
+    await browser.close();
+  }
+}
+
+// The camera glides. However small a step of the scroll is, what is in the picture moves about as far in it as in the steps beside it.
+//
+// On 2026-12-24 the owner found a draft of the Home Lab cutting from its second act to its third, as if the camera had been put back to a
+// start: over 11px of scroll it went 14 units, where the steps beside it went 0.3. The ride ended in one place and the act began in another.
+// Every check passed, because each looks at moments of its own and none at the way from one to the next.
+//
+// The whole film is read every GLIDE_STEP px. The steps that stand out most from the two beside them are then halved again and again, down to
+// GLIDE_CLOSE px, always keeping the half in which the picture moves further. In a glide the movement shrinks with the step, and a leap is all
+// still there. It is measured as how far things GLIDE_DEPTH units before the camera move in the picture, the most of three places in it, less
+// what they move in the step before or the step after:
+//
+//   glides   0.6px at most, on the Expression Parser, whose reader rides beside a train; 0.05px on the Home Lab, less on the other two
+//   leaps    1002px, with the Home Lab's rides ending where they began
+//
+// Measured on 2026-12-24 at 1440x900.
+const GLIDE_STEP = 40; // px of scroll
+const GLIDE_CLOSE = 2; // px of scroll
+const GLIDE_DEPTH = 80; // units
+const GLIDE_SUSPECTS = 10; // steps looked at closely, in each film
+const GLIDE_MOST = 8; // px in the picture
+
+// Runs in the page, under a held clock. How far things in the picture move between each of these places of the scroll and the next, in px. The
+// camera goes by the scroll alone, so nothing has to be painted and the page's observers need not have been told.
+function readPictureMoves(places, depth) {
+  const { camera } = window.chapterFilm;
+  const spot = camera.position.clone();
+  const moves = [];
+  let marks = null;
+  for (const place of places) {
+    window.scrollTo(0, place);
+    window.heldClock.run(marks ? 1 : 3, false);
+    camera.updateMatrixWorld();
+    if (marks) {
+      moves.push(Math.max(...marks.map(({ x, y, at }) => {
+        spot.copy(at).project(camera);
+        return Math.hypot(((spot.x - x) * innerWidth) / 2, ((spot.y - y) * innerHeight) / 2);
+      })));
+    }
+    const far = spot.set(0, 0, -depth).applyMatrix4(camera.projectionMatrix).z;
+    marks = [[-0.5, 0.5], [0, 0], [0.5, -0.5]].map(([x, y]) => ({ x, y, at: spot.clone().set(x, y, far).unproject(camera) }));
+  }
+  return moves;
+}
+
+async function checkFilmCameraGlides(baseUrl) {
+  const routes = await filmRoutes();
+  if (routes.length === 0) {
+    failures.push('The check that cameras glide found no page carrying the film body class, so it measured nothing.');
+    return;
+  }
+
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    for (const route of routes) {
+      // Frozen, because the camera then stands where the scroll puts it. In a film that runs it comes after the scroll, and a leap is behind it.
+      await openPage(page, `${baseUrl}${route}?still&scene-debug`, { scene: true, heldClock: true });
+      if (!await page.evaluate(() => Boolean(window.chapterFilm))) {
+        failures.push(`${route} did not publish its scene through ?scene-debug, so whether its camera glides could not be measured.`);
+        continue;
+      }
+      const { tops, end } = await page.evaluate(() => {
+        document.documentElement.style.scrollBehavior = 'auto';
+        const boxes = [...document.querySelectorAll('main > .act')].map((act) => act.getBoundingClientRect());
+        return { tops: boxes.map((box) => box.top + window.scrollY), end: Math.floor(boxes.at(-1).bottom + window.scrollY - window.innerHeight) };
+      });
+      const moves = (places) => page.evaluate(readPictureMoves, places, GLIDE_DEPTH);
+      const places = Array.from({ length: Math.ceil(end / GLIDE_STEP) + 1 }, (_, i) => Math.min(end, i * GLIDE_STEP));
+      const steps = await moves(places);
+      if (!(Math.max(...steps) > 1)) {
+        failures.push(`${route} never moved its camera from the top of the page to the end of its last act, so whether it glides was not measured.`);
+        continue;
+      }
+      const standsOut = (i) => steps[i] - Math.max(steps[i - 1] ?? 0, steps[i + 1] ?? 0);
+      const suspects = steps.map((_, i) => i).sort((a, b) => standsOut(b) - standsOut(a)).slice(0, GLIDE_SUSPECTS);
+      let worst = { leap: -Infinity };
+      for (const i of suspects) {
+        let [from, to] = [places[i], places[i + 1]];
+        while (to - from > GLIDE_CLOSE) {
+          const middle = Math.round((from + to) / 2);
+          const [first, second] = await moves([from, middle, to]);
+          if (first > second) to = middle; else from = middle;
+        }
+        const [before, here, after] = await moves([2 * from - to, from, to, 2 * to - from]);
+        const beside = Math.max(before, after);
+        if (here - beside > worst.leap) worst = { leap: here - beside, here, beside, from, to };
+      }
+      if (worst.leap <= GLIDE_MOST) continue;
+      const act = tops.filter((top) => top <= worst.from).length;
+      const share = (worst.from - tops[act - 1]) / ((tops[act] ?? end) - tops[act - 1]);
+      failures.push(`${route} cuts its camera where it should glide: ${Math.round(share * 100)}% of the way through act ${act}, over ${worst.to - worst.from}px of scroll, what is in the picture moves ${Math.round(worst.here)}px, and ${worst.beside.toFixed(1)}px in the step beside it, ceiling ${GLIDE_MOST}px more. A ride has to end where the next act's camera begins: see ride and camera in assets/js/scene/engine.js and in the film's own folder.`);
+    }
   } finally {
     await browser.close();
   }
@@ -7756,7 +7855,7 @@ async function readFilmMoment(act, share, look) {
   return {
     squares: [...squares],
     light: [...light].map((sum) => sum / (look.square * look.square * 3)),
-    page: `opacity ${canvas.style.opacity}, accent ${document.body.style.getPropertyValue('--scene-accent')}`,
+    page: `opacity ${canvas.style.opacity}, accent ${document.body.style.getPropertyValue('--scene-accent')}, words of ${document.querySelectorAll('main .act-pin.is-arrived').length} acts there`,
     unread: gl.getError() !== gl.NO_ERROR
   };
 }
@@ -7938,10 +8037,11 @@ const CHECKS = [
     fault: { breaks: 'one file of the Kali machine is gone', dropFirstIn: 'kali/machine/flat', says: 'kali/machine/flat/ lacks' } },
   { run: checkFilmCopyClearOfHeldSet, served: true, guarantees: "On every film, while a camera is still parked on a set and the act's copy is scrolling away, no block of that copy has the set drawn behind it.",
     fault: { breaks: "the Expression Parser's last train stops behind the words instead of driving out of the picture", file: 'assets/js/scene/expression-parser/04-departure.js', find: 'const GOES = 260;', replace: 'const GOES = 42;', says: 'act 4 draws its own set behind' } },
-  { run: checkFilmColumnsClearOfSet, served: true, guarantees: "On every film drawn lit, nothing of an act's set stands behind its words or behind the thin rules over them while it is read, at 1440x900 and in the window of a small laptop.",
+  { run: checkFilmColumnsClearOfSet, served: true, guarantees: "On every film drawn lit, nothing of an act's set stands behind its words or behind the thin rules over them while it is read, at 1440x900 and in the windows of two small screens.",
     fault: [
       { breaks: "the words of the Expression Parser's last act stand at the height every other act has them", file: 'assets/css/film-expression-parser.css', find: 'padding-top: calc(var(--film-header-h) + var(--s5) + 8rem);', replace: 'padding-top: calc(var(--film-header-h) + var(--s5));', says: 'px of the rule over "Outcome' },
-      { breaks: "the Expression Parser's third yard is seen from further along, so its wagons stand behind the steps", file: 'assets/js/scene/expression-parser/03-siding.js', find: 'look: [-14, 10, 14], then: [[ALONG, [-55, 25, 6]]]', replace: 'look: [14, 10, 14], then: [[ALONG, [-27, 25, 6]]]', says: 'px of "' }
+      { breaks: "the Expression Parser's third yard is seen from further along, so its wagons stand behind the steps", file: 'assets/js/scene/expression-parser/03-siding.js', find: 'look: [-14, 10, 14], then: [[ALONG, [-55, 25, 6]]]', replace: 'look: [14, 10, 14], then: [[ALONG, [-27, 25, 6]]]', says: 'px of "' },
+      { breaks: "Cyber Sentinel's camera looks straight ahead in its last act in a narrow window too, so the dashboard stands behind the ends of lines", file: 'assets/js/scene/cyber-sentinel/04-outputs.js', find: 'get aimFollow() { return -0.22 * clamp01((1440 - window.innerWidth) / 160); },', replace: 'aimFollow: 0,', says: 'in a 1280x720 window: ' }
     ] },
   { run: checkPageChrome, guarantees: "Every page's header, footer and truck strip match the home page's, apart from each page's own footer headline, a film page's Autoplay choice and the admin page's short menu.",
     fault: { breaks: "the projects page's menu names the list differently", file: 'projects.html', find: '<a href="todo.html">Never-Ending List</a>', replace: '<a href="todo.html">The List</a>', says: "projects.html's header differs from index.html's" } },
@@ -7972,23 +8072,23 @@ const CHECKS = [
   { run: checkFilmNameplates, served: true, guarantees: "On every film, each label turns solid somewhere, none overlaps another label or the copy, and every screen is painted and lit.",
     fault: { breaks: "labels are left where they land, on each other or on the copy", file: "assets/js/scene/engine.js", find: "if (!covers(plate.box)) {", replace: "if (true) {", says: "nameplate" } },
   { run: checkFilmSetFraming, served: true, guarantees: "On every film, each act's frame is balanced side to side and its set sits mid frame without drifting during the hold.",
-    fault: { breaks: "every set is lifted far above the track", file: "assets/js/scene/engine.js", find: "lifts: [10, 6, 8, 6],", replace: "lifts: [70, 70, 70, 70],", says: ": its set" } },
+    fault: { breaks: "the camera looks far below every set, so each stands at the top of the frame with nothing under it", file: "assets/js/scene/engine.js", find: "camera.lookAt(lookTarget);", replace: "lookTarget.y -= 40; camera.lookAt(lookTarget);", says: ": its set" } },
   { run: checkFilmSetsFaceReader, served: true, guarantees: "On every film, each set is seen within 30 degrees of square while its act is read, never from its side.",
     fault: { breaks: "the LAN set is turned side on to the reader", file: "assets/js/scene/cyber-sentinel.js", find: "buildLan(palette),", replace: "(() => { const set = buildLan(palette); set.group.rotation.y += 1.2; return set; })(),", says: "shows a set from its side while its act is read" } },
   { run: checkFilmTransitWeight, served: true, guarantees: "On every film, during each flight the arriving set outweighs the speed streaks, in its own area and across the frame.",
     fault: { breaks: "the speed streaks are drawn far brighter in flight", file: "assets/js/scene/engine.js", find: "const STREAK_FLIGHT_CAP = 0.18;", replace: "const STREAK_FLIGHT_CAP = 3;", says: "lets its streaks outweigh the set a flight is heading for" } },
   { run: checkFilmSequenceWiring, served: true, guarantees: "On every film, a set that declares itself a sequence opens with its wiring drawn and no line reaching a missing part.",
-    fault: { breaks: "the pipeline draws all its wiring before the parts it joins", file: "assets/js/scene/cyber-sentinel/03-pipeline.js", find: "edges.geometry.setDrawRange(0, wired * pointsPerEdge);", replace: "edges.geometry.setDrawRange(0, EDGES.length * pointsPerEdge);", says: "of wiring to a part that is not itself drawn" } },
+    fault: { breaks: "the pipeline draws all its wiring, and its parts are not there until the flow reaches them", file: "assets/js/scene/cyber-sentinel/03-pipeline.js", find: "edges.geometry.setDrawRange(0, wired * pointsPerEdge);", replace: "edges.geometry.setDrawRange(0, EDGES.length * pointsPerEdge); for (const key of order) built[key].node.visible = powered[key] > 0;", says: "of wiring to a part that is not itself drawn" } },
   { run: checkFilmTrafficPaths, served: true, guarantees: "On every film, no moving bead passes through a solid body other than the ones its journey starts or ends in.",
     fault: { breaks: "the LAN reporting lines run through the cabinets", file: "assets/js/scene/cyber-sentinel/02-lan.js", find: "const ABOVE_ROW = RACK_H / 2 + 22;", replace: "const ABOVE_ROW = 0;", says: "runs a bead through a solid body it is not arriving at" } },
   { run: checkFilmLabelSize, served: true, guarantees: "On every film, no label is drawn with type under 12px, and each named label reaches 12px somewhere in its act.",
-    fault: { breaks: "labels too small to read are drawn", file: "assets/js/scene/engine.js", find: "typePixels(node, camera, probe, height) < NAMEPLATE_TYPE_FLOOR) {", replace: "typePixels(node, camera, probe, height) < 0) {", says: "px of type" } },
+    fault: { breaks: "labels are drawn at half the size the engine passed them at", file: "assets/js/scene/lit.js", find: "for (const plate of labels) plate.visible = plate.material.opacity > 0.02;", replace: "for (const plate of labels) { plate.visible = plate.material.opacity > 0.02; plate.scale.multiplyScalar(0.5); }", says: "px of type" } },
   { run: checkFilmPlateLegibility, served: true, guarantees: "On every film, no label is drawn half faded: each is either solid or gone at every sampled depth.",
     fault: { breaks: "half faded labels are drawn", file: "assets/js/scene/engine.js", find: "if (shown > 0 && shown < NAMEPLATE_LEGIBLE) plate.node.material.opacity = 0;", replace: "", says: "with the ground faded out from under the words" } },
   { run: checkFilmLabelContrast, served: true, guarantees: "On every film, in the default theme and Light mode, every solid label reads at 4.5:1 or better at every sampled depth.",
-    fault: { breaks: "label words are painted close to the colour of their ground", file: "assets/js/scene/kit.js", find: "g.fillStyle = pale ? \"#0b0f14\" : \"#f2f7fb\";", replace: "g.fillStyle = pale ? \"#c8ccd0\" : \"#3a4048\";", says: "draws labels a reader cannot separate from what is behind them" } },
+    fault: { breaks: "label words are painted close to the colour of their ground", file: "assets/js/scene/lit.js", find: "g.fillStyle = pale ? \"#0b0f14\" : \"#f2f7fb\";", replace: "g.fillStyle = pale ? \"#c8ccd0\" : \"#3a4048\";", says: "draws labels a reader cannot separate from what is behind them" } },
   { run: checkFilmPlatesOnOwnNode, served: true, guarantees: "On every film, no visible label is drawn while another solid part stands between the camera and the part it names.",
-    fault: { breaks: "a label stays drawn when its part is behind another", file: "assets/js/scene/engine.js", find: "function nodeIsBehindAnother(anchor, group, camera) {", replace: "function nodeIsBehindAnother(anchor, group, camera) { return false;", says: "draws a label while another node stands in front of the one it names" } },
+    fault: { breaks: "the pipeline is seen from low down, one machine before the next, and the engine is told that none of them is solid", file: "assets/js/scene/cyber-sentinel/03-pipeline.js", find: "dy: 104 - 4 * settle - 6 * enter,", replace: "dy: (group.userData.plateSolids = [], 4),", says: "draws a label while another node stands in front of the one it names" } },
   { run: checkFilmHoldsNamed, served: true, guarantees: "On every film, each act has at least one solid name label on screen at 30, 40 and 50 percent through, and while its camera is parked no name from another act.",
     fault: { breaks: "every label is hidden", file: "assets/js/scene/engine.js", find: "const NAMEPLATE_LEGIBLE = 0.75;", replace: "const NAMEPLATE_LEGIBLE = 2;", says: "shows a set with no name on it while its act is being read" } },
   { run: checkFilmLabelSteadiness, served: true, guarantees: "On every film, labels do not flicker or jump while the reader holds still for eight seconds in each act.",
@@ -8046,6 +8146,8 @@ const CHECKS = [
       { breaks: "the second train of the Expression Parser's act two stands there from the start", file: 'assets/js/scene/expression-parser/02-junction.js', find: 'const BACKS_IN = { from: 88, since: -0.16 };', replace: 'const BACKS_IN = { from: 88, since: -9 };', says: 'so there is a second train beside the one they ride with' },
       { breaks: "the Expression Parser's boards stay up as their reader leaves", file: 'assets/js/scene/expression-parser/signs.js', find: 'const GONE_BY = 0.012;', replace: 'const GONE_BY = 9;', says: 'cuts a board through with the edge of the picture' }
     ] },
+  { run: checkFilmCameraGlides, served: true, guarantees: "On every film, the camera glides the whole way down the page: no small step of the scroll moves the picture much further than the steps beside it.",
+    fault: { breaks: "the Home Lab's rides end where they began instead of where the next act begins", file: 'assets/js/scene/offensive-security-home-lab/views.js', find: 'mixed(seen(1), acts[number + 1].first(), k)', replace: 'mixed(seen(1), seen(1), k)', says: 'cuts its camera where it should glide' } },
   { run: checkFilmMotionOff, served: true, guarantees: "Every film moves by default, goes still under OS reduced motion or Motion Off, and stays readable under the OS setting.",
     fault: { breaks: 'the scene ignores a request for less motion', file: 'assets/js/scene/engine.js', find: 'const asksForNoMotion = () => osReducedMotion.matches || body.dataset.motion === "off";', replace: 'const asksForNoMotion = () => false;', says: 'keeps moving with' } },
   { run: checkFilmWithoutWebGL, served: true, guarantees: "Without WebGL, every film page throws no errors, never claims its scene is live, and shows every piece of copy.",
