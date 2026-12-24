@@ -398,6 +398,8 @@ const PUSH_PINS = [[3.5, 46.5], [61.5, 9.5]];
 // How high over its place the cooler starts, and how high its plate rests: on the heat spreader, over everything lower.
 const COOLER_RISE = 19;
 const COOLER_REST = TOP + 3;
+// How much of the act the camera spends at the board before it flies to the rack room. The act's height is in the page's own stylesheet.
+const HOLD = 0.66;
 
 export function buildBoard(palette) {
   const group = new THREE.Group();
@@ -545,6 +547,7 @@ export function buildBoard(palette) {
 
   return {
     group,
+    hold: HOLD,
     // The mat lies on the ground every set of this film stands on.
     floor: 0,
     // The network cable: out of the plug, down onto the ground, round the end of the board and away to the rack room.
@@ -559,12 +562,12 @@ export function buildBoard(palette) {
     update(t, p, camera) {
       // The cooler comes down onto the chip while the title is read, and the board comes on once it has landed: nobody runs a Pi 5
       // this hard without one.
-      const seated = ease(clamp01((p - 0.03) / 0.2));
+      const seated = ease(clamp01((p - 0.043) / 0.287));
       cooler.position.y = COOLER_REST + (1 - seated) * COOLER_RISE;
       shadow.position.x = AWAY[0] * (1 - seated) * 12;
       shadow.position.z = AWAY[1] * (1 - seated) * 12;
       shadow.material.opacity = 0.3 + seated * 0.45;
-      const running = clamp01((p - 0.21) / 0.05);
+      const running = clamp01((p - 0.301) / 0.072);
       rotor.rotation.y = running * t * 7;
 
       const lines = guides.geometry.attributes.position;
@@ -585,10 +588,10 @@ export function buildBoard(palette) {
       // The names let go as the camera sets off over the board. Read off the camera and not off p, which stands at 1 for a reader who
       // has asked for no motion and is still looking at the board.
       const watching = camera ? clamp01((camera.position.z - group.position.z - 116) / 10) : 1;
-      for (const label of labels) label.material.opacity = ease(clamp01(p * 12 + 0.2)) * watching;
+      for (const label of labels) label.material.opacity = ease(clamp01(p * 8.4 + 0.2)) * watching;
       air.rotation.y = t * 0.012;
     },
-    // The whole board from above for the first third of the act, then down and in, until the sockets have real size.
+    // The whole board from above for the first third of the hold, then down and in, until the sockets have real size.
     mod: (p) => {
       const settle = ease(clamp01(p / 0.34));
       const enter = ease(clamp01((p - 0.34) / 0.66));

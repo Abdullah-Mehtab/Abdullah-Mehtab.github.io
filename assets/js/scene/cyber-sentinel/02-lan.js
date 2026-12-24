@@ -36,6 +36,8 @@ const UNITS = 15;
 // on every cabinet, in one draw call. It is only the drawing of a front: how light or dark it is comes from the set's light.
 const FRONT_W = RACK_W - 1.4;
 const FRONT_H = RACK_H - 1.4;
+// How much of the act the camera spends in the room before it flies to the machines. The act's height is in the page's own stylesheet.
+const HOLD = 0.669;
 
 function rackFrontTexture(palette) {
   const { face, lightRoom } = palette;
@@ -491,14 +493,14 @@ export function buildLan(palette) {
 
   // When the manager arrives, as a fraction of the act.
   //
-  // From the act's first frame, so its plate is up by about a tenth of the way in while the attack
-  // streams are still running. At 0.16 the plate came up at about 0.27, by which time the streams
-  // the manager is there to watch were ending. Owner decision 2026-10-05.
+  // From the act's first frame, so its plate is up by about an eighth of the way in while the attack
+  // streams are still running. Any later, and the streams the manager is there to watch were ending
+  // by the time its plate came up. Owner decision 2026-10-05.
   //
-  // Before that it was 0.42, and the camera has left its resting frame by 0.46 and is between the
-  // cabinets by 0.56, so the object this act is about appeared as the reader was being carried
-  // past it and was never seen at size with its own name on it. The act still opens on a room
-  // nobody is watching, which is the point of it, and the room keeps its own plate throughout.
+  // Arriving with the end of the hold instead, the object this act is about appeared as the reader
+  // was being carried past it and was never seen at size with its own name on it. The act still
+  // opens on a room nobody is watching, which is the point of it, and the room keeps its own plate
+  // throughout.
   const WATCHED_FROM = 0;
   // How far the manager has to have arrived before a stream setting off is caught.
   const CAUGHT_FROM = 0.5;
@@ -511,6 +513,7 @@ export function buildLan(palette) {
 
   return {
     group,
+    hold: HOLD,
     floor: -RACK_H / 2,
     run: {
       in: [[foot.x - 10, ground, 170], [foot.x - 5, ground, 108], [foot.x + 1, ground, 54], [foot.x, ground, foot.z + 12.5]].map((p) => new THREE.Vector3(...p)),
@@ -519,23 +522,22 @@ export function buildLan(palette) {
     lamp,
     update(t, p, camera, past) {
       farOff(camera, past);
-      const watched = ease(clamp01((p - WATCHED_FROM) / 0.3));
+      const watched = ease(clamp01((p - WATCHED_FROM) / 0.436));
 
       manager.scale.setScalar(0.02 + watched * 0.98);
       manager.visible = watched > 0.02;
       manager.rotation.y = t * 0.18;
-      // Up as soon as the thing it names exists. Tied straight to `watched` it read 0.18 at
-      // the halfway point of the act, so the object that gives this act its subject spent most
-      // of the act unnamed. At full size from the start rather than growing with the manager, and
-      // at 3.2 rather than 2.2, so the name is up by a tenth of the way in: growing, its type was
-      // 4.7px there against a 12px floor and its strength 0.57 against 0.75, so it was hidden.
+      // Up as soon as the thing it names exists. Tied straight to `watched`, the object that gives
+      // this act its subject spent most of the act unnamed. At full size from the start rather than
+      // growing with the manager, and at 3.2 rather than 2.2, so the name is up by an eighth of the
+      // way in: growing, its type was 4.7px there against a 12px floor, so it was hidden.
       managerLabel.material.opacity = ease(clamp01(watched * 3.2));
       // The room's plate stays up the whole act, beside the manager's. Owner decision 2026-10-05:
       // tied to the manager's arrival it went as the act was being read, which read as a label
       // disappearing rather than as the room being watched.
       roomLabel.material.opacity = 1;
       // It comes down as the camera walks in, or the header would cover it for the second half of the act.
-      roomLabel.position.y = 56 - 15 * ease(clamp01((p - 0.34) / 0.2));
+      roomLabel.position.y = 56 - 15 * ease(clamp01((p - 0.495) / 0.223));
       managerGlow.material.opacity = watched * 0.16 * (0.8 + Math.sin(t * 1.7) * 0.2);
       lamp.strength = watched * (0.94 + Math.sin(t * 1.7) * 0.06);
 
@@ -640,7 +642,7 @@ export function buildLan(palette) {
     //
     // It settles 30 units closer, from 14. With the room turned toward the camera its left end
     // stands further off, and at 14 the racks shrank until a quarter of the frame was empty
-    // under them by 45% of the act, against a ceiling of a fifth. At 30 it is 15%.
+    // under them by the end of the hold, against a ceiling of a fifth. At 30 it is 15%.
     mod: (p) => {
       const settle = ease(clamp01(p / 0.34));
       const enter = ease(clamp01((p - 0.34) / 0.66));

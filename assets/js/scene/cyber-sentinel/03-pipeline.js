@@ -55,6 +55,8 @@ const MIDDLE = 10;
 
 // How far into its own arrival a part has to be before the cable that reaches it may be drawn.
 const EDGE_JOINS_AT = 0.35;
+// How much of the act the camera spends over the machines before it flies to the screens. The act's height is in the page's own stylesheet.
+const HOLD = 0.618;
 const BEADS_EACH = 2;
 
 // Everything painted in this act, on one picture, in its own dots.
@@ -451,6 +453,7 @@ export function buildPipeline(palette) {
 
   return {
     group,
+    hold: HOLD,
     floor: 0,
     // The cable from the rack room goes through Suricata's gate on its way to the machines that report, because that is what Suricata
     // is: something the network's own traffic passes through. The one that leaves goes out from behind Logstash.
@@ -468,7 +471,7 @@ export function buildPipeline(palette) {
       // The whole flow stands there from the first frame, dark, and lights up in the direction the data goes: a part's ring, its own
       // surfaces and its name come up as the flow reaches it, and the cable to it is drawn as it does. The first four are lit when the
       // act arrives, which is the frame its heading is read beside.
-      const drawn = clamp01(p * 1.5 + 0.44);
+      const drawn = clamp01(p * 1.12 + 0.44);
       order.forEach((key, i) => {
         const item = built[key];
         const k = ease(clamp01((drawn - item.at * 0.8) / 0.18));
@@ -510,7 +513,7 @@ export function buildPipeline(palette) {
       pages.instanceMatrix.needsUpdate = true;
       air.rotation.y = t * 0.01;
     },
-    // The whole map for the first third of the act, then down and in over it.
+    // The whole map for the first third of the hold, then down and in over it.
     mod: (p) => {
       const settle = ease(clamp01(p / 0.34));
       const enter = ease(clamp01((p - 0.34) / 0.66));
