@@ -9,12 +9,12 @@ import { builtOf, lightsOf, partList } from "./parts.js";
 import { PC, SOCKET, inTown } from "./pc.js";
 import { signOf } from "./signs.js";
 import { PLOTS, lane } from "./street.js";
-import { nameOf, settled, share, spotIn, standsAt, view } from "./views.js";
+import { says, settled, share, standsAt, view } from "./views.js";
 
 // When each thing happens, as a share of the hold.
 const BEATS = {
-  pi: [0.04, 0.115], agents: [0.135, 0.2], laptop: [0.245, 0.325], scan: [0.352, 0.44],
-  brute: [0.508, 0.575], cowrie: [0.636, 0.715], trace: [0.77, 0.82], block: [0.836, 0.876], gone: [0.888, 0.94]
+  pi: [0.039, 0.111], agents: [0.13, 0.193], laptop: [0.236, 0.314], scan: [0.34, 0.425],
+  brute: [0.49, 0.555], cowrie: [0.614, 0.69], trace: [0.743, 0.792], block: [0.82, 0.859], gone: [0.897, 0.947]
 };
 // The Raspberry Pi: the middle of its board on the desk, its size, and how high its top is.
 const PI = { x: 126, z: 38, w: 20, d: 13.4, top: 1.6 };
@@ -220,28 +220,30 @@ export function buildDetection(stage) {
     home: view(115, 30, 6, -30, -13, 101, 100)
   };
   const stands = [
-    [0, views.alone], [0.012, views.alone], [0.048, views.both], [0.21, views.both], [0.25, views.three], [0.447, views.three],
-    [0.513, views.door], [0.578, views.door], [0.642, views.plot], [0.718, views.plot], [0.778, views.three], [0.93, views.three],
-    [0.995, views.home], [1, views.home]
+    [0, views.alone], [0.012, views.alone], [0.046, views.both], [0.203, views.both], [0.241, views.three], [0.431, views.three],
+    [0.495, views.door], [0.558, views.door], [0.62, views.plot], [0.693, views.plot], [0.751, views.three], [0.937, views.three], [1, views.home]
   ];
-  // One name at a time, each said where its thing is.
-  const say = (words, sub, at, to, shown) => ({ plate: nameOf(inner, palette, words, sub, at, to), shown });
-  const [atLaptop, onIt] = [[lap[0] + 2, 37, lap[2]], [lap[0] + 1, 26.4, lap[2] - 7]];
-  const names = [
-    say("Raspberry Pi", "Wazuh Manager", [PI.x + 9, 30, PI.z + 2], pi.at(-3.4, 14.8, -1.8), [0.092, 0.135]),
-    say("Wazuh agents", "on the watched machines", [roofs[0].x - 7.5, roofs[0].y + 19, roofs[0].z], roofs[0].clone().setY(roofs[0].y + 0.9), [0.144, 0.216]),
-    say("Kali, on the laptop", "the outside attacker", atLaptop, onIt, [0.288, 0.346]),
-    say("Nmap scan", "each watched machine notices", spotIn(views.three, -0.02, -0.92), [ROUTER.x, 0.4, ROUTER.z + ROUTER.d / 2], [0.36, 0.456]),
-    say("SSH brute force, port 22", "Permission denied", spotIn(views.door, 0.1, 0.84), null, [0.518, 0.59]),
-    say("Port 2222 is Cowrie", "refuses logins, keeps each one", spotIn(views.plot, 0.1, 0.9), pi.before(0).setY(PI.top + 9.3), [0.65, 0.724]),
-    say("Traced", "attacker's address confirmed", atLaptop, onIt, [0.788, 0.832]),
-    say("Blocked", "Connection timed out", spotIn(views.three, 0.42, -0.92), pi.at(-5.4, 2.8, 4.4), [0.85, 0.888])
-  ];
+  // The upper edge of the laptop's screen, wherever the lid has it. In the lid's own measures that is the side away from the hinge.
+  desk.terminal.geometry.computeBoundingBox();
+  const { min, max } = desk.terminal.geometry.boundingBox;
+  const [screenTop, onScreen, onWatch] = [new THREE.Vector3((min.x + max.x) / 2, max.y, max.z), new THREE.Vector3(), pi.at(-3.4, 14.8, -1.8)];
+  const say = says(3, inner, palette, [
+    [0, "Home PC", "nobody watching it yet", [PC.at[0] + 4, PC.high + 0.5, PC.at[2]]],
+    [0.054, "Raspberry Pi", "Wazuh Manager", onWatch],
+    [0.133, "Wazuh agents", "on the watched machines", roofs[0].clone().setY(roofs[0].y + 0.9)],
+    [0.247, "Kali, on the laptop", "the outside attacker", onScreen],
+    [0.34, "Nmap scan", "each watched machine notices", onScreen],
+    [0.464, "SSH brute force, port 22", "Permission denied", inTown(X, CHIP_TOP + 5.2, front + 0.3)],
+    [0.606, "Port 2222 is Cowrie", "refuses logins, keeps each one", pi.before(0).setY(PI.top + 9.3)],
+    [0.734, "Traced", "attacker's address confirmed", onScreen],
+    [0.815, "Blocked", "Connection timed out", onScreen],
+    [0.898, "Raspberry Pi", "still on watch", onWatch]
+  ]);
 
   const colour = new THREE.Color();
   return stage.act(3, {
-    inner, faces: -14, hold: 0.917, contained: false, views: stands,
-    update(time, p) {
+    inner, faces: -14, hold: 0.95, contained: false, views: stands,
+    update(time, p, camera) {
       const now = stage.at < 3 ? 0 : settled() ? 1 : stage.along < 3 ? 0 : p;
       const beat = Object.fromEntries(Object.entries(BEATS).map(([name, range]) => [name, share(range, now)]));
 
@@ -302,7 +304,8 @@ export function buildDetection(stage) {
       if (beat.block > 0.5) { lines.length = 0; lines.push("$ ssh -p 2222 root@raspberrypi", "!Connection timed out"); }
       // Its screen is on while the reader stands before it. On the way to somewhere else it would go by close behind the words.
       desk.laptopIs(laptopDown, laptopOpen, lines, ease(clamp01(standsAt(stands, views.three, now) * 4 - 3)));
-      for (const { plate, shown: [a, b] } of names) plate.show(!settled() && now >= a && now < b);
+      onScreen.copy(screenTop).applyMatrix4(desk.terminal.matrix);
+      say(now, stage.reads(3) && !settled(), time, camera);
 
       if (stage.at !== 3) return;
       stage.near = standsAt(stands, views.door, now);

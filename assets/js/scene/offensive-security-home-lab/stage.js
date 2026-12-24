@@ -27,6 +27,8 @@ export function buildStage(models) {
     get along() { return along; },
     // The act whose things these are, whichever half of a ride the reader is on.
     get at() { return Math.round(along); },
+    // Whether an act's names are up: while it is read, at the end of the ride to it and at the start of the ride on.
+    reads: (number) => along > number - 0.2 && along < number + 0.12,
     // The clock and the camera, as the engine gave them to that act.
     time: 0, eye: null,
     // How close the reader stands to the town, said by the act: 1 is in the middle of it.

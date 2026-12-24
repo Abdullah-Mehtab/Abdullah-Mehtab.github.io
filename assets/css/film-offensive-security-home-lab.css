@@ -180,9 +180,13 @@ body.film .tag::before {
     The first act goes from the whole desk to the laptop, the targets, Kali and the PC, and the second into the PC and from house to house.
     At the shared 240vh the first move, to the laptop, was over in a few turns of the wheel. Owner, 2026-12-24: it "moves from start of
     page to laptop view very quickly", and a longer scroll is fine.
+
+    All four acts are tall enough for each of their names to stay for four fifths of the window's height, which is eight turns of a wheel in
+    a window 985px tall and a little over three seconds when the film plays. The owner that day, of names that came and went faster: it
+    "feels too quick".
   */
   body.film #overview {
-    height: 480vh;
+    height: 520vh;
   }
 
   body.film #lab {
@@ -201,8 +205,8 @@ body.film .tag::before {
   /*
     Act four puts one thing after another on the desk, the Raspberry Pi, the agents and the laptop, plays the attack from there in five
     steps, the scan, the SSH brute force, Cowrie on 2222, the trace, the block, and takes the laptop away. Owner, 2026-12-24: do them
-    "one by one neatly", and a longer scroll is fine. 1200vh gives each of the nine 400 to 900px on a 900px tall screen, and each move of
-    the camera between them about 600px.
+    "one by one neatly", and a longer scroll is fine. 1200vh gives each of its ten names 700 to 1400px on a 900px tall screen, the camera's
+    move to what it names included.
   */
   body.film #detection {
     height: 1200vh;

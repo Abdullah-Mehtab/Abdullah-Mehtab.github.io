@@ -1,6 +1,7 @@
 // ABOUTME: Where the reader stands in the Home Lab's world: a view is a place that is kept in the middle of what an act's words leave
 // ABOUTME: free of the window, with room round it, so every size of window sees the same thing. Also what each act hands to the engine.
 import { THREE, clamp01, ease, lerp, nameplate } from "../kit.js";
+import { oneAtATime, roomBeside } from "../names.js";
 
 const FOV = 34;
 const toRadians = (degrees) => (degrees * Math.PI) / 180;
@@ -11,33 +12,8 @@ export const settled = () => lessMotion.matches || document.body.dataset.motion 
 const mixed = (from, to, k) => Object.fromEntries(Object.keys(from).map((key) => [key, lerp(from[key], to[key], k)]));
 export const share = ([from, to], p) => clamp01((p - from) / (to - from));
 
-// The part of the window that each act's words leave free, in the page's pixels. Measured once for each size of the window, and again when
-// the page has narrowed its words to make room for the scene. Up to so wide a window the engine puts the scene above the words.
-const NARROW = 820;
-const free = { at: "", rooms: [] };
-function roomBeside(act) {
-  const [w, h] = [window.innerWidth, window.innerHeight];
-  const at = `${w}x${h} ${document.body.classList.contains("scene-live")}`;
-  if (free.at !== at) {
-    const header = document.querySelector(".site-header");
-    const top = header ? Math.max(header.getBoundingClientRect().bottom, 0) : 0;
-    free.at = at;
-    free.rooms = [...document.querySelectorAll("main > .act")].map((section) => {
-      if (w <= NARROW) return { left: 0, right: w, top, bottom: h * 0.5 };
-      const words = document.createTreeWalker(section.querySelector(".act-pin") || section, NodeFilter.SHOW_TEXT);
-      const range = document.createRange();
-      let ends = 0;
-      while (words.nextNode()) {
-        if (!words.currentNode.textContent.trim()) continue;
-        range.selectNodeContents(words.currentNode);
-        for (const box of range.getClientRects()) ends = Math.max(ends, box.right);
-      }
-      // Clear of the words on one side, and of the marks for the acts on the other.
-      return { left: Math.min(ends + 36, w * 0.62), right: w - 56, top: top + 12, bottom: h - 44 };
-    });
-  }
-  return free.rooms[act];
-}
+// How clear of an act's words what is seen beside them is kept, in the page's pixels.
+const CLEAR = 36;
 
 const pose = { position: new THREE.Vector3(), look: new THREE.Vector3(), fov: FOV };
 const [ahead, right, up] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
@@ -115,21 +91,21 @@ export function actOf(number, acts, { inner, faces = 0, hold, contained = true, 
     group, hold, contained,
     // Where the engine's own camera would be. It asks for that to set the acts apart, and takes no picture from there.
     mod: () => ({ dx: 0, dy: 20, dz: 80, df: 0 }),
-    camera: (held) => poseOf(roomBeside(number), seen(settled() ? 1 : held), group),
+    camera: (held) => poseOf(roomBeside(number, CLEAR), seen(settled() ? 1 : held), group),
     // The next act's words leave another part of the window free, so the room is on its way from the one to the other as the view is.
-    ride: (k) => poseOf(mixed(roomBeside(number), roomBeside(number + 1), k), mixed(seen(1), acts[number + 1].first(), k), group),
+    ride: (k) => poseOf(mixed(roomBeside(number, CLEAR), roomBeside(number + 1, CLEAR), k), mixed(seen(1), acts[number + 1].first(), k), group),
     update: (time, p, camera) => update(time, clamp01(p / hold), camera)
   };
 }
 
-// A name over something, with a thin line to it, on a card like the town's own signs, for there are lit windows behind most of them. A long
-// second line is set smaller, for the plate can only be so wide.
-export function nameOf(group, palette, words, sub, at, to) {
+// What an act says, one name at a time: [from, name, second line, to], `from` being the share of the hold at which it takes over from the one
+// before. They are on cards like the town's own signs, for there are lit windows behind most of them. A long second line is set smaller, for the
+// plate can only be so wide.
+export const says = (act, group, palette, names) => oneAtATime((words, sub) => nameOf(group, palette, words, sub), names, { act, colour: palette.accents[act] });
+function nameOf(group, palette, words, sub) {
   const plate = nameplate(words, sub, palette.accents[0], palette.deep, 44, true, Math.min(40, Math.floor(580 / (sub.length * 0.6))));
-  plate.position.set(...at);
   plate.userData.primary = true;
-  plate.userData.tag = palette.lightRoom ? { paper: "rgba(255, 255, 255, 0.9)", ink: "#0b0f14" } : { paper: "rgba(7, 8, 11, 0.84)", ink: "#f2f7fb" };
-  if (to) plate.userData.names = new THREE.Vector3(...to);
+  plate.userData.tag = palette.lightRoom ? { paper: "rgba(255, 255, 255, 0.95)", ink: "#0b0f14" } : { paper: "rgba(7, 8, 11, 0.94)", ink: "#f2f7fb" };
   plate.show = (shown) => { plate.material.opacity = shown ? 1 : 0; };
   group.add(plate);
   return plate;
