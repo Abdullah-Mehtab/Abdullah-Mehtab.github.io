@@ -42,10 +42,11 @@ body.film[data-scene] {
 
 /* An act is as tall as what happens in it takes: each of its names stays for four fifths of the window's height, which is eight turns of a wheel
    in a window 985px tall and a little over three seconds when the film plays, and what is left is the ride to the next act, as long as it was
-   made (owner, 2026-12-24: at the heights they had, a reader who scrolls found it "feels too quick"). */
+   made (owner, 2026-12-24: at the heights they had, a reader who scrolls found it "feels too quick"). The last act is as tall as its words
+   take to read. */
 @media (min-width: 901px) and (min-height: 641px) and (prefers-reduced-motion: no-preference) {
   body.film #overview { height: 435vh; }
   body.film #reading { height: 545vh; }
   body.film #fitting { height: 377vh; }
-  body.film #testing { height: 445vh; }
+  body.film #testing { height: 464vh; }
 }
