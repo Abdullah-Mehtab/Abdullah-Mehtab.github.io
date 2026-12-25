@@ -6,7 +6,7 @@ import { access as accessOnDisk, mkdir, readdir as readdirOnDisk, readFile as re
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { availableParallelism } from 'node:os';
-import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -109,7 +109,8 @@ function toDisplayPath(filePath) {
 
 function isInsideRepo(filePath) {
   const rel = relative(repoRoot, filePath);
-  return rel === '' || !rel.startsWith('..');
+  // On Windows the way to another drive is the full path there, with no .. in it.
+  return rel === '' || !(rel.startsWith('..') || isAbsolute(rel));
 }
 
 // The fault planted for this run, or null on every ordinary run. --prove runs one check against a
@@ -123,7 +124,11 @@ function isInsideRepo(filePath) {
 //   { missing }              the file reads as absent
 //   { dropFirstIn }          the folder lists without its first entry
 //   { gitTracks }            git reports this path as tracked as well
+// The first takes more of its kind in `also`, for a fault that is only there once two files are changed.
 let plantedFault = null;
+
+const editsOf = (fault) => [fault, ...(fault?.also ?? [])].filter((edit) => edit?.file);
+const plantedEdits = (filePath) => editsOf(plantedFault).filter((edit) => edit.file === toDisplayPath(resolve(filePath)));
 
 function isPlanted(filePath, key) {
   return Boolean(plantedFault && plantedFault[key] && toDisplayPath(resolve(filePath)) === plantedFault[key]);
@@ -136,9 +141,10 @@ function absentFile(filePath) {
 async function readFile(filePath, encoding) {
   if (isPlanted(filePath, 'missing')) throw absentFile(filePath);
   const content = await readFileOnDisk(filePath, encoding);
-  if (!isPlanted(filePath, 'file')) return content;
-  if (typeof content !== 'string') throw new Error(`The planted fault edits ${plantedFault.file}, which was read as bytes and not as text.`);
-  return content.replace(plantedFault.find, () => plantedFault.replace);
+  const edits = plantedEdits(filePath);
+  if (edits.length === 0) return content;
+  if (typeof content !== 'string') throw new Error(`The planted fault edits ${edits[0].file}, which was read as bytes and not as text.`);
+  return edits.reduce((changed, { find, replace }) => changed.replace(find, () => replace), content);
 }
 
 async function stat(filePath) {
@@ -171,9 +177,9 @@ function listGitTracked(folders) {
 // A fault that changes nothing would let its check pass for the wrong reason, so it is confirmed
 // against the real site before the check runs.
 async function plantFault(fault) {
-  if (fault.file) {
-    const content = await readFileOnDisk(resolve(repoRoot, fault.file), 'utf8');
-    if (!content.includes(fault.find)) throw new Error(`The fault cannot be planted: ${fault.file} does not contain ${JSON.stringify(fault.find)}.`);
+  for (const { file, find } of editsOf(fault)) {
+    const content = await readFileOnDisk(resolve(repoRoot, file), 'utf8');
+    if (!content.includes(find)) throw new Error(`The fault cannot be planted: ${file} does not contain ${JSON.stringify(find)}.`);
   }
   if (fault.missing) await accessOnDisk(resolve(repoRoot, fault.missing));
   if (fault.dropFirstIn && (await readdirOnDisk(resolve(repoRoot, fault.dropFirstIn))).length === 0) {
@@ -240,6 +246,7 @@ function isCurrentSitePath(pathname) {
     || pathname.startsWith('/assets/')
     || pathname.startsWith('/classic/')
     || pathname.startsWith('/play/')
+    || pathname.startsWith('/kali/')
   );
 }
 
@@ -630,15 +637,20 @@ async function checkKaliMachineFiles() {
   // The bridge's CA is made inside each visitor's machine; a key in the published files would be a private key on
   // GitHub (kali-src/Dockerfile and build.mjs keep it out, this catches a build that did not).
   const keys = [];
+  let listed = 0;
   const walk = (entries, path) => {
     for (const entry of entries) {
       const [name, , , mode, , , target] = entry;
       if (Array.isArray(target)) walk(target, `${path}/${name}`);
-      else if ((mode & 0xf000) === 0x8000 && !flat.has(target)) missing.push(`${name} (${target})`);
+      else if ((mode & 0xf000) === 0x8000) {
+        listed++;
+        if (!flat.has(target)) missing.push(`${name} (${target})`);
+      }
       if (`${path}/${name}`.startsWith('/etc/kali-web-bridge/') || /\.key$/.test(name) && path.includes('kali-web-bridge')) keys.push(`${path}/${name}`);
     }
   };
   walk(fsJson.fsroot || [], '');
+  if (listed === 0) failures.push('kali/machine/fs.json lists no file under "fsroot", so none was looked for in kali/machine/flat/; rebuild with node kali-src/build.mjs.');
   if (missing.length) {
     failures.push(`kali/machine/flat/ lacks ${missing.length} file(s) that fs.json lists, for example ${missing.slice(0, 3).join(', ')}; rebuild with node kali-src/build.mjs.`);
   }
@@ -1122,14 +1134,30 @@ async function checkVisitorTableOneDoor() {
     }
   }
 
-  // The policies as the files leave them: each create adds one, each drop removes it, in order.
-  const insertPoliciesLeftBy = (sql) => {
+  // The table's rules as the files leave them, in order: each create adds a policy, each drop removes it, and row level security, without
+  // which no policy counts, is on or off as it was last set. Read in every way Postgres takes them: a name with or without quotes, the table
+  // with or without "public.", and a policy that does not say what it is for, which is then for everything.
+  const visitorTable = String.raw`(?:"?public"?\s*\.\s*)?"?visitor_events"?(?![\w$])`;
+  const policyName = String.raw`("[^"]+"|[\w$]+)`;
+  const statements = new RegExp([
+    String.raw`drop\s+policy\s+(?:if\s+exists\s+)?${policyName}\s+on\s+${visitorTable}`,
+    String.raw`create\s+policy\s+${policyName}\s+on\s+${visitorTable}([^;]*)`,
+    String.raw`alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${visitorTable}([^;]*)`
+  ].join('|'), 'gi');
+  const rulesLeftBy = (sql) => {
     const open = new Set();
-    for (const [, dropped, created, target] of sql.matchAll(/drop\s+policy\s+(?:if\s+exists\s+)?"([^"]+)"\s+on\s+public\.visitor_events|create\s+policy\s+"([^"]+)"\s+on\s+public\.visitor_events\s+(?:as\s+\w+\s+)?for\s+(\w+)/gi)) {
-      if (dropped) open.delete(dropped);
-      else if (/^(insert|all|update|delete)$/i.test(target)) open.add(created);
+    let rowSecurity = false;
+    const asStored = (written) => (written.startsWith('"') ? written.slice(1, -1) : written.toLowerCase());
+    const withoutComments = sql.replace(/"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\/|--[^\n]*/g, (part) => (/^["']/.test(part) ? part : ' '));
+    for (const [, dropped, created, terms, change] of withoutComments.matchAll(statements)) {
+      if (dropped) open.delete(asStored(dropped));
+      if (created) {
+        const action = terms.split(/\b(?:using|with\s+check)\b/i)[0].match(/\bfor\s+(\w+)/i)?.[1] ?? 'all';
+        if (!/^select$/i.test(action)) open.add(asStored(created));
+      }
+      for (const [, setTo] of (change ?? '').matchAll(/\b(enable|disable)\s+row\s+level\s+security\b/gi)) rowSecurity = /^enable$/i.test(setTo);
     }
-    return [...open];
+    return { open: [...open], rowSecurity };
   };
   const migrationFolder = resolve(repoRoot, 'supabase/migrations');
   const migrations = (await readdir(migrationFolder)).filter((name) => name.endsWith('.sql')).sort();
@@ -1141,8 +1169,12 @@ async function checkVisitorTableOneDoor() {
     return;
   }
   for (const [where, sql] of [['supabase/migrations, applied in order,', applied], ['supabase/schema.sql', schema]]) {
-    for (const policy of insertPoliciesLeftBy(sql)) {
+    const { open, rowSecurity } = rulesLeftBy(sql);
+    for (const policy of open) {
       failures.push(`${where} leaves the policy "${policy}" letting a caller write to visitor_events directly. Only the visitor-proof edge function may write that table.`);
+    }
+    if (!rowSecurity) {
+      failures.push(`${where} leaves row level security off on visitor_events, so no policy counts and anyone holding the public key can write that table. Turn it on: alter table public.visitor_events enable row level security.`);
     }
   }
 }
@@ -1166,7 +1198,10 @@ async function checkThemeLife(baseUrl) {
   const lives = defined[1].split(',').map((name) => name.trim().split(':')[0].trim()).filter(Boolean);
   for (const theme of withLife) if (!lives.includes(theme)) failures.push(`portfolio-v2.js loads theme-life.js for "${theme}", but theme-life.js has no life for it.`);
   for (const theme of lives) if (!withLife.includes(theme)) failures.push(`theme-life.js has a life for "${theme}", but portfolio-v2.js never loads it for that theme (themesWithLife).`);
-  if (withLife.length === 0) return;
+  if (withLife.length === 0) {
+    failures.push('No theme is listed as having a life, neither in themesWithLife in assets/js/portfolio-v2.js nor in lives in assets/js/theme-life.js, so none was picked and nothing was checked.');
+    return;
+  }
 
   const browser = await launchTestBrowser('plain');
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -1803,6 +1838,7 @@ async function measureFocusRing(page) {
   });
   // An item off the screen is measured, not skipped. Its ring changes no pixels, and that is the fault to report: the
   // keyboard is somewhere the visitor cannot see, such as a skip link that never comes into view.
+  // One that has shrunk to nothing has no ring to measure, and says so.
   if (!target || target.box.width < 2) return target && { ...target, skipped: true };
   const withRing = await page.screenshot({ encoding: "base64", captureBeyondViewport: false });
   const hide = await page.addStyleTag({ content: "*:focus-visible { outline-color: transparent !important; }" });
@@ -1846,7 +1882,8 @@ async function checkFocusRing(browser, baseUrl) {
   const judge = (theme, where, m) => {
     const label = `In the ${theme} theme, the keyboard focus ring on "${m.text}" (${where}, ${pageName})`;
     const perimeter = 2 * (m.box.width + m.box.height);
-    if (m.n < perimeter * 0.5) failures.push(`${label} changes only ${m.n} pixels, so it cannot be seen.`);
+    if (m.skipped) failures.push(`${label} cannot be seen: what it goes round is ${m.box.width.toFixed(1)}px wide.`);
+    else if (m.n < perimeter * 0.5) failures.push(`${label} changes only ${m.n} pixels, so it cannot be seen.`);
     else if (m.ratio < 3) failures.push(`${label} is ${m.ratio.toFixed(2)}:1 against what is behind it; it needs 3:1. The ring's colours are beside ":focus-visible" in assets/css/portfolio-v2.css.`);
   };
   for (const theme of themes) {
@@ -1866,7 +1903,7 @@ async function checkFocusRing(browser, baseUrl) {
       await page.keyboard.press("Tab");
       await new Promise((r) => setTimeout(r, 60));
       const first = await measureFocusRing(page);
-      if (!first || first.skipped) continue;
+      if (!first) continue;
       if (!first.inHeader) { counts.page++; judge(theme, "page", first); continue; }
       // A header control is measured twice: with the header as it is at the top of the page, and
       // as it is once the page has scrolled. Focus stays where it is while the page moves.
@@ -2322,6 +2359,8 @@ const EDGE_CHROME_SHARE = 0.06;
 // pixel letterbox bar changes a seventh of the bar's rectangle and that is the whole of it.
 const CHROME_DRAWN_SHARE = 0.02;
 const COLUMN_EDGE_DRIFT = 64;
+// What film.js builds round every film, and how many of each. A piece that is no longer built leaves nothing to measure, so each is asked for.
+const FILM_CHROME = { 'film-progress': 1, 'film-spine': 1, 'film-act-nav': 1, 'film-play': 1, 'film-bar': 2 };
 
 async function checkFilmEdgeChrome(baseUrl) {
   const routes = await filmRoutes();
@@ -2349,6 +2388,9 @@ async function checkFilmEdgeChrome(baseUrl) {
           const bar = document.querySelector('.site-header');
           if (!bar) return 'missing';
           const background = getComputedStyle(bar).backgroundColor;
+          let opacity = 1;
+          for (let el = bar; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
+          if (opacity < 0.999) return `${background} with an opacity of ${opacity}`;
           if (background === 'transparent') return background;
           // Two serialisations, and reading only the first is how this check passed a header
           // that was 95% opaque: a color-mix comes back as color(srgb r g b / a), not as rgba().
@@ -2356,7 +2398,8 @@ async function checkFilmEdgeChrome(baseUrl) {
           const alpha = slash >= 0
             ? Number(background.slice(slash + 1, background.lastIndexOf(')')))
             : (background.startsWith('rgba') ? Number(background.slice(background.lastIndexOf(',') + 1, -1)) : 1);
-          return Number.isFinite(alpha) && alpha < 0.999 ? background : null;
+          // Asked this way round, because an alpha that is no number, such as the word none, is not a solid one.
+          return alpha >= 0.999 ? null : background;
         });
         // The running head is type a reader is meant to read, so it is held to the same 12px floor
         // as every label in the scene. It was 9.6px, the faintest type on the page, until a
@@ -2498,7 +2541,7 @@ async function checkFilmEdgeChrome(baseUrl) {
         } catch (error) {
           if (error?.name !== 'TimeoutError') throw error;
         }
-        const pieces = await page.evaluate(() => [...document.querySelectorAll('.film-progress, .film-spine, .film-act-nav, .film-play, .film-bar')]
+        const pieces = await page.evaluate((selector) => [...document.querySelectorAll(selector)]
           .map((el, i) => {
             el.dataset.filmChromeId = String(i);
             const rect = el.getBoundingClientRect();
@@ -2509,9 +2552,10 @@ async function checkFilmEdgeChrome(baseUrl) {
               width: rect.width,
               height: rect.height
             };
-          }));
-        if (pieces.length === 0) {
-          failures.push(`${route} builds none of the film's own chrome at ${size.width}x${size.height}, so whether any of it reaches the reader could not be measured.`);
+          }), Object.keys(FILM_CHROME).map((name) => `.${name}`).join(', '));
+        for (const [name, asked] of Object.entries(FILM_CHROME)) {
+          const built = pieces.filter((piece) => piece.name === name).length;
+          if (built < asked) failures.push(`${route} is missing its ${name} at ${size.width}x${size.height}: ${built} of ${asked} there. film.js builds it on every film page.`);
         }
         const withAll = await shotOf();
         for (const piece of pieces) {
@@ -3125,6 +3169,7 @@ async function checkFilmSequenceWiring(baseUrl) {
               if (joins[r].map(drawn).some((end) => end < joinedAt)) reaching.push(r);
             }
             out.push({
+              id: node.uuid,
               shown: drawn(node),
               runs,
               declaredRuns: joins.length,
@@ -3146,10 +3191,21 @@ async function checkFilmSequenceWiring(baseUrl) {
           );
           continue;
         }
-        settled.forEach((part, i) => {
-          const before = opening[i];
-          if (!before) return;
-          if (part.shown > 0 && before.shown / part.shown < WIRING_OPENING_SHARE) {
+        settled.forEach((part) => {
+          if (part.shown < JOINED_NODE_DRAWN) {
+            failures.push(
+              `${route} act ${band.act} declares itself a sequence and never draws its wiring: ${Math.round(WIRING_SETTLED * 100)}% through the act it is at ${part.shown.toFixed(2)} of full strength, so the flow its heading names is a set of parts with nothing between them.`
+            );
+            return;
+          }
+          const before = opening.find((one) => one.id === part.id);
+          if (!before) {
+            failures.push(
+              `${route} act ${band.act} opens without wiring it has ${Math.round(WIRING_SETTLED * 100)}% through: its set only puts it in the scene later, and the opening is the frame the act rail and a deep link both land on, and the one its heading is read beside.`
+            );
+            return;
+          }
+          if (before.shown / part.shown < WIRING_OPENING_SHARE) {
             failures.push(
               `${route} act ${band.act} declares itself a sequence and opens on a frame where its wiring is drawn at ${before.shown.toFixed(2)} against the ${part.shown.toFixed(2)} it reaches by ${Math.round(WIRING_SETTLED * 100)}% through the act, while the camera is still parked. That is under ${Math.round(WIRING_OPENING_SHARE * 100)}% of its own strength in the frame the act rail and a deep link both land on, and the frame its heading is read beside.`
             );
@@ -3207,8 +3263,101 @@ const TRAFFIC_THROUGH = 0.005;
 const TRAFFIC_MOVES = 4;
 // Long enough for the slowest bead on the page to get most of the way along its run.
 const TRAFFIC_FRAMES = 180;
+// How long something that belongs to no set is watched before it is told from the dust, which hangs there: a packet on Cyber Sentinel's cable
+// goes 20 units in it.
+const TRAFFIC_TOLD_BY = 30;
 
-// Nothing a set moves along a path travels through a body it is not arriving at.
+// Gives the page a watch on the dots that move and belong to no set: the packets of a cable that runs from the first set of a film to its last,
+// 22 of them on Cyber Sentinel. A look through each set for what moves in it never meets them.
+//
+// They pass under the beam of Suricata's gate, so a box round a body will not do here, and each packet is asked whether it is inside the body
+// itself. A line from inside a closed shape goes out through its surface once more than it goes in. It is asked along four lines that point
+// away from each other, because a flat sheet is crossed by some of them and never by all four.
+function giveCableWatch() {
+  window.watchTheCable = (index, moves) => {
+    const film = window.chapterFilm;
+    const root = film.stations[index].group;
+    const shown = (node) => { for (let p = node; p; p = p.parent) if (!p.visible) return false; return true; };
+    const marked = (node, key) => { for (let p = node; p; p = p.parent) if (p.userData && p.userData[key]) return true; return false; };
+    const solids = [];
+    root.traverse((node) => {
+      if (!node.isMesh || !shown(node) || marked(node, 'ambient') || marked(node, 'caption') || marked(node, 'connective')) return;
+      const material = [].concat(node.material)[0];
+      if (!material || material.transparent || material.visible === false) return;
+      if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
+      solids.push(node);
+    });
+    const dots = [];
+    for (const child of film.scene.children) {
+      if (film.stations.some((station) => station.group === child)) continue;
+      child.traverse((node) => {
+        if (!node.isPoints || !shown(node) || marked(node, 'ambient')) return;
+        for (let i = 0; i < node.geometry.attributes.position.count; i++) dots.push({ node, i });
+      });
+    }
+    const V = film.camera.position.constructor;
+    const placeOf = ({ node, i }) => new V().fromBufferAttribute(node.geometry.attributes.position, i).applyMatrix4(node.matrixWorld);
+    const LINES = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]].map(([x, y, z]) => new V(x + 0.013, y + 0.029, z - 0.017)); // off the slant, so none runs along an edge
+    const [a, b, c, p, q, s] = Array.from({ length: 6 }, () => new V());
+    const timesInside = (geometry, at, line) => {
+      const position = geometry.attributes.position;
+      const { index } = geometry;
+      let over = 0;
+      for (let t = 0; t + 2 < (index ? index.count : position.count); t += 3) {
+        [a, b, c].forEach((corner, k) => corner.fromBufferAttribute(position, index ? index.getX(t + k) : t + k));
+        b.sub(a);
+        c.sub(a);
+        p.crossVectors(line, c);
+        const turn = b.dot(p);
+        if (Math.abs(turn) < 1e-9) continue;
+        s.subVectors(at, a);
+        const u = s.dot(p) / turn;
+        if (u < 0 || u > 1) continue;
+        q.crossVectors(s, b);
+        const v = line.dot(q) / turn;
+        if (v < 0 || u + v > 1 || c.dot(q) / turn <= 0) continue;
+        over += turn > 0 ? -1 : 1;
+      }
+      return Math.abs(over);
+    };
+    const holds = (node, at) => {
+      const inIts = (matrix) => {
+        const local = at.clone().applyMatrix4(matrix.invert());
+        return node.geometry.boundingBox.containsPoint(local) && LINES.every((line) => timesInside(node.geometry, local, line) > 0);
+      };
+      if (!node.isInstancedMesh) return inIts(node.matrixWorld.clone());
+      for (let k = 0; k < node.count; k++) {
+        const own = node.matrixWorld.clone();
+        node.getMatrixAt(k, own);
+        if (inIts(own.premultiply(node.matrixWorld))) return true;
+      }
+      return false;
+    };
+
+    const began = dots.map(placeOf);
+    const read = { samples: 0, through: 0, where: null };
+    let packets = null;
+    return {
+      read,
+      look(frame, toldBy) {
+        if (frame === toldBy) packets = dots.filter((dot, i) => placeOf(dot).distanceTo(began[i]) >= moves);
+        if (!packets) return;
+        for (const packet of packets) {
+          const at = placeOf(packet);
+          const beside = root.worldToLocal(at.clone());
+          // Beside this set, and not on the way to another.
+          if (Math.abs(beside.x) > 200 || Math.abs(beside.z) > 200) continue;
+          read.samples++;
+          if (!solids.some((node) => holds(node, at))) continue;
+          read.through++;
+          read.where ??= [beside.x, beside.y, beside.z].map(Math.round);
+        }
+      }
+    };
+  };
+}
+
+// Nothing a set moves along a path travels through a body it is not arriving at, and nothing on a cable between the sets goes through one of them.
 async function checkFilmTrafficPaths(baseUrl) {
   const routes = await filmRoutes();
   if (routes.length === 0) {
@@ -3221,6 +3370,8 @@ async function checkFilmTrafficPaths(baseUrl) {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    await page.evaluateOnNewDocument(giveCableWatch);
+    let packetsSeen = 0;
     for (const route of routes) {
       await openPage(page, `${baseUrl}${route}?scene-debug`, { scene: true });
       await page.evaluate(() => new Promise((done) => setTimeout(done, 1800)));
@@ -3247,8 +3398,9 @@ async function checkFilmTrafficPaths(baseUrl) {
           const tick = () => (++n > 40 ? done() : requestAnimationFrame(tick));
           requestAnimationFrame(tick);
         }));
-        const reading = await page.evaluate(async ([i, moves, frames]) => {
+        const reading = await page.evaluate(async ([i, moves, frames, toldBy]) => {
           const root = window.chapterFilm.stations[i].group;
+          const cable = window.watchTheCable(i, moves);
           const apply = (e, x, y, z) => [
             e[0] * x + e[4] * y + e[8] * z + e[12],
             e[1] * x + e[5] * y + e[9] * z + e[13],
@@ -3303,6 +3455,7 @@ async function checkFilmTrafficPaths(baseUrl) {
           const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
           for (let f = 0; f < frames; f++) {
             await nextFrame();
+            cable.look(f, toldBy);
             for (let mi = 0; mi < movers.length; mi++) {
               const mover = movers[mi];
               if (!mover.visible) continue;
@@ -3348,9 +3501,16 @@ async function checkFilmTrafficPaths(baseUrl) {
               if (boxes.some((box, k) => !ends.has(k) && holds(box, p))) through++;
             }
           }
-          return { samples, through };
-        }, [index, TRAFFIC_MOVES, TRAFFIC_FRAMES]);
+          return { samples, through, cable: cable.read };
+        }, [index, TRAFFIC_MOVES, TRAFFIC_FRAMES, TRAFFIC_TOLD_BY]);
 
+        packetsSeen += reading.cable.samples;
+        const cut = reading.cable.through / Math.max(1, reading.cable.samples);
+        if (cut > TRAFFIC_THROUGH) {
+          failures.push(
+            `${route} act ${band.act} runs the cable between its sets through a solid body, for ${(cut * 100).toFixed(1)}% of the way it goes beside this set, ceiling ${(TRAFFIC_THROUGH * 100).toFixed(1)}%, first at ${reading.cable.where.join(', ')} in the set's own units. Its packets blink out in there: move the points of the set's run.`
+          );
+        }
         if (reading.samples === 0) continue;
         measured++;
         const share = reading.through / reading.samples;
@@ -3363,6 +3523,9 @@ async function checkFilmTrafficPaths(baseUrl) {
       if (measured === 0) {
         failures.push(`${route} moves nothing along a path in any of its ${bands.length} acts, so the traffic check measured nothing. A chapter with no traffic is possible, but it has never been this one, and a check that measures nothing has to say so rather than pass.`);
       }
+    }
+    if (packetsSeen === 0) {
+      failures.push('No film moves anything along a cable between its sets, so whether one goes through a machine was not measured. Cyber Sentinel does; if its cable was renamed or moved into its sets, the check can no longer see it.');
     }
   } finally {
     await browser.close();
@@ -3482,6 +3645,9 @@ const LABEL_FLOOR = 12;
 // the label is painted in, as 46px of that picture's height. A lit film paints the picture again at
 // the size it is shown at, so until 2026-12-24 every label of one read as 46px, however small it was
 // drawn. A label that does not say counts as nought.
+//
+// Its second line is held to the floor as well, wherever it is drawn, because it does not follow the title: the Home Lab sizes it by its own
+// length, and one long sentence there would make itself too small to read. The least on 2026-12-25 was 12.4px.
 
 // Every label a set means as a name is readable somewhere in its own act.
 async function checkFilmLabelSize(baseUrl) {
@@ -3569,8 +3735,11 @@ async function checkFilmLabelSize(baseUrl) {
                 return (-p.y * 0.5 + 0.5) * window.innerHeight;
               });
               if (ends.some((e) => e === null)) return;
-              const type = (node.userData.typeShare || 0) * Math.abs(ends[0] - ends[1]);
-              if (type < floor) out.push({ text: node.userData.caption, type });
+              const tall = Math.abs(ends[0] - ends[1]);
+              const { caption, typeShare, sub, subBox } = node.userData;
+              const type = (typeShare || 0) * tall;
+              if (type < floor) out.push({ text: caption, type });
+              if (sub && (subBox.bottom - subBox.top) * tall < floor) out.push({ text: `${caption}", second line "${sub}`, type: (subBox.bottom - subBox.top) * tall });
             });
             return out;
           }, LABEL_FLOOR);
@@ -3934,8 +4103,8 @@ async function checkFilmLabelContrast(baseUrl) {
                   if (x0 < 0 || y0 < 0 || x1 > innerWidth || y1 > innerHeight) return;
                   out.push({ act: si + 1, text: node.userData.caption, rect: [x0, y0, x1, y1] });
                   // The second line alone, across its own width and band.
+                  if (!node.userData.sub) return;
                   const box = node.userData.subBox;
-                  if (!box) return;
                   let s0 = Infinity; let t0 = Infinity; let s1 = -Infinity; let t1 = -Infinity;
                   for (const [u, v] of [[-box.width / 2, 0.5 - box.top], [box.width / 2, 0.5 - box.top], [box.width / 2, 0.5 - box.bottom], [-box.width / 2, 0.5 - box.bottom]]) {
                     const p = new (camera.position.constructor)(u * (params.width || 1), v * (params.height || 1), 0);
@@ -4492,6 +4661,7 @@ async function checkFilmBodyClash(baseUrl) {
       let measured = 0;
       const caught = [];
       for (const band of bands) {
+        let drawnInAct = 0;
         for (let d = 0; d < BODY_DEPTHS; d++) {
           const depth = d / (BODY_DEPTHS - 1);
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(band.top + band.span * depth));
@@ -4500,9 +4670,10 @@ async function checkFilmBodyClash(baseUrl) {
             const tick = () => (++n > 40 ? done() : requestAnimationFrame(tick));
             requestAnimationFrame(tick);
           }));
-          const bodies = await page.evaluate(([index, solid]) => {
+          const { bodies, drawn } = await page.evaluate(([index, solid]) => {
             const film = window.chapterFilm;
-            if (!film.stations[index]) return [];
+            if (!film.stations[index]) return { bodies: [], drawn: 0 };
+            let drawn = 0;
             const g = film.stations[index].group;
             const s = g.scale.x || 1;
             const out = [];
@@ -4544,6 +4715,7 @@ async function checkFilmBodyClash(baseUrl) {
                 // A material that is switched off draws nothing, so it is not a body: the stand-in for an act not yet built is one.
                 if (n.material && n.material.visible === false) return;
                 if (n.material && n.material.opacity !== undefined && n.material.opacity < 0.05) return;
+                drawn++;
                 if (!n.geometry.boundingBox) n.geometry.computeBoundingBox();
                 if (!n.geometry.boundingBox) return;
                 n.updateWorldMatrix(true, false);
@@ -4560,9 +4732,10 @@ async function checkFilmBodyClash(baseUrl) {
                 }
               });
             });
-            return out;
+            return { bodies: out, drawn };
           }, [band.act - 1, BODY_SOLID]);
 
+          drawnInAct += drawn;
           measured += bodies.length;
           for (let a = 0; a < bodies.length; a++) {
             for (let b = a + 1; b < bodies.length; b++) {
@@ -4576,6 +4749,10 @@ async function checkFilmBodyClash(baseUrl) {
                 + '" and "' + bodies[b].label + '" are ' + deep.toFixed(1) + ' units into each other');
             }
           }
+        }
+        // Thin things count here, which are no bodies to the test above: the first act of Linear Regression is all paper.
+        if (drawnInAct === 0) {
+          failures.push(route + ' act ' + band.act + ' draws nothing that is there at any depth, only air, labels and moving dots, so its set is missing and nothing of it could be measured.');
         }
       }
 
@@ -4635,6 +4812,9 @@ async function checkFilmPlayControl(baseUrl) {
       // zero-sized box, so their computed styles differ completely while a reader sees one
       // shape; a check built on those styles passes whatever the page looks like. What a reader
       // has is the rendered mark, so that is what gets compared.
+      //
+      // Found as the part of its control that is hidden from a screen reader, and not by the name of its class. With the class of the one given
+      // to the other the two are the same triangle, and a search by name finds nothing to compare.
       const boxes = await page.evaluate(() => {
         const at = (selector) => {
           const el = document.querySelector(selector);
@@ -4643,9 +4823,14 @@ async function checkFilmPlayControl(baseUrl) {
           if (r.width < 4 || r.height < 4) return null;
           return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
         };
-        return { film: at('.film-play .film-play-icon'), video: at('.video-play .video-play-icon') };
+        const marks = { film: at('.film-play [aria-hidden="true"]') };
+        if (document.querySelector('[data-video-id]')) marks.video = at('.video-play [aria-hidden="true"]');
+        return marks;
       });
-      if (boxes.film && boxes.video) {
+      const unmarked = Object.keys(boxes).filter((name) => !boxes[name]);
+      if (unmarked.length > 0) {
+        failures.push(`${route} has no mark this check can find on its ${unmarked.join(' or its ')} control (the part with aria-hidden, 4px or more), so whether a reader can tell the two controls apart was not measured.`);
+      } else if (boxes.video) {
         const shots = {};
         for (const [name, clip] of Object.entries(boxes)) {
           shots[name] = await page.screenshot({ clip, encoding: 'base64' });
@@ -5189,7 +5374,7 @@ function startStaticServer(swaps = {}) {
       const info = await stat(filePath);
       if (!info.isFile()) throw new Error('not a file');
       const type = mimeTypes.get(extname(filePath).toLowerCase()) || 'application/octet-stream';
-      if (isPlanted(filePath, 'file')) {
+      if (plantedEdits(filePath).length > 0) {
         response.writeHead(200, { 'content-type': type });
         response.end(await readFile(filePath, 'utf8'));
         return;
@@ -5878,6 +6063,10 @@ async function checkFilmJumpLanding(baseUrl) {
         failures.push(`${route} has no act rail, so the jump landing check measured nothing.`);
         continue;
       }
+      const leftOut = await page.evaluate((inRail) => [...document.querySelectorAll('main > .act')].flatMap((act, i) => (inRail.includes(act.id) ? [] : [i + 1])), ids);
+      if (leftOut.length) {
+        failures.push(`${route} leaves act ${leftOut.join(' and act ')} out of the rail, so no reader can jump there and the running head does not say where they are. The rail takes the acts that have an id and a data-act-name.`);
+      }
       const missed = [];
       const misnamed = [];
       for (const id of ids) {
@@ -5931,32 +6120,36 @@ const VIDEO_CENTRE_TOLERANCE = 0.02;
 const VIDEO_MIN_WIDTH_SHARE = 0.6;
 
 async function checkVideoDialog(baseUrl) {
-  const routes = [];
+  const videos = [];
   for (const file of (await walkFiles(repoRoot)).filter((f) => extname(f).toLowerCase() === '.html')) {
     const shown = toDisplayPath(file);
     if (shown.startsWith('classic/') || shown.startsWith('play/')) continue;
-    if ((await readFile(file, 'utf8')).includes('data-video-id')) routes.push('/' + shown);
+    const onPage = (await readFile(file, 'utf8')).replace(/<!--[\s\S]*?-->/g, '').split('data-video-id=').length - 1;
+    for (let which = 0; which < onPage; which++) videos.push({ route: '/' + shown, which, name: `/${shown}${onPage > 1 ? ` video ${which + 1}` : ''}` });
   }
-  if (routes.length === 0) {
+  if (videos.length === 0) {
     failures.push('The video dialog check found no page with a video on it, so it measured nothing.');
     return;
   }
   const films = await filmRoutes();
+  // Marks the one of a page's videos that is being tested, after every load of it.
+  const pickVideo = (page, which) => page.evaluate((n) => { document.querySelectorAll('[data-video-id]')[n].dataset.videoUnderTest = ''; }, which);
 
   const browser = await launchTestBrowser('scene');
   try {
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-    for (const route of routes) {
+    for (const { route, which, name } of videos) {
       const problems = [];
       await openPage(page, `${baseUrl}${route}`);
+      await pickVideo(page, which);
       // The words take their column beside the scene once it is up, and the button with them.
       if (films.includes(route)) await sceneGoesLive(page);
       // A real click, so the button takes focus the way it does for a reader, and focus coming
       // back to it afterwards means something.
       const hasButton = await page.evaluate(() => {
-        const button = document.querySelector('[data-video-id] .video-play');
+        const button = document.querySelector('[data-video-under-test] .video-play');
         // Instant: the site scrolls smoothly, and a click aimed while the button is still moving misses it.
         if (button) button.scrollIntoView({ block: 'center', behavior: 'instant' });
         return Boolean(button);
@@ -5965,7 +6158,7 @@ async function checkVideoDialog(baseUrl) {
       // carry the page, and a click aimed at where the button was lands on nothing.
       if (hasButton) {
         await page.waitForFunction(() => new Promise((done) => {
-          const button = document.querySelector('[data-video-id] .video-play');
+          const button = document.querySelector('[data-video-under-test] .video-play');
           let last = button.getBoundingClientRect().top;
           let same = 0;
           const tick = () => {
@@ -5976,10 +6169,10 @@ async function checkVideoDialog(baseUrl) {
           };
           requestAnimationFrame(tick);
         }), { timeout: 15000 });
-        await page.click('[data-video-id] .video-play');
+        await page.click('[data-video-under-test] .video-play');
       }
       const opened = !hasButton ? null : await page.evaluate(async () => {
-        const button = document.querySelector('[data-video-id] .video-play');
+        const button = document.querySelector('[data-video-under-test] .video-play');
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         const dialog = document.querySelector('dialog.video-dialog');
         if (!dialog || !dialog.open) return { open: false };
@@ -6011,7 +6204,7 @@ async function checkVideoDialog(baseUrl) {
         const closed = await page.evaluate(async () => {
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
           const dialog = document.querySelector('dialog.video-dialog');
-          const button = document.querySelector('[data-video-id] .video-play');
+          const button = document.querySelector('[data-video-under-test] .video-play');
           return {
             closed: !dialog.open,
             emptied: !dialog.querySelector('.video-dialog-frame').firstChild,
@@ -6025,6 +6218,7 @@ async function checkVideoDialog(baseUrl) {
 
       // The end of the video. A fresh page, with YouTube's player API standing in for itself.
       await openPage(page, `${baseUrl}${route}`);
+      await pickVideo(page, which);
       const ended = await page.evaluate(async () => {
         let events = null;
         window.YT = {
@@ -6035,7 +6229,7 @@ async function checkVideoDialog(baseUrl) {
             getIframe() { return null; }
           }
         };
-        const button = document.querySelector('[data-video-id] .video-play');
+        const button = document.querySelector('[data-video-under-test] .video-play');
         if (!button) return null;
         button.click();
         for (let i = 0; i < 30 && !events; i++) await new Promise((done) => setTimeout(done, 20));
@@ -6048,7 +6242,7 @@ async function checkVideoDialog(baseUrl) {
       if (ended && ended.reached && !ended.closed) problems.push('stays open after the video ends');
       if (ended && ended.reached && !ended.buttonKept) problems.push('does not leave the button in place after the video ends');
 
-      for (const problem of problems) failures.push(`${route} ${problem}.`);
+      for (const problem of problems) failures.push(`${name} ${problem}.`);
     }
   } finally {
     await browser.close();
@@ -6250,6 +6444,12 @@ const TRANSIT_WHOLE_LEAD = 1.5;
 // at 80% of itself: the Offensive Security Home Lab's act three holds to 87%, and at its 80% the ride has not begun. So each
 // act is measured at the same share of its own flight; an act with the default hold is measured exactly where it was before.
 const TRANSIT_DESIGNED_HOLD = 0.46;
+// A lit film draws no streaks, and all four films are lit since 2026-12-24. Cyber Sentinel only has them switched off by that, and they are switched
+// on here for the pictures, as a weight to hold its arriving set against: one that is lost in the haze loses to them. The other three have none to
+// switch on, and next to nothing any set wins, one that cannot be seen included. So there it has to change the picture by this much once the
+// flight is most of the way there, added up over the picture's dots and their three colours. The least on 2026-12-25 was 341,000, on the
+// Expression Parser's first ride.
+const TRANSIT_SEEN = 100000;
 const transitDepthFor = (depth, hold) => hold + ((depth - TRANSIT_DESIGNED_HOLD) / (1 - TRANSIT_DESIGNED_HOLD)) * (1 - hold);
 
 async function checkFilmTransitWeight(baseUrl) {
@@ -6277,6 +6477,7 @@ async function checkFilmTransitWeight(baseUrl) {
       })));
       let measured = 0;
       const drowned = [];
+      const unseen = [];
       // Each set's own hold, where it asks for one.
       const holds = await page.evaluate(() => window.chapterFilm.stations.map((s) => (typeof s.hold === 'number' ? s.hold : null)));
       // Every act with a set after it. The last act has no flight.
@@ -6285,6 +6486,16 @@ async function checkFilmTransitWeight(baseUrl) {
           const at = transitDepthFor(depth, holds[a] === null || holds[a] === undefined ? TRANSIT_DESIGNED_HOLD : holds[a]);
           await page.evaluate((to) => window.scrollTo(0, to), Math.round(bands[a].top + bands[a].span * at));
           await settleFrozenFilm(page);
+          // What of the arriving set the film itself is drawing here. Linear Regression puts some of its sets there only as their act begins.
+          const isThere = await page.evaluate((next) => {
+            let drawn = 0;
+            window.chapterFilm.stations[next].group.traverse((node) => {
+              if (!node.isMesh) return;
+              for (let p = node; p; p = p.parent) if (!p.visible || (p.userData && (p.userData.ambient || p.userData.caption))) return;
+              drawn++;
+            });
+            return drawn > 0;
+          }, a + 1);
           // Freeze the loop, then draw one layer at a time: nothing, the incoming set, the streaks.
           const shots = {};
           for (const layer of ['none', 'set', 'streaks']) {
@@ -6365,6 +6576,9 @@ async function checkFilmTransitWeight(baseUrl) {
             return { set: await sum(set), streaks: await sum(streaks) };
           }, shots.none, shots.set, shots.streaks, box);
           measured++;
+          if (ink.streaks === 0 && isThere && depth === TRANSIT_WHOLE_DEPTH && ink.set < TRANSIT_SEEN) {
+            unseen.push(`act ${a + 1} at ${Math.round(at * 100)}%, where it changes the picture by ${Math.round(ink.set)}`);
+          }
           const lead = ink.streaks > 0 ? ink.set / ink.streaks : Infinity;
           if (lead < TRANSIT_LEAD) drowned.push(`act ${a + 1} at ${Math.round(at * 100)}%, the set leads by ${lead.toFixed(2)}`);
           if (depth === TRANSIT_WHOLE_DEPTH) {
@@ -6403,6 +6617,11 @@ async function checkFilmTransitWeight(baseUrl) {
       if (drowned.length) {
         failures.push(
           `${route} lets its streaks outweigh the set a flight is heading for: ${drowned.join('; ')}. Inside the set's own part of the frame the floor is ${TRANSIT_LEAD} times. The streaks are there to make travel read as travel, not to be the subject; see the streak opacity in engine.js.`
+        );
+      }
+      if (unseen.length) {
+        failures.push(
+          `${route} flies to a set that cannot be seen when the flight is most of the way there: ${unseen.join('; ')}, floor ${TRANSIT_SEEN}. The reader rides into nothing. Thin the haze of the film's flights (flightFog in its stage options).`
         );
       }
     }
@@ -6573,23 +6792,32 @@ async function showOnlyTheCanvas(page) {
 // off, so a step needs a few frames and not the 700ms dissolve, and records whether each piece of
 // copy is drawn solid and wide enough at some step. A piece that is faded at one depth is working as
 // designed; a piece that is never solid is a word nobody will read.
+//
+// A piece is anything with words of its own: a heading, a paragraph, what a card says, a tag, a line of code.
 async function copyNobodyCanRead(page) {
   return page.evaluate(async () => {
     const style = document.createElement('style');
     style.textContent = '*, *::before, *::after { transition: none !important }';
     document.head.appendChild(style);
     document.documentElement.style.scrollBehavior = 'auto';
-    const items = [...document.querySelectorAll('main .act h1, main .act h2, main .act h3, main .act p, main .act li')]
-      .filter((el) => el.textContent.trim())
-      .map((el) => ({ el, text: el.textContent.trim().slice(0, 40), seen: false }));
+    const hasWords = (el) => [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+    const items = [...document.querySelectorAll('main .act *')]
+      .filter((el) => hasWords(el) || (el.matches('h1, h2, h3, p, li') && el.textContent.trim()))
+      .map((el) => ({
+        el,
+        text: el.textContent.trim().slice(0, 40),
+        // A tag may be one letter, and is as wide as it.
+        least: el.matches('h1, h2, h3, p, li') ? 40 : Math.min(40, 4 * el.textContent.trim().length),
+        seen: false
+      }));
     const frames = (count) => new Promise((done) => {
       let n = 0;
       const tick = () => (++n >= count ? done() : requestAnimationFrame(tick));
       requestAnimationFrame(tick);
     });
-    const solid = (el) => {
+    const solid = ({ el, least }) => {
       const box = el.getBoundingClientRect();
-      if (box.width < 40 || box.height === 0 || box.bottom < 0 || box.top > innerHeight) return false;
+      if (box.width < least || box.height === 0 || box.bottom < 0 || box.top > innerHeight) return false;
       let opacity = 1;
       for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
         const own = getComputedStyle(node);
@@ -6603,7 +6831,7 @@ async function copyNobodyCanRead(page) {
     for (let y = 0; y <= end + step; y += step) {
       window.scrollTo(0, Math.min(y, end));
       await frames(4);
-      for (const item of items) if (!item.seen && solid(item.el)) item.seen = true;
+      for (const item of items) if (!item.seen && solid(item)) item.seen = true;
     }
     return items.filter((item) => !item.seen).map((item) => item.text);
   });
@@ -8326,7 +8554,10 @@ const CHECKS = [
   { run: checkPrivateFolders, guarantees: "Git tracks nothing under docs/ or .claude/ except docs/maintenance.md, so internal notes are not published.",
     fault: { breaks: 'git tracks an internal note', gitTracks: 'docs/planted-note.md', says: 'docs/planted-note.md is tracked' } },
   { run: checkKaliMachineFiles, guarantees: "Every file the Kali machine's fs.json lists exists, no bridge private key is published, and the manifest is complete.",
-    fault: { breaks: 'one file of the Kali machine is gone', dropFirstIn: 'kali/machine/flat', says: 'kali/machine/flat/ lacks' } },
+    fault: [
+      { breaks: 'one file of the Kali machine is gone', dropFirstIn: 'kali/machine/flat', says: 'kali/machine/flat/ lacks' },
+      { breaks: 'the list of files goes by another name, so there is none to look for', file: 'kali/machine/fs.json', find: '{"fsroot":', replace: '{"files":', says: 'lists no file under "fsroot"' }
+    ] },
   { run: checkFilmCopyClearOfHeldSet, served: true, guarantees: "On every film, while a camera is still parked on a set and the act's copy is scrolling away, no block of that copy has the set drawn behind it.",
     fault: { breaks: "the Expression Parser's last train stops behind the words instead of driving out of the picture", file: 'assets/js/scene/expression-parser/04-departure.js', find: 'const GOES = 260;', replace: 'const GOES = 42;', says: 'act 4 draws its own set behind' } },
   { run: checkFilmColumnsClearOfSet, served: true, guarantees: "On every film drawn lit, nothing of an act's set stands behind its words or behind the thin rules over them while it is read, at 1440x900 and in the windows of two small screens.",
@@ -8337,8 +8568,14 @@ const CHECKS = [
     ] },
   { run: checkPageChrome, guarantees: "Every page's header, footer and truck strip match the home page's, apart from each page's own footer headline, a film page's Autoplay choice and the admin page's short menu.",
     fault: { breaks: "the projects page's menu names the list differently", file: 'projects.html', find: '<a href="todo.html">Never-Ending List</a>', replace: '<a href="todo.html">The List</a>', says: "projects.html's header differs from index.html's" } },
-  { run: checkVisitorTableOneDoor, guarantees: "Visits reach the visitor table only through the edge function: no page script writes the table and no policy lets the public insert into it.",
-    fault: { breaks: 'the page writes a visit straight into the table', file: 'assets/js/visitor-proof.js', find: 'await recordViaEdge(await buildPayload());', replace: 'await recordViaEdge(await buildPayload()); await client.from("visitor_events").insert({});', says: 'writes to visitor_events directly' } },
+  { run: checkVisitorTableOneDoor, guarantees: "Visits reach the visitor table only through the edge function: no page script writes the table, its row level security is on and no policy lets the public insert into it.",
+    fault: [
+      { breaks: 'the page writes a visit straight into the table', file: 'assets/js/visitor-proof.js', find: 'await recordViaEdge(await buildPayload());', replace: 'await recordViaEdge(await buildPayload()); await client.from("visitor_events").insert({});', says: 'writes to visitor_events directly' },
+      { breaks: 'a policy that does not say what it is for, which is then for everything, is open to the public', file: 'supabase/schema.sql', find: 'alter table public.visitor_events enable row level security;', replace: 'alter table public.visitor_events enable row level security; create policy "planted" on public.visitor_events to anon with check (true);', says: 'leaves the policy "planted"' },
+      { breaks: 'a policy whose name has no quotes lets the public insert', file: 'supabase/schema.sql', find: 'alter table public.visitor_events enable row level security;', replace: 'alter table public.visitor_events enable row level security; create policy Planted on public.visitor_events for insert to anon with check (true);', says: 'leaves the policy "planted"' },
+      { breaks: 'a policy on the table without the word public before it lets the public insert', file: 'supabase/schema.sql', find: 'alter table public.visitor_events enable row level security;', replace: 'alter table public.visitor_events enable row level security; create policy "planted" on visitor_events for insert to anon with check (true);', says: 'leaves the policy "planted"' },
+      { breaks: 'row level security is switched off', file: 'supabase/schema.sql', find: 'alter table public.visitor_events enable row level security;', replace: 'alter table public.visitor_events disable row level security;', says: 'leaves row level security off' }
+    ] },
   { run: checkVisitorProofHost, guarantees: "The host the visitor counter records on matches every address in sitemap.xml, so a domain move cannot silently stop counting.",
     fault: { breaks: 'the visitor counter is set to another domain', file: 'assets/js/site-config.js', find: 'visitorProofHost: "abdullah-mehtab.github.io"', replace: 'visitorProofHost: "planted.example"', says: 'the visitor counter only counts visits on planted.example' } },
   { run: checkFilmTokenScope, guarantees: "No custom property in film.css's :root block aliases another variable, so film colours cannot freeze to one theme.",
@@ -8348,15 +8585,25 @@ const CHECKS = [
   { run: checkFilmActHandoff, guarantees: "Film acts are not pulled over each other by a negative margin, and film.js adds is-arrived and never removes it.",
     fault: { breaks: 'film copy can be hidden again after it arrives', file: 'assets/js/film.js', find: 'entry.target.classList.add("is-arrived")', replace: 'entry.target.classList.toggle("is-arrived")', says: 'removes or toggles the is-arrived class' } },
   { run: checkStaticReferences, guarantees: "Every local href, src, srcset, poster, action and CSS url() in the scanned files points at a file that exists.",
-    fault: { breaks: 'the home page shows a picture that does not exist', file: 'index.html', find: '</body>', replace: '<img src="assets/images/planted-missing.png" alt=""></body>', says: 'references missing assets/images/planted-missing.png' } },
+    fault: [
+      { breaks: 'the home page shows a picture that does not exist', file: 'index.html', find: '</body>', replace: '<img src="assets/images/planted-missing.png" alt=""></body>', says: 'references missing assets/images/planted-missing.png' },
+      { breaks: 'the home page shows a picture under /kali/ by its full address, and it is not there', file: 'index.html', find: '</body>', replace: '<img src="https://abdullah-mehtab.github.io/kali/planted-missing.png" alt=""></body>', says: 'references missing https://abdullah-mehtab.github.io/kali/planted-missing.png' },
+      { breaks: 'the home page shows a picture from drive C of the PC it was written on', file: 'index.html', find: '</body>', replace: '<img src="C:/Windows/win.ini" alt=""></body>', says: 'references missing C:/Windows/win.ini' }
+    ] },
   { run: smokeTestRoutes, served: true, guarantees: "Every protected route, plus /admin.html and /classic/index.html, answers with a success status from the local server.",
     fault: { breaks: 'robots.txt is gone', missing: 'robots.txt', says: 'Smoke route /robots.txt returned HTTP 404' } },
   { run: checkPreviewServerKeepsServing, guarantees: "The local preview server, npm run dev:site, answers an address it cannot read with 400 and goes on serving.",
     fault: { breaks: 'an address it cannot read ends the preview server', file: 'tools/serve-site.mjs', find: "response.end('Bad request');", replace: "throw new Error('planted');", says: 'answered /%E0 with nothing and the request after it with nothing' } },
   { run: checkFilmFrameFit, served: true, guarantees: "On every film, no pinned act is taller than a 1440x900, 1366x768 or 1280x720 screen, with the scene running or refused.",
     fault: { breaks: 'every pinned film frame is made taller than the screen', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .act-pin { min-height: 130vh !important; }\nbody.film {', says: 'more than a 1440x900 screen is tall' } },
-  { run: checkFilmEdgeChrome, served: true, guarantees: "On every film, the header is opaque, the rail, running head and play control hug their edges, and each is visibly drawn.",
-    fault: { breaks: 'the film header is half see-through', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .site-header { background-color: rgba(0, 0, 0, 0.5) !important; }\nbody.film {', says: 'which is not opaque' } },
+  { run: checkFilmEdgeChrome, served: true, guarantees: "On every film, the header is opaque, the rail, running head and play control hug their edges, and each of them, the progress line and the two bars are there and visibly drawn.",
+    fault: [
+      { breaks: 'the film header is half see-through', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .site-header { background-color: rgba(0, 0, 0, 0.5) !important; }\nbody.film {', says: 'which is not opaque' },
+      { breaks: 'the film header, colour and all, is half see-through', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .site-header { opacity: 0.5 !important; }\nbody.film {', says: 'with an opacity of 0.5, which is not opaque' },
+      { breaks: 'the film header has an alpha of none, which is clear', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .site-header { background-color: color(srgb 0 0 0 / none) !important; }\nbody.film {', says: 'which is not opaque' },
+      { breaks: 'the progress line is never built', file: 'assets/js/film.js', find: '    body.appendChild(element);\n    return element;', replace: '    if (name !== "film-progress") body.appendChild(element);\n    return element;', says: 'is missing its film-progress' },
+      { breaks: 'the bars above and below the picture are never built', file: 'assets/js/film.js', find: '    body.appendChild(bar);', replace: '', says: 'is missing its film-bar' }
+    ] },
   { run: checkFilmNoChapterWordShown, served: true, guarantees: "After its scripts run, no film page shows or reads out the word 'chapter', including labels the scripts can set later.",
     fault: { breaks: 'the act rail is read out as a part of this chapter', file: 'assets/js/film.js', find: '"Jump to a part of this page"', replace: '"Jump to a part of this chapter"', says: 'shows the word "chapter" to a reader after its scripts run' } },
   { run: checkFilmClosingSet, served: true, guarantees: "Every film ends with its closing set filling a quarter of the frame, whole if contained, and drawn at full strength.",
@@ -8367,14 +8614,27 @@ const CHECKS = [
     fault: { breaks: "the camera looks far below every set, so each stands at the top of the frame with nothing under it", file: "assets/js/scene/engine.js", find: "camera.lookAt(lookTarget);", replace: "lookTarget.y -= 40; camera.lookAt(lookTarget);", says: ": its set" } },
   { run: checkFilmSetsFaceReader, served: true, guarantees: "On every film, each set is seen within 30 degrees of square while its act is read, never from its side.",
     fault: { breaks: "the LAN set is turned side on to the reader", file: "assets/js/scene/cyber-sentinel.js", find: "buildLan(palette),", replace: "(() => { const set = buildLan(palette); set.group.rotation.y += 1.2; return set; })(),", says: "shows a set from its side while its act is read" } },
-  { run: checkFilmTransitWeight, served: true, guarantees: "On every film, during each flight the arriving set outweighs the speed streaks, in its own area and across the frame.",
-    fault: { breaks: "the speed streaks are drawn far brighter in flight", file: "assets/js/scene/engine.js", find: "const STREAK_FLIGHT_CAP = 0.18;", replace: "const STREAK_FLIGHT_CAP = 3;", says: "lets its streaks outweigh the set a flight is heading for" } },
+  { run: checkFilmTransitWeight, served: true, guarantees: "On every film, during each flight the arriving set outweighs the speed streaks, in its own area and across the frame, and where a film has no streaks it can be seen.",
+    fault: [
+      { breaks: "the speed streaks are drawn far brighter in flight", file: "assets/js/scene/engine.js", find: "const STREAK_FLIGHT_CAP = 0.18;", replace: "const STREAK_FLIGHT_CAP = 3;", says: "lets its streaks outweigh the set a flight is heading for" },
+      { breaks: "the Expression Parser's rides go through a haze their next yard cannot be seen in", file: 'assets/js/scene/expression-parser.js', find: 'flightFog: 0.0012', replace: 'flightFog: 0.02', says: 'flies to a set that cannot be seen' }
+    ] },
   { run: checkFilmSequenceWiring, served: true, guarantees: "On every film, a set that declares itself a sequence opens with its wiring drawn and no line reaching a missing part.",
-    fault: { breaks: "the pipeline draws all its wiring, and its parts are not there until the flow reaches them", file: "assets/js/scene/cyber-sentinel/03-pipeline.js", find: "edges.geometry.setDrawRange(0, wired * pointsPerEdge);", replace: "edges.geometry.setDrawRange(0, EDGES.length * pointsPerEdge); for (const key of order) built[key].node.visible = powered[key] > 0;", says: "of wiring to a part that is not itself drawn" } },
-  { run: checkFilmTrafficPaths, served: true, guarantees: "On every film, no moving bead passes through a solid body other than the ones its journey starts or ends in.",
-    fault: { breaks: "the LAN reporting lines run through the cabinets", file: "assets/js/scene/cyber-sentinel/02-lan.js", find: "const ABOVE_ROW = RACK_H / 2 + 22;", replace: "const ABOVE_ROW = 0;", says: "runs a bead through a solid body it is not arriving at" } },
-  { run: checkFilmLabelSize, served: true, guarantees: "On every film, no label is drawn with type under 12px, and each named label reaches 12px somewhere in its act.",
-    fault: { breaks: "labels are drawn at half the size the engine passed them at", file: "assets/js/scene/lit.js", find: "for (const plate of labels) plate.visible = plate.material.opacity > 0.02;", replace: "for (const plate of labels) { plate.visible = plate.material.opacity > 0.02; plate.scale.multiplyScalar(0.5); }", says: "px of type" } },
+    fault: [
+      { breaks: "the pipeline draws all its wiring, and its parts are not there until the flow reaches them", file: "assets/js/scene/cyber-sentinel/03-pipeline.js", find: "edges.geometry.setDrawRange(0, wired * pointsPerEdge);", replace: "edges.geometry.setDrawRange(0, EDGES.length * pointsPerEdge); for (const key of order) built[key].node.visible = powered[key] > 0;", says: "of wiring to a part that is not itself drawn" },
+      { breaks: "the pipeline's cables are never shown", file: 'assets/js/scene/cyber-sentinel/03-pipeline.js', find: 'edges.visible = wired > 0;', replace: 'edges.visible = false;', says: 'never draws its wiring' },
+      { breaks: "the pipeline's cables are only put in the scene a fifth of the way in", file: 'assets/js/scene/cyber-sentinel/03-pipeline.js', find: 'edges.visible = wired > 0;', replace: 'edges.visible = wired > 0; if (p < 0.2) group.remove(edges); else group.add(edges);', says: 'opens without wiring' }
+    ] },
+  { run: checkFilmTrafficPaths, served: true, guarantees: "On every film, no moving bead passes through a solid body other than the ones its journey starts or ends in, and no packet of a cable between the sets passes through any.",
+    fault: [
+      { breaks: "the LAN reporting lines run through the cabinets", file: "assets/js/scene/cyber-sentinel/02-lan.js", find: "const ABOVE_ROW = RACK_H / 2 + 22;", replace: "const ABOVE_ROW = 0;", says: "runs a bead through a solid body it is not arriving at" },
+      { breaks: "the cable between the sets goes through a post of Suricata's gate and not under its beam", file: 'assets/js/scene/cyber-sentinel/03-pipeline.js', find: '[46.8, CABLE_UP, 76], [46, on + CABLE_UP, 62], [45.6, on + CABLE_UP, 44]', replace: '[52, on + 7, 76], [54.6, on + 7, 58], [55.4, on + 7, 44]', says: 'runs the cable between its sets through a solid body' }
+    ] },
+  { run: checkFilmLabelSize, served: true, guarantees: "On every film, no label is drawn with type under 12px, its second line included, and each named label reaches 12px somewhere in its act.",
+    fault: [
+      { breaks: "labels are drawn at half the size the engine passed them at", file: "assets/js/scene/lit.js", find: "for (const plate of labels) plate.visible = plate.material.opacity > 0.02;", replace: "for (const plate of labels) { plate.visible = plate.material.opacity > 0.02; plate.scale.multiplyScalar(0.5); }", says: "px of type" },
+      { breaks: "the Home Lab's second lines are painted too small to read", file: 'assets/js/scene/offensive-security-home-lab/views.js', find: 'Math.min(40, Math.floor(580 / (sub.length * 0.6)))', replace: '9', says: 'second line "' }
+    ] },
   { run: checkFilmPlateLegibility, served: true, guarantees: "On every film, no label is drawn half faded: each is either solid or gone at every sampled depth.",
     fault: { breaks: "half faded labels are drawn", file: "assets/js/scene/engine.js", find: "if (shown > 0 && shown < NAMEPLATE_LEGIBLE) plate.node.material.opacity = 0;", replace: "", says: "with the ground faded out from under the words" } },
   { run: checkFilmLabelContrast, served: true, guarantees: "On every film, in the default theme and Light mode, every solid label reads at 4.5:1 or better at every sampled depth.",
@@ -8393,7 +8653,10 @@ const CHECKS = [
   { run: checkFilmTextClearKeepsWhole, served: true, guarantees: "On every film, the fade behind copy runs on scenery but spares screens and contained sets' solid bodies unless they opt in.",
     fault: { breaks: "screens fade behind the copy like scenery", file: "assets/js/scene/engine.js", find: "if (node.userData && node.userData.screen && !node.userData.fadesBehindText) return;", replace: "", says: "A screen's content stays whole" } },
   { run: checkFilmPlayControl, served: true, guarantees: "On every film, play scrolls forward, yields to a key press, hides below the last act and looks unlike the video mark.",
-    fault: { breaks: 'a key press no longer stops the film playing', file: 'assets/js/film.js', find: '["wheel", "touchstart", "keydown", "pointerdown"]) {', replace: '["wheel", "touchstart", "pointerdown"]) {', says: 'keeps playing after the reader presses a key' } },
+    fault: [
+      { breaks: 'a key press no longer stops the film playing', file: 'assets/js/film.js', find: '["wheel", "touchstart", "keydown", "pointerdown"]) {', replace: '["wheel", "touchstart", "pointerdown"]) {', says: 'keeps playing after the reader presses a key' },
+      { breaks: 'the video button is given the mark of the play button', file: 'chapters/cyber-sentinel.html', find: 'class="video-play-icon"', replace: 'class="film-play-icon"', says: 'alike as pixels' }
+    ] },
   { run: checkFilmPlaysThrough, served: true, guarantees: "Every film plays from its first act to the end of its last at one pace, with something in its picture always moving, with time to read its words, and with its names up one at a time, long enough, at one spot of the window.",
     fault: [
       { breaks: 'a film crawls at the start of every act', file: 'assets/js/film.js', find: 'playFrom += PLAY_SPEED * window.innerHeight * seconds;', replace: 'playFrom += PLAY_SPEED * window.innerHeight * seconds * (acts.some((act) => Math.abs(act.getBoundingClientRect().top) < 60) ? 0.1 : 1);', says: 'does not play at one pace' },
@@ -8406,12 +8669,21 @@ const CHECKS = [
     ] },
   { run: checkFilmAutoplay, served: true, guarantees: "Every film's autoplay waits ten idle seconds, stops when the mouse moves, loops, and never runs when Off or under reduced motion.",
     fault: { breaks: 'autoplay starts after three idle seconds', file: 'assets/js/film.js', find: 'const IDLE_MS = 10000;', replace: 'const IDLE_MS = 3000;', says: 'The film must wait' } },
-  { run: checkFilmJumpLanding, served: true, guarantees: "On every film, rail jumps and a deep link land each act within 2px of its lock point and name it correctly.",
-    fault: { breaks: 'a jump to an act stops 80px short', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .act { scroll-margin-top: 80px !important; }\nbody.film {', says: 'stops a jump short of where the act locks' } },
-  { run: checkVideoDialog, served: true, guarantees: "Each page's video opens centred in a dialog, locks page scroll, and closes cleanly on Escape or when it ends.",
-    fault: { breaks: 'the player stays in the page after the video is closed', file: 'assets/js/portfolio-v2.js', find: 'frame.replaceChildren();', replace: '', says: 'keeps the player in the page after the video is closed' } },
-  { run: checkFilmBodyClash, served: true, guarantees: "On every film, no two separate solid models in a set stand two units or more inside each other.",
-    fault: { breaks: "act two's Wazuh Manager stands inside a cabinet", file: "assets/js/scene/cyber-sentinel/02-lan.js", find: "manager.position.set(96, 8, 10);", replace: "manager.position.set(60, 8, -6);", says: "draws solid bodies inside each other" } },
+  { run: checkFilmJumpLanding, served: true, guarantees: "On every film, every act is in the rail, and rail jumps and a deep link land each act within 2px of its lock point and name it correctly.",
+    fault: [
+      { breaks: 'a jump to an act stops 80px short', file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .act { scroll-margin-top: 80px !important; }\nbody.film {', says: 'stops a jump short of where the act locks' },
+      { breaks: "an act of Cyber Sentinel loses its name", file: 'chapters/cyber-sentinel.html', find: ' data-act-name="The problem"', replace: '', says: 'leaves act 2 out of the rail' }
+    ] },
+  { run: checkVideoDialog, served: true, guarantees: "Every video on a page opens centred in a dialog, locks page scroll, and closes cleanly on Escape or when it ends.",
+    fault: [
+      { breaks: 'the player stays in the page after the video is closed', file: 'assets/js/portfolio-v2.js', find: 'frame.replaceChildren();', replace: '', says: 'keeps the player in the page after the video is closed' },
+      { breaks: 'a second video on the projects page has no button that opens it', file: 'projects.html', find: '</main>', replace: '<div class="lite-video" data-video-id="planted"></div></main>', says: 'projects.html video 2 has a video block with no button in it' }
+    ] },
+  { run: checkFilmBodyClash, served: true, guarantees: "On every film, each act draws something that is there, and no two separate solid models in a set stand two units or more inside each other.",
+    fault: [
+      { breaks: "act two's Wazuh Manager stands inside a cabinet", file: "assets/js/scene/cyber-sentinel/02-lan.js", find: "manager.position.set(96, 8, 10);", replace: "manager.position.set(60, 8, -6);", says: "draws solid bodies inside each other" },
+      { breaks: "the machines of Cyber Sentinel's act two are never drawn, only its names and moving dots", file: 'assets/js/scene/cyber-sentinel.js', find: 'buildLan(palette),', replace: '((set) => { const { update } = set; const hide = () => set.group.traverse((n) => { for (let p = n; p; p = p.parent) if (p.userData.caption) return; if (n.isMesh || n.isLine) n.visible = false; }); set.update = (...given) => { update.apply(set, given); hide(); }; hide(); return set; })(buildLan(palette)),', says: 'act 2 draws nothing that is there' }
+    ] },
   { run: checkFilmActColour, served: true, guarantees: "On every film, neighbouring acts' accent colours differ by at least 10 CIEDE2000 units, so they do not read as one room.",
     fault: { breaks: 'every act takes the same accent colour', file: 'assets/js/scene/engine.js', find: 'const ACT_HUE_SHIFT = [-30, -10, 12, 42];', replace: 'const ACT_HUE_SHIFT = [0, 0, 0, 0];', says: 'apart to an eye, floor' } },
   { run: checkFilmScreensWhole, served: true, guarantees: "On every film drawn lit, no wagon, board or monitor lets what it is laid over show through what is written on it, however far off it is, and no board has holes where its lines are not due yet.",
@@ -8454,7 +8726,10 @@ const CHECKS = [
   { run: checkFilmMotionOff, served: true, guarantees: "Every film moves by default, goes still under OS reduced motion or Motion Off, and stays readable under the OS setting.",
     fault: { breaks: 'the scene ignores a request for less motion', file: 'assets/js/scene/engine.js', find: 'const asksForNoMotion = () => osReducedMotion.matches || body.dataset.motion === "off";', replace: 'const asksForNoMotion = () => false;', says: 'keeps moving with' } },
   { run: checkFilmWithoutWebGL, served: true, guarantees: "Without WebGL, every film page throws no errors, never claims its scene is live, and shows every piece of copy.",
-    fault: { breaks: 'the page says its scene is live whether or not it is', file: 'assets/js/film.js', find: 'body.classList.add("is-choreographed");', replace: 'body.classList.add("is-choreographed", "scene-live");', says: 'claims its scene is live when the browser has no WebGL' } },
+    fault: [
+      { breaks: 'the page says its scene is live whether or not it is', file: 'assets/js/film.js', find: 'body.classList.add("is-choreographed");', replace: 'body.classList.add("is-choreographed", "scene-live");', says: 'claims its scene is live when the browser has no WebGL' },
+      { breaks: "the words on the cards of a film's first screen are never seen", file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .stat-card span { opacity: 0 !important; }\nbody.film {', says: 'shows no readable copy for 4 pieces' }
+    ] },
   { run: checkFilmContextRecovery, served: true, guarantees: "On every film, the scene redraws identically after the browser takes its WebGL context away and gives it back.",
     fault: { breaks: 'the scene is hidden once its graphics context comes back', file: 'assets/js/scene/engine.js', find: 'const osReducedMotion = window.matchMedia(', replace: 'canvas.addEventListener("webglcontextrestored", () => { canvas.style.display = "none"; });\n  const osReducedMotion = window.matchMedia(', says: 'does not come back after the context is restored' } },
   { run: checkFilmEngineMatchesReference, served: true, guarantees: "The film engine draws every film, in the default theme and in Light mode, pixel for pixel as the copy in tools/film-engine-reference does.",
@@ -8462,7 +8737,10 @@ const CHECKS = [
   { run: checkFilmStageOptions, served: true, guarantees: "The film engine accepts valid stage options and throws on unknown or invalid ones, so a misspelt option cannot pass silently.",
     fault: { breaks: 'the engine takes a stage option it does not know', file: 'assets/js/scene/engine.js', find: 'if (!(key in STAGE_DEFAULTS)) throw', replace: 'if (false) throw', says: 'The engine accepted an option the engine does not know' } },
   { run: checkThemeLife, served: true, guarantees: "Each theme's life starts when picked, hands index.html and projects.html back exactly as written, and never loads on a film page.",
-    fault: { breaks: 'a theme is never stopped when the visitor picks another', file: 'assets/js/theme-life.js', find: 'running.stop();', replace: '', says: 'was not given back as it was after leaving' } },
+    fault: [
+      { breaks: 'a theme is never stopped when the visitor picks another', file: 'assets/js/theme-life.js', find: 'running.stop();', replace: '', says: 'was not given back as it was after leaving' },
+      { breaks: 'no theme has a life any more, in either list', file: 'assets/js/portfolio-v2.js', find: 'const themesWithLife = new Set([', replace: 'const themesWithLife = new Set([]); const planted = new Set([', also: [{ file: 'assets/js/theme-life.js', find: 'const lives = {', replace: 'const lives = {}; const planted = {' }], says: 'No theme is listed as having a life' }
+    ] },
   { run: checkFilmType, served: true, guarantees: "Every film page keeps identical fonts, sizes, case, spacing and text marks under every theme.",
     fault: { breaks: 'the Forest theme respaces every film heading', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="forest"] {', replace: 'body[data-theme="forest"] h1 { letter-spacing: 0.3em !important; }\nbody[data-theme="forest"] {', says: 'sets its type differently under forest' } },
   { run: checkNoPageOpensBlank, served: true, guarantees: "On the four main pages, in windows from 1440x900 down to a zoomed small laptop's, nothing with words in it is still invisible once it has a quarter of the window, from the moment the page opens to its end.",
@@ -8470,7 +8748,10 @@ const CHECKS = [
   { run: checkThemeContrast, served: true, guarantees: "In every theme, text on the four main pages meets WCAG AA contrast against the pixels actually behind it.",
     fault: { breaks: 'Light mode writes its paragraphs in pale grey', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="light"] {', replace: 'body[data-theme="light"] main p { color: #cccccc !important; }\nbody[data-theme="light"] {', says: 'In the light theme, ' } },
   { run: checkKeyboardAndAssistive, served: true, guarantees: "Visitors get a visible focus ring in every theme, spoken labels, reduced motion without script, and comment errors saying what to do.",
-    fault: { breaks: 'the menu no longer tells a screen reader which page is open', file: 'assets/js/portfolio-v2.js', find: 'link.setAttribute("aria-current", "page");', replace: '', says: 'marks the current page for the eye but not for a screen reader' } },
+    fault: [
+      { breaks: 'the menu no longer tells a screen reader which page is open', file: 'assets/js/portfolio-v2.js', find: 'link.setAttribute("aria-current", "page");', replace: '', says: 'marks the current page for the eye but not for a screen reader' },
+      { breaks: 'a link of the menu shrinks to nothing once the header is scrolled, with the keyboard on it', file: 'assets/css/portfolio-v2.css', find: '\n.site-header {', replace: '\n.site-header.is-scrolled .nav-links a[href="cv.html"] { display: inline-block; width: 0 !important; padding: 0 !important; overflow: hidden; }\n.site-header {', says: 'cannot be seen: what it goes round is 0.0px wide' }
+    ] },
   { run: checkCommentsAndSignInSurviveFaults, served: true, guarantees: "A comment still sends, once, when the browser refuses storage or the library failed to load once, and the admin sign-in works before the health rows settle.",
     fault: { breaks: 'a comment saved in a browser that refuses storage is reported as not sent', file: 'assets/js/comments.js', find: 'rememberPostTime();', replace: 'localStorage.setItem(localPrefix + "last-post", String(Date.now()));', says: 'a comment that was saved was answered with' } },
   { run: checkVisitCounting, served: true, guarantees: "The visitor counter stays silent for local previews and automated browsers, yet tries to record a real visitor on the published host, with or without storage.",
