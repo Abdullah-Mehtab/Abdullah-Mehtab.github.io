@@ -50,7 +50,13 @@ node tools/check-site.mjs --only=checkDashes,checkThemes
 
 A run with `--only` ends by saying how many checks did not run. It is never a substitute for `npm test`.
 
+Each check is named with its time as it ends, so a run that is cut short still says how far it got.
+
 To see where a run's time went, add `--timings`. It ends with one line per check: its total, the browsers it started, the pages it loaded, the pictures it took, and what is left for scrolling and waiting.
+
+GitHub's machines have no graphics card, so there the processor paints the films, and painting is most of what a film check costs. A film opened by a check therefore works out every frame but paints one only when a picture is taken of it, or when the check draws it with `chapterFilm.render()`: see `givePaintingSwitch` in `tools/check-site.mjs`. A check that is about a film running opens its page with `painted: true`.
+
+GitHub stops a job after six hours, so six machines share the checks there. `CHECK_SITE_SHARE=0/6` runs the first of six shares. The `machine` list in `.github/workflows/validate-site.yml` says how many there are: a longer list makes each share smaller. A machine that takes three hours is stopped, and its log says how long each check took.
 
 The browser checks run several at once, each in its own process: one lane for every three processor threads, four at most, so four on a twelve thread machine and one on a four thread machine. `--lanes=1` runs them one at a time, and `--lanes=3` or any other number sets it by hand. The report is the same either way, in the checks' listed order.
 

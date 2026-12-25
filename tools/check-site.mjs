@@ -1255,9 +1255,7 @@ async function checkThemeLife(baseUrl) {
 // control added later could reach a film page silently. So every film page is typed in Professional and then in each
 // other theme, and every heading, label, button and paragraph must come out identical.
 //
-// How long the scene is given to go live, and how a reading is known to have settled: taken every other frame, `steady`
-// alike in a row, within `most`.
-const FILM_TYPE_SCENE_MS = 30000;
+// How a reading is known to have settled: taken every other frame, `steady` alike in a row, within `most`.
 const FILM_TYPE_STEADY = { steady: 6, most: 120 };
 async function checkFilmType(baseUrl) {
   const js = await readFile(resolve(repoRoot, 'assets/js/portfolio-v2.js'), 'utf8');
@@ -1275,13 +1273,12 @@ async function checkFilmType(baseUrl) {
   async function typeOf(route, theme) {
     const page = await browser.newPage();
     try {
-      await guardPage(page, baseUrl);
       await page.setViewport({ width: 1440, height: 900 });
       await page.evaluateOnNewDocument((value) => {
         localStorage.setItem('abdullah-portfolio-theme', value);
         localStorage.setItem('abdullah-portfolio-motion', 'off');
       }, theme);
-      await page.goto(`${baseUrl}${route}`, { waitUntil: 'load', timeout: 60000 });
+      await openPage(page, `${baseUrl}${route}`);
       // The type is read once the page has stopped changing it, not at a fixed moment after the load.
       //
       // Two things change a film's type after the load. The 3D scene going live narrows the copy's column, and a heading
@@ -1295,7 +1292,7 @@ async function checkFilmType(baseUrl) {
       // So: wait for the scene, then read every other frame until six readings in a row agree. A scene that never
       // comes is not waited out in silence: whether it was live goes back with the reading, and a theme read with the
       // scene in a different state from Professional's is reported as such.
-      const live = await page.waitForFunction(() => document.body.classList.contains('scene-live'), { timeout: FILM_TYPE_SCENE_MS }).then(() => true, () => false);
+      const live = await sceneGoesLive(page);
       const readType = () => page.evaluate(() => [...document.querySelectorAll('h1, h2, h3, p, .eyebrow, .nav-links a, .button, .filter-button, .style-toggle')].map((element) => {
         const style = getComputedStyle(element);
         const name = `${element.tagName.toLowerCase()}${element.className && typeof element.className === 'string' ? '.' + element.className.trim().split(/\s+/)[0] : ''} "${element.textContent.trim().slice(0, 30)}"`;
@@ -2206,14 +2203,9 @@ async function checkFilmFrameFit(baseUrl) {
                 continue;
               }
               refusedScripts = 0;
-            } else {
-              try {
-                await page.waitForFunction(() => document.body.classList.contains('scene-live'), { timeout: 30000 });
-              } catch (error) {
-                if (error?.name !== 'TimeoutError') throw error;
-                failures.push(`${route} never started its scene at ${size.width}x${size.height}, so its frames could not be measured with the scene running.`);
-                continue;
-              }
+            } else if (!await sceneGoesLive(page)) {
+              failures.push(`${route} never started its scene at ${size.width}x${size.height}, so its frames could not be measured with the scene running.`);
+              continue;
             }
             const tall = await page.evaluate(() => {
               const pins = [...document.querySelectorAll('main > .act .act-pin')];
@@ -2424,12 +2416,12 @@ async function checkFilmEdgeChrome(baseUrl) {
         // from an animation frame after the scroll, and a load can land the scroll in a long
         // first frame: 3 loads in 9 took over a second under a throttled CPU, on code from before
         // 2026-10-05, and a fixed 600ms failed two CI runs in four that way. A bar that never
-        // gets a width still fails below, after five seconds, with the same message.
+        // gets a width still fails below, with the same message.
         try {
           await page.waitForFunction(() => {
             const bar = document.querySelector('.film-progress');
             return !bar || bar.getBoundingClientRect().width >= 1;
-          }, { timeout: 5000 });
+          }, { timeout: PAGE_PATIENCE_MS });
         } catch (error) {
           if (error?.name !== 'TimeoutError') throw error;
         }
@@ -4546,6 +4538,13 @@ async function checkFilmPlayControl(baseUrl) {
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
     for (const route of routes) {
       await openPage(page, `${baseUrl}${route}`, { autoplay: true });
+      if (!await sceneGoesLive(page)) {
+        failures.push(`${route} never started its scene, so its play control was not pressed.`);
+        continue;
+      }
+      // A scene that took ten seconds to come up has left the reader idle for ten seconds, and the film is playing by itself. A move of the
+      // mouse stops that and starts the ten seconds again.
+      await page.mouse.move(700, 450);
       await page.evaluate(() => new Promise((done) => setTimeout(done, 1500)));
       const has = await page.evaluate(() => Boolean(document.querySelector('.film-play')));
       if (!has) {
@@ -4612,7 +4611,9 @@ async function checkFilmPlayControl(baseUrl) {
         }
       }
 
-      // The foot of the page, which is past the last act and past anything the film plays.
+      // The foot of the page, which is past the last act and past anything the film plays. The mouse first, as above: the two pictures take
+      // a while without a graphics card.
+      await page.mouse.move(760, 500);
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight - window.innerHeight));
       await page.evaluate(() => new Promise((done) => setTimeout(done, 600)));
       const offered = await page.evaluate(() => {
@@ -4759,11 +4760,15 @@ async function checkFilmAutoplay(baseUrl) {
     const last = acts[acts.length - 1];
     return Math.round(last.getBoundingClientRect().top + window.scrollY + last.offsetHeight - window.innerHeight);
   });
+  const openWithAutoplay = async (page, url) => {
+    await openPage(page, url, { autoplay: true });
+    if (!await sceneGoesLive(page)) throw new Error(`${new URL(url).pathname} never started its scene, so whether it plays by itself was not measured.`);
+  };
   async function fresh(context, url) {
     const page = await context.newPage();
     await page.setCacheEnabled(false);
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-    await openPage(page, url, { autoplay: true });
+    await openWithAutoplay(page, url);
     await page.mouse.move(700, 450);
     return page;
   }
@@ -4782,12 +4787,17 @@ async function checkFilmAutoplay(baseUrl) {
           continue;
         }
         await scrollTo(page, tops[0] + 200);
-        await wait(page, 1);
-        const from = await page.evaluate(() => window.scrollY);
-        await wait(page, AUTOPLAY_IDLE_SECONDS - 3);
-        const early = await page.evaluate(() => window.scrollY);
-        await wait(page, 3.5);
-        const later = await page.evaluate(() => window.scrollY);
+        // Where the page is one second after that, two seconds before the film may play and a second and a half after it should. Read in one
+        // call and by the page's own clock: on a machine busy painting each call can take a second by itself, and three made ten out of eight.
+        const [from, early, later] = await page.evaluate(async (seconds) => {
+          const start = performance.now();
+          const read = [];
+          for (const at of seconds) {
+            await new Promise((done) => setTimeout(done, start + at * 1000 - performance.now()));
+            read.push(window.scrollY);
+          }
+          return read;
+        }, [1, AUTOPLAY_IDLE_SECONDS - 2, AUTOPLAY_IDLE_SECONDS + 1.5]);
         if (Math.abs(early - from) > 2) {
           failures.push(`${route} moved ${early - from}px within ${AUTOPLAY_IDLE_SECONDS - 2} seconds of the reader's last input. The film must wait ${AUTOPLAY_IDLE_SECONDS} seconds of idleness before it plays itself.`);
         }
@@ -4843,7 +4853,7 @@ async function checkFilmAutoplay(baseUrl) {
         await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
         await page.setCacheEnabled(false);
         await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-        await openPage(page, url, { autoplay: true });
+        await openWithAutoplay(page, url);
         await scrollTo(page, (await actTops(page))[0] + 200);
         await settle(page);
         const from = await page.evaluate(() => window.scrollY);
@@ -5293,14 +5303,22 @@ async function settleFrozenFilm(page) {
 // it in the settings panel, unless the check is about the film playing and asks for it with autoplay: true.
 const pagesWithAutoplayOff = new WeakSet();
 
-async function openPage(page, url, { scene = false, autoplay = false, heldClock = false } = {}) {
+// How long a page is given to load, and its film to come up. Both take a few seconds at most by themselves. On a machine with no graphics card
+// and several checks at work a load has taken more than thirty, and a check that gives up on it has measured nothing.
+const PAGE_PATIENCE_MS = 120000;
+
+async function openPage(page, url, { scene = false, autoplay = false, heldClock = false, painted = false } = {}) {
   await guardPage(page, new URL(url).origin);
+  if (new URL(url).pathname.startsWith('/chapters/')) {
+    filmPages.add(page);
+    await page.evaluateOnNewDocument(givePaintingSwitch, painted);
+  }
   if (heldClock) await page.evaluateOnNewDocument(holdPageClock);
   if (!autoplay && !pagesWithAutoplayOff.has(page)) {
     pagesWithAutoplayOff.add(page);
     await page.evaluateOnNewDocument(() => { try { localStorage.setItem('abdullah-portfolio-autoplay', 'off'); } catch (error) { /* no storage: autoplay stays on */ } });
   }
-  await page.goto(url, { waitUntil: 'load' });
+  await page.goto(url, { waitUntil: 'load', timeout: PAGE_PATIENCE_MS });
   const loaded = Date.now();
   // A frozen film is read by jumping from place to place, and the root scrolls smoothly, so each jump would be a scroll the browser
   // animates for the better part of a second.
@@ -5310,7 +5328,7 @@ async function openPage(page, url, { scene = false, autoplay = false, heldClock 
     if (!scene) return;
     try {
       // Asked once a frame. A page whose frames are held has none until the check runs one, so there it is asked every 100ms.
-      await page.waitForFunction(() => Boolean(window.chapterFilm), { timeout: 30000, polling: heldClock ? 100 : 'raf' });
+      await page.waitForFunction(() => Boolean(window.chapterFilm), { timeout: PAGE_PATIENCE_MS, polling: heldClock ? 100 : 'raf' });
     } catch (error) {
       if (error?.name !== 'TimeoutError') throw error;
     }
@@ -5319,18 +5337,83 @@ async function openPage(page, url, { scene = false, autoplay = false, heldClock 
   }
 }
 
+// Waits until the film on a page has its scene up, and says whether it has. While the scene is built the page stands still, for a second here
+// and for many on a machine without a graphics card, so a check that goes by the clock, or clicks something, begins after this. A browser
+// without WebGL never starts one and is not waited for.
+async function sceneGoesLive(page) {
+  if (!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2')))) return false;
+  try {
+    await page.waitForFunction(() => document.body.classList.contains('scene-live'), { timeout: PAGE_PATIENCE_MS });
+    return true;
+  } catch (error) {
+    if (error?.name !== 'TimeoutError') throw error;
+    return false;
+  }
+}
+
+// Runs in a film page before its own scripts, and puts a switch on its painting. The film works out every frame as ever, and paints one when a
+// picture is taken of it or a check draws it with chapterFilm.render(), and none in between. With openPage's `painted` it paints them all, for
+// the check that is about a film running. No number a check reads is changed by this, because a film never reads back what it has painted.
+//
+// It is there for GitHub's machines, which have no graphics card, so the processor paints. Measured on 2026-12-24 on the machine these checks
+// were written on: painted in software a frame takes 121 to 343ms, by film, and the checks had 21,618 frames painted for one film alone, nearly
+// all of them while they waited or read where things are. That day GitHub stopped a run at its limit of six hours.
+//
+// A picture has two frames painted, the second of which begins once the first has been handed over, and then the canvas is left as it is until
+// the picture is there. The browser does not wait for a slow painter: it goes on asking for frames, and a picture waits until all of them are
+// painted. That made one picture of the Home Lab take up to 17 seconds in software, and 1.6 with the canvas left alone.
+function givePaintingSwitch(painted) {
+  if (window.painting) {
+    window.painting.on = painted;
+    return;
+  }
+  const frame = window.requestAnimationFrame.bind(window);
+  const painting = window.painting = {
+    on: painted,
+    held: false,
+    stand() {
+      const before = painting.on;
+      painting.on = true;
+      return new Promise((done) => frame(() => frame(() => { painting.held = true; painting.on = before; done(); })));
+    }
+  };
+  for (const name of ['clear', 'drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+    const paint = WebGL2RenderingContext.prototype[name];
+    WebGL2RenderingContext.prototype[name] = function paintIfAsked(...given) {
+      if (!painting.held && (painting.on || name === 'clear')) paint.apply(this, given);
+    };
+  }
+  // The page hands its film out by this name once it is made.
+  let film;
+  Object.defineProperty(window, 'chapterFilm', {
+    get: () => film,
+    set(made) {
+      film = made;
+      const { render } = film;
+      film.render = () => {
+        const before = painting.on;
+        painting.on = true;
+        render();
+        painting.on = before;
+      };
+    }
+  });
+}
+
+// The pages with that switch.
+const filmPages = new WeakSet();
+
 // Runs in a page before its own scripts, for openPage's heldClock. It takes the clock, the date and the frames away from the page
 // and moves them only when the check calls heldClock.run, so every load of a film goes through the same moments. Left to itself no
 // load does: the scenery drifts with the time, the labels re-read the page's words on a timer and are placed by what they find, and
 // a monitor in the home lab shows the visitor's own time of day.
 //
 // The frames a run passes through are worked out and not painted, only the last one is, and not that one either for a check that reads
-// where things are and not how they look. In software, painting is most of what a frame costs.
+// where things are and not how they look: see givePaintingSwitch.
 function holdPageClock() {
   let clock = 0;
   let waiting = [];
   let lastId = 0;
-  let painting = true;
   const browserFrame = window.requestAnimationFrame.bind(window);
   const RealDate = window.Date;
   const began = new RealDate(2026, 0, 1, 12, 0).getTime();
@@ -5341,14 +5424,10 @@ function holdPageClock() {
   performance.now = () => clock;
   window.requestAnimationFrame = (call) => { waiting.push([++lastId, call]); return lastId; };
   window.cancelAnimationFrame = (id) => { waiting = waiting.filter(([other]) => other !== id); };
-  for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
-    const draw = WebGL2RenderingContext.prototype[name];
-    WebGL2RenderingContext.prototype[name] = function paintIfAsked(...given) { if (painting) draw.apply(this, given); };
-  }
   window.heldClock = {
     run(count, paint = true) {
       for (let i = 1; i <= count; i++) {
-        painting = paint && i === count;
+        window.painting.on = paint && i === count;
         clock += 1000 / 60;
         const due = waiting;
         waiting = [];
@@ -5413,10 +5492,18 @@ const spent = { launches: 0, launchMs: 0, loads: 0, loadMs: 0, sceneWaitMs: 0, s
 // repeatable in this browser with either encoder, by one step of 255 in about 3% of its values, and that is the same between
 // two encoders as between two pictures from one. A check that asks for an encoding by name still gets what it asks for.
 //
+// A film is painted for its picture and stands still until it is taken: see givePaintingSwitch.
+//
 // Under --timings each page load and each picture is also counted and timed.
 function preparePage(page) {
   const takePicture = page.screenshot.bind(page);
-  page.screenshot = (options = {}) => takePicture({ optimizeForSpeed: true, ...options });
+  page.screenshot = async (options = {}) => {
+    const film = filmPages.has(page);
+    if (film) await page.evaluate(() => window.painting.stand());
+    const picture = await takePicture({ optimizeForSpeed: true, ...options });
+    if (film) await page.evaluate(() => { window.painting.held = false; });
+    return picture;
+  };
   if (!args.has('--timings')) return page;
   for (const [method, count, ms] of [['goto', 'loads', 'loadMs'], ['screenshot', 'shots', 'shotMs']]) {
     const original = page[method].bind(page);
@@ -5781,6 +5868,7 @@ async function checkVideoDialog(baseUrl) {
     failures.push('The video dialog check found no page with a video on it, so it measured nothing.');
     return;
   }
+  const films = await filmRoutes();
 
   const browser = await launchTestBrowser('scene');
   try {
@@ -5790,6 +5878,8 @@ async function checkVideoDialog(baseUrl) {
     for (const route of routes) {
       const problems = [];
       await openPage(page, `${baseUrl}${route}`);
+      // The words take their column beside the scene once it is up, and the button with them.
+      if (films.includes(route)) await sceneGoesLive(page);
       // A real click, so the button takes focus the way it does for a reader, and focus coming
       // back to it afterwards means something.
       const hasButton = await page.evaluate(() => {
@@ -6628,28 +6718,22 @@ async function checkFilmRunsClean(baseUrl) {
           if (message.type() === 'error' && !message.text().includes('ERR_BLOCKED_BY_CLIENT')) errors.push(message.text().slice(0, 160));
         });
         const address = `${baseUrl}${route}?scene-debug`;
-        await openPage(page, address);
-        let live = true;
-        try {
-          await page.waitForFunction(() => document.body.classList.contains('scene-live') && Boolean(window.chapterFilm), { timeout: 30000 });
-        } catch (error) {
-          if (error?.name !== 'TimeoutError') throw error;
-          live = false;
-        }
-        if (live) {
-          const short = await page.evaluate(async (step, frames) => {
+        await openPage(page, address, { painted: true });
+        if (await sceneGoesLive(page) && await page.evaluate(() => Boolean(window.chapterFilm))) {
+          const end = await page.evaluate(() => {
             document.documentElement.style.scrollBehavior = 'auto';
-            const wait = async (count) => { for (let i = 0; i < count; i++) await new Promise((done) => requestAnimationFrame(done)); };
             const last = [...document.querySelectorAll('main > .act')].pop();
-            const end = Math.round(last.getBoundingClientRect().bottom + window.scrollY);
-            for (let y = 0; y < end; y += step) {
-              window.scrollTo(0, y);
-              await wait(frames);
-            }
-            window.scrollTo(0, end);
-            await wait(60);
-            return Math.max(0, end - Math.round(window.scrollY));
-          }, RUN_STEP, RUN_FRAMES);
+            return Math.round(last.getBoundingClientRect().bottom + window.scrollY);
+          });
+          // One step to a call: the browser has three minutes to answer each, and without a graphics card it takes longer than that to
+          // paint the Home Lab from its top to its end.
+          const goTo = (place, frames) => page.evaluate(async (y, count) => {
+            window.scrollTo(0, y);
+            for (let i = 0; i < count; i++) await new Promise((done) => requestAnimationFrame(done));
+            return Math.round(window.scrollY);
+          }, place, frames);
+          for (let y = 0; y < end; y += RUN_STEP) await goTo(y, RUN_FRAMES);
+          const short = Math.max(0, end - await goTo(end, 60));
           if (short > 2) failures.push(`${route} could not be scrolled to the end of its last act (it stopped ${short}px short), so the film was not run to its end.`);
         } else {
           failures.push(`${route} never started its scene, so whether it runs without an error was not measured${errors.length ? `; the page says "${errors[0]}"` : ''}.`);
@@ -6667,7 +6751,7 @@ async function checkFilmRunsClean(baseUrl) {
         for (const { where, to } of places) {
           errors.length = 0;
           await page.evaluate((y) => sessionStorage.setItem('opened-at', y), to);
-          await openPage(page, address, { scene: true });
+          await openPage(page, address, { scene: true, painted: true });
           const shown = await page.evaluate(async (frames) => {
             const film = window.chapterFilm;
             if (!film) return null;
@@ -7750,10 +7834,7 @@ async function checkFilmMotionOff(baseUrl) {
           await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
           if (one.os) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
           await openPage(page, `${baseUrl}${route}`, { autoplay: true });
-          try {
-            await page.waitForFunction(() => document.body.classList.contains('scene-live'), { timeout: 30000 });
-          } catch (error) {
-            if (error?.name !== 'TimeoutError') throw error;
+          if (!await sceneGoesLive(page)) {
             problems.push(`never started its scene with ${one.name}`);
             continue;
           }
@@ -8323,7 +8404,7 @@ const CHECKS = [
 
 function checksToRun() {
   const only = [...args].find((arg) => arg.startsWith('--only='));
-  if (!only) return CHECKS;
+  if (!only) return shareOfChecks();
   const plain = (name) => name.toLowerCase().replace(/^check/, '');
   const asked = only.slice('--only='.length).split(',').map((name) => name.trim()).filter(Boolean);
   const unknown = asked.filter((name) => !CHECKS.some((check) => plain(check.run.name) === plain(name)));
@@ -8334,6 +8415,20 @@ function checksToRun() {
     process.exit(2);
   }
   return CHECKS.filter((check) => asked.some((name) => plain(check.run.name) === plain(name)));
+}
+
+// All checks, or the share of them that CHECK_SITE_SHARE names: 0/3 is the first of three. The workflow gives each of its machines one, because
+// GitHub stops a job after six hours and its machines paint every film on their processor. Every third check and not a third of the list,
+// because the long ones stand next to each other in it. Not for a run of checks asked for by name, which a lane of a run is as well.
+function shareOfChecks() {
+  const asked = process.env.CHECK_SITE_SHARE;
+  if (!asked) return CHECKS;
+  const [, share, shares] = /^(\d+)\/(\d+)$/.exec(asked)?.map(Number) ?? [];
+  if (!(share < shares)) {
+    console.error(`CHECK_SITE_SHARE takes a share and how many there are, counted from nought, such as 0/3. It was given "${asked}".`);
+    process.exit(2);
+  }
+  return CHECKS.filter((_, i) => i % shares === share);
 }
 
 const faultsOf = ({ fault }) => (fault ? [fault].flat() : []);
@@ -8419,6 +8514,14 @@ function lanesToUse() {
   return lanes;
 }
 
+// Said as each check ends: its time, its name and what it found. So a run that is cut short has still said how far it got, where its time
+// went and what was wrong. On 2026-12-24 GitHub stopped one after six hours, and its log held nothing but the command.
+function sayEnded(name, started, found) {
+  if (args.has('--lane-report')) return;
+  console.log(`${((Date.now() - started) / 1000).toFixed(1).padStart(7)}s  ${name}${found.length > 0 ? `, ${found.length} issue(s)` : ''}`);
+  for (const issue of found) console.log(`          - ${issue}`);
+}
+
 // The line a check run in a lane hands its results back on.
 const LANE_REPORT = '##lane-report ';
 
@@ -8429,6 +8532,7 @@ async function runChecksInLanes(checks, lanes, timings) {
   const waiting = [...checks];
   const runOne = (check) => new Promise((done) => {
     const name = check.run.name;
+    const started = Date.now();
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), `--only=${name}`, '--lane-report', ...(args.has('--timings') ? ['--timings'] : [])], { env: process.env });
     let output = '';
     let settled = false;
@@ -8436,6 +8540,7 @@ async function runChecksInLanes(checks, lanes, timings) {
       if (settled) return;
       settled = true;
       reports.set(check, report);
+      sayEnded(name, started, report.failures);
       done();
     };
     child.stdout.on('data', (chunk) => { output += chunk; });
@@ -8467,8 +8572,9 @@ async function runChecksInLanes(checks, lanes, timings) {
 async function main() {
   const runStarted = Date.now();
   if (args.has('--list')) {
-    for (const check of CHECKS) console.log(`${check.run.name}\n    ${check.guarantees}`);
-    console.log(`${CHECKS.length} checks.`);
+    const listed = checksToRun();
+    for (const check of listed) console.log(`${check.run.name}\n    ${check.guarantees}`);
+    console.log(`${listed.length} checks.`);
     return;
   }
   if (args.has('--prove')) process.exit(proveChecksFail(checksToRun()));
@@ -8500,6 +8606,7 @@ async function main() {
       // checkFilmJumpLanding timed out after 87 minutes, and everything the checks before it had
       // found was thrown away with the stack trace.
       const before = { ...spent };
+      const foundBefore = failures.length;
       const started = Date.now();
       try {
         await (check.served ? check.run(site.baseUrl) : check.run());
@@ -8507,6 +8614,7 @@ async function main() {
         failures.push(`${check.run.name} stopped with an error before it finished, so what it guards was not measured: ${String(error && error.stack || error).split('\n').slice(0, 6).join(' | ')}`);
       }
       timings.push({ name: check.run.name, ms: Date.now() - started, ...Object.fromEntries(Object.keys(spent).map((key) => [key, spent[key] - before[key]])) });
+      sayEnded(check.run.name, started, failures.slice(foundBefore));
     }
     if (inLanes.length > 0) await runChecksInLanes(inLanes, lanes, timings);
     if (args.has('--screenshots') && haveBrowser) {

@@ -45,6 +45,17 @@ jobs:
     # 2026. The browser checks depend on the image's own Chrome, so the move is made deliberately by
     # changing this line and watching one run, not by the label shifting under a push.
     runs-on: ubuntu-24.04
+    # Six machines share the site's checks, and all six have to pass. They have no graphics card, so their processors paint the films, and
+    # GitHub stops a job after six hours: on 2026-12-24 one machine doing all of it reached that limit twice. A machine's share comes from
+    # its place in the list, so a longer list makes every share smaller.
+    #
+    # One that takes three hours is stopped. By then a film has become too heavy to be painted here or the list is too short, and the log
+    # has the time each check took.
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6]
     steps:
       # v5 of both actions runs on Node 24. The v4 runs carried GitHub's deprecation notice for Node 20.
       - uses: actions/checkout@v5
@@ -71,6 +82,8 @@ jobs:
           echo "CHROME_PATH=$binary" >> "$GITHUB_ENV"
 
       - run: npm run test
+        env:
+          CHECK_SITE_SHARE: ${{ strategy.job-index }}/${{ strategy.job-total }}
 
       - run: npm run play:build
 
