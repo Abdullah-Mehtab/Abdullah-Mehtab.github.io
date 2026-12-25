@@ -1347,6 +1347,79 @@ async function checkFilmType(baseUrl) {
   }
 }
 
+// No page opens on a hole, or has one further down.
+//
+// The blocks of a page fade in as they come onto the screen (setupReveal in portfolio-v2.js), each once 16% of it is there. The CV is one block
+// about four windows tall, so until 2026-12-25 its page opened with a title over nothing: for the first 160px of scroll in a 1440x900 window, for
+// 400px in a small laptop's, and for good in that laptop's zoomed to 125%. Every check passed, because each of them scrolls a page or lays its
+// blocks open before it reads it.
+//
+// So the pages are opened as a visitor opens them, in four windows, and gone down half a window at a time, and nothing with words in it may be
+// invisible while it has BLANK_MOST of the window. A block that is let in at 16% of itself or of the window never comes near that.
+const BLANK_WINDOWS = [[1440, 900], [1366, 657], [1280, 585], [1093, 525]];
+const BLANK_MOST = 0.25;
+
+// Given to the page. What is invisible at the place it stands at and has words in it, with its share of the window.
+function readBlanks() {
+  const under = document.querySelector('.site-header').getBoundingClientRect().bottom;
+  const found = [];
+  let seen = 0;
+  const look = (el) => {
+    const box = el.getBoundingClientRect();
+    // Most of a page is off the screen. Something with no height of its own can still hold what is on it.
+    if (box.height > 0 && (box.bottom <= under || box.top >= innerHeight)) return;
+    const style = getComputedStyle(el);
+    if (style.display === 'none') return;
+    seen++;
+    if (Number(style.opacity) > 0.05 && style.visibility !== 'hidden') {
+      for (const child of el.children) look(child);
+      return;
+    }
+    const words = el.textContent.trim().replace(/\s+/g, ' ').slice(0, 40);
+    const tall = Math.min(innerHeight, box.bottom) - Math.max(under, box.top);
+    const wide = Math.min(innerWidth, box.right) - Math.max(0, box.left);
+    if (words && tall > 0 && wide > 0) found.push({ words, share: tall * wide / (innerWidth * innerHeight) });
+  };
+  look(document.querySelector('main'));
+  return { found, seen };
+}
+
+async function checkNoPageOpensBlank(baseUrl) {
+  const browser = await launchTestBrowser('plain');
+  try {
+    const page = await browser.newPage();
+    for (const [width, height] of BLANK_WINDOWS) {
+      await page.setViewport({ width, height, deviceScaleFactor: 1 });
+      for (const route of ['/index.html', '/projects.html', '/cv.html', '/todo.html']) {
+        await openPage(page, `${baseUrl}${route}`);
+        // A block is either let in or not, and that is read; how it fades is not waited for.
+        await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
+        await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
+        const blank = [];
+        let elements = 0;
+        for (let down = 0, end = 1; down < end; down += Math.round(height / 2)) {
+          end = await page.evaluate(async (to) => {
+            window.scrollTo(0, to);
+            // The browser tells the page what has come onto the screen in the frame after it has, and the page shows it in the next.
+            for (let i = 0; i < 4; i++) await new Promise((done) => requestAnimationFrame(done));
+            return document.documentElement.scrollHeight - innerHeight + 1;
+          }, down);
+          const { found, seen } = await page.evaluate(readBlanks);
+          elements += seen;
+          for (const { words, share } of found) if (share >= BLANK_MOST) blank.push(`${down === 0 ? 'as it opens' : `${down}px down`}, "${words}" with ${Math.round(share * 100)}% of the window`);
+        }
+        // The page's own main, and at least something in it.
+        if (elements < 10) failures.push(`${route} gave the check for blank blocks ${elements} elements to look at in a ${width}x${height} window, so it measured nothing.`);
+        if (blank.length > 0) {
+          failures.push(`${route} leaves a hole in a ${width}x${height} window: ${blank.slice(0, 3).join('; ')}${blank.length > 3 ? `, and at ${blank.length - 3} more places` : ''}. What has that much of the screen has to be shown: see setupReveal in assets/js/portfolio-v2.js.`);
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 // Every theme must leave every page readable. A theme is a block of values, and nothing else tested what those values
 // do to text: the drive link in the header was the theme's green on the pale header bar in every theme, about 1:1,
 // until 2026-10-23, and the CV in Light was dark text on a sheet drawn dark for dark themes. This reads text the way a
@@ -8392,6 +8465,8 @@ const CHECKS = [
     fault: { breaks: 'a theme is never stopped when the visitor picks another', file: 'assets/js/theme-life.js', find: 'running.stop();', replace: '', says: 'was not given back as it was after leaving' } },
   { run: checkFilmType, served: true, guarantees: "Every film page keeps identical fonts, sizes, case, spacing and text marks under every theme.",
     fault: { breaks: 'the Forest theme respaces every film heading', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="forest"] {', replace: 'body[data-theme="forest"] h1 { letter-spacing: 0.3em !important; }\nbody[data-theme="forest"] {', says: 'sets its type differently under forest' } },
+  { run: checkNoPageOpensBlank, served: true, guarantees: "On the four main pages, in windows from 1440x900 down to a zoomed small laptop's, nothing with words in it is still invisible once it has a quarter of the window, from the moment the page opens to its end.",
+    fault: { breaks: 'a block is only ever asked for a share of itself, so the CV page opens with a title over nothing', file: 'assets/js/portfolio-v2.js', find: 'block.height > window.innerHeight ? seen.height >= window.innerHeight * 0.16 : share >= 0.16', replace: 'share >= 0.16', says: '/cv.html leaves a hole in a 1440x900 window: as it opens' } },
   { run: checkThemeContrast, served: true, guarantees: "In every theme, text on the four main pages meets WCAG AA contrast against the pixels actually behind it.",
     fault: { breaks: 'Light mode writes its paragraphs in pale grey', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="light"] {', replace: 'body[data-theme="light"] main p { color: #cccccc !important; }\nbody[data-theme="light"] {', says: 'In the light theme, ' } },
   { run: checkKeyboardAndAssistive, served: true, guarantees: "Visitors get a visible focus ring in every theme, spoken labels, reduced motion without script, and comment errors saying what to do.",

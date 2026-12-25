@@ -543,13 +543,19 @@
       return;
     }
 
+    // A block shows once 16% of it is on screen. One taller than the window is asked for 16% of the window instead: the CV is a single block
+    // about four windows tall, and asked for a share of itself it stays blank until the reader has scrolled, and in a short window for good.
+    const enoughIsOnScreen = ({ boundingClientRect: block, intersectionRect: seen, intersectionRatio: share }) =>
+      block.height > window.innerHeight ? seen.height >= window.innerHeight * 0.16 : share >= 0.16;
+
+    // Asked at every hundredth of a block up to 16, because a tall block has filled its part of the window long before the last of them.
     const observer = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
+        if (!enoughIsOnScreen(entry)) return;
         entry.target.classList.add("is-visible");
         observer.unobserve(entry.target);
       });
-    }, { threshold: 0.16 });
+    }, { threshold: Array.from({ length: 17 }, (_, i) => i / 100) });
 
     targets.forEach((target, index) => {
       target.style.transitionDelay = `${(index % 6) * 55}ms`;
