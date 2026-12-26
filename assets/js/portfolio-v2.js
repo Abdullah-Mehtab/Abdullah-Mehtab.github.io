@@ -373,7 +373,7 @@
   }
 
   function setupMediaFallbacks() {
-    document.querySelectorAll(".work-card > img, .work-shot > img").forEach((image) => {
+    document.querySelectorAll(".work-shot > img").forEach((image) => {
       image.addEventListener("error", () => {
         const placeholder = document.createElement("div");
         placeholder.className = "work-placeholder";
@@ -522,18 +522,6 @@
     });
   }
 
-  function setupProofLine() {
-    const target = document.querySelector("[data-proof-line]");
-    if (!target) return;
-    const lines = [
-      "Security mindset, builder instincts, and a public trail of projects across domains.",
-      "Computer science, offensive security, DevOps, AI/ML, IoT, and practical systems work.",
-      "Broad technical range with a preference for work that can be tested, shipped, and explained clearly.",
-      "Security thinking, engineering range, and a bias toward work that can survive review."
-    ];
-    target.textContent = lines[Math.floor(Math.random() * lines.length)];
-  }
-
   function setupReveal() {
     const targets = document.querySelectorAll(".reveal");
     if (!targets.length) return;
@@ -561,41 +549,6 @@
       target.style.transitionDelay = `${(index % 6) * 55}ms`;
       observer.observe(target);
     });
-  }
-
-  function setupCounters() {
-    const counters = document.querySelectorAll("[data-count]");
-    if (!counters.length) return;
-
-    function animateCounter(counter) {
-      const target = Number(counter.dataset.count || 0);
-      const start = performance.now();
-      const duration = 850;
-
-      function tick(now) {
-        const progress = Math.min((now - start) / duration, 1);
-        const eased = 1 - Math.pow(1 - progress, 3);
-        counter.textContent = String(Math.round(target * eased));
-        if (progress < 1) requestAnimationFrame(tick);
-      }
-
-      requestAnimationFrame(tick);
-    }
-
-    if (!("IntersectionObserver" in window)) {
-      counters.forEach(animateCounter);
-      return;
-    }
-
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
-        animateCounter(entry.target);
-        observer.unobserve(entry.target);
-      });
-    }, { threshold: 0.5 });
-
-    counters.forEach((counter) => observer.observe(counter));
   }
 
   function setupPointerEffects() {
@@ -770,7 +723,7 @@
   }
 
   function setupTiltCards() {
-    const cards = document.querySelectorAll(".profile-panel, .panel, .work-card, .service-card, .skill-item, .stat-card, .todo-column, .download-card, .timeline-card");
+    const cards = document.querySelectorAll(".work-card, .stat-card, .todo-column, .download-card");
     cards.forEach((card) => {
       card.classList.add("kinetic-card");
 
@@ -794,22 +747,6 @@
         card.style.removeProperty("--lift");
       });
     });
-  }
-
-  function setupTimelineCarousel() {
-    const track = document.querySelector("[data-timeline-track]");
-    const previous = document.querySelector("[data-timeline-prev]");
-    const next = document.querySelector("[data-timeline-next]");
-    if (!track || !previous || !next) return;
-
-    function scrollByCard(direction) {
-      const firstCard = track.querySelector(".timeline-item");
-      const distance = firstCard ? firstCard.getBoundingClientRect().width + 18 : 380;
-      track.scrollBy({ left: direction * distance, behavior: "smooth" });
-    }
-
-    previous.addEventListener("click", () => scrollByCard(-1));
-    next.addEventListener("click", () => scrollByCard(1));
   }
 
   function setupOffscreenAnimationPauses() {
@@ -837,12 +774,9 @@
     setupMediaFallbacks();
     setupLiteVideos();
     setupYear();
-    setupProofLine();
     setupReveal();
-    setupCounters();
     setupPointerEffects();
     setupTiltCards();
-    setupTimelineCarousel();
     setupOffscreenAnimationPauses();
   });
 })();

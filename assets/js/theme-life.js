@@ -198,7 +198,7 @@
       }));
 
       // 6. Strips of tape hold the photo and the cards that are pinned rather than laid flat.
-      const taped = [...document.querySelectorAll(".profile-panel, .about-snapshot, .download-card, .todo-column")];
+      const taped = [...document.querySelectorAll(".download-card, .todo-column")];
       taped.forEach((card) => {
         ["left", "right"].forEach((side) => {
           const tape = document.createElement("span");
@@ -345,7 +345,7 @@
   // A light inside each card that follows the pointer while it is over the card. The theme's
   // CSS for className decides what the light looks like (Space: an edge, Forest: a warm glow).
   function pointerLight(className) {
-    const cards = [...document.querySelectorAll(".kinetic-card, .proof-lane")];
+    const cards = [...document.querySelectorAll(".kinetic-card")];
     const unanchor = anchor(cards);
     const lights = cards.map((card) => {
       const light = document.createElement("span");
@@ -361,7 +361,7 @@
       if (frame) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
-        const card = pointer.target instanceof Element ? pointer.target.closest(".kinetic-card, .proof-lane") : null;
+        const card = pointer.target instanceof Element ? pointer.target.closest(".kinetic-card") : null;
         const light = card && card.querySelector(`:scope > .${className}`);
         if (!light) return;
         const box = card.getBoundingClientRect();

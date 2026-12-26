@@ -9,7 +9,7 @@ https://abdullah-mehtab.github.io/
 ## Main Pages
 
 ```text
-index.html              # Home, profile, proof points, skills, services, featured projects, timeline
+index.html              # Home: a house in 3D with a room for every page, and a timeline from 2014 on
 projects.html           # Project portfolio across security, engineering, AI/ML, IoT, and systems
 cyber-sentinel.html     # Cyber Sentinel final year project write-up
 cv.html                 # Structured web resume with PDF downloads

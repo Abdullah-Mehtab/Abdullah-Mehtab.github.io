@@ -43,6 +43,7 @@ const requiredFiles = [
   'assets/js/site-config.js',
   'assets/js/portfolio-v2.js',
   'assets/js/theme-life.js',
+  'assets/js/scene/home.js',
   'assets/js/comments.js',
   'assets/js/visitor-proof.js',
   'play/game-assets/index.js',
@@ -267,6 +268,11 @@ function extractReferences(content, filePath) {
         if (value) references.push({ value });
       }
     }
+
+    // The picture that goes with a shared link.
+    for (const match of content.matchAll(/<meta property="og:image" content="([^"]+)">/g)) {
+      references.push({ value: match[1] });
+    }
   }
 
   if (extension === '.css') {
@@ -468,7 +474,7 @@ async function checkFillerWords() {
 // that needs its end date.
 async function checkPresentDates() {
   const roleFiles = ['index.html', 'cv.html'];
-  const pattern = /\d\s*(?:-|to)\s*Present\b/i;
+  const pattern = /[\d/]*\d\s*(?:-|to)\s*Present\b/i;
   const files = (await walkFiles(repoRoot))
     .filter((file) => extname(file).toLowerCase() === '.html')
     .filter((file) => {
@@ -482,8 +488,8 @@ async function checkPresentDates() {
     const content = await readFile(file, 'utf8');
     const found = [];
     content.split(/\r?\n/).forEach((line, index) => {
-      if (!pattern.test(line)) return;
-      found.push({ line: index + 1, text: line.replace(/<[^>]+>/g, ' ').trim() });
+      const range = line.match(pattern)?.[0];
+      if (range) found.push({ line: index + 1, range, text: line.replace(/<[^>]+>/g, ' ').trim() });
     });
 
     if (!roleFiles.includes(shown)) {
@@ -505,8 +511,8 @@ async function checkPresentDates() {
     }
   }
   const [home, cv] = roleFiles.map((file) => roleRanges.get(file));
-  if (home && cv && home.text !== cv.text) {
-    failures.push(`The current role's dates disagree: index.html:${home.line} says "${home.text}" and cv.html:${cv.line} says "${cv.text}". Change both together.`);
+  if (home && cv && home.range !== cv.range) {
+    failures.push(`The current role's dates disagree: index.html:${home.line} says "${home.range}" and cv.html:${cv.line} says "${cv.range}". Change both together.`);
   }
 }
 
@@ -1042,6 +1048,9 @@ const PAGE_CHROME_PARTS = [
 const AUTOPLAY_CHOICE = '<label><span>Autoplay</span><select data-autoplay-select aria-label="Play the film when idle"></select></label>';
 const FOOTER_OWN_WORDS = /<h2>[^<]+<\/h2><p class="footer-note">[^<]+<\/p>/;
 const ADMIN_MENU_LEAVES_OUT = '<a href="play/">Portfolio Drive</a><a href="kali/">Kali Box</a>';
+// Only the home page shows the cat, so only its footer names the model she was made from. The model's licence, CC BY 4.0, asks for this: who made
+// it, a link to it, that it was changed, and the licence.
+const CAT_CREDIT = / Cat model based on <a href="https:\/\/sketchfab\.com\/3d-models\/[^"]+"[^>]*>Fripouille by guillaume\.bolis<\/a> \(<a href="https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/"[^>]*>CC BY 4\.0<\/a>\)\./;
 
 async function checkPageChrome() {
   const homeFile = resolve(repoRoot, 'index.html');
@@ -1067,7 +1076,7 @@ async function checkPageChrome() {
   };
 
   for (const part of PAGE_CHROME_PARTS) {
-    const homeMarkup = partOf(home, part);
+    let homeMarkup = partOf(home, part);
     if (!homeMarkup) {
       failures.push(`index.html has no ${part.name} the header and footer check can read, so no page's ${part.name} was compared.`);
       continue;
@@ -1075,6 +1084,10 @@ async function checkPageChrome() {
     if (part.name === 'footer' && !FOOTER_OWN_WORDS.test(homeMarkup)) {
       failures.push("index.html's footer no longer opens with a headline and a line under it, so the check cannot tell a page's own words from the shared footer.");
       continue;
+    }
+    if (part.name === 'footer') {
+      if (!CAT_CREDIT.test(homeMarkup)) failures.push("index.html's footer no longer credits the model the cat was made from, with links to it and to its licence. The licence (CC BY 4.0) asks for that.");
+      homeMarkup = homeMarkup.replace(CAT_CREDIT, '');
     }
     for (const page of pages) {
       if (page === home) continue;
@@ -1214,6 +1227,9 @@ async function checkThemeLife(baseUrl) {
         if (!request.isInterceptResolutionHandled() && request.url().includes('theme-life.js')) request.abort();
       });
     }
+    // The home page's house writes into the page as long as it runs: where each room's name hangs, how dark the page is behind the words. What a
+    // theme's life leaves behind is looked for on the page without it.
+    if (path === 'index.html') await refuseHouse(page);
     await guardPage(page, baseUrl);
     await page.setViewport({ width: 1440, height: 900 });
     const loaded = [];
@@ -1234,12 +1250,8 @@ async function checkThemeLife(baseUrl) {
   // The backdrop counts too: Forest slides its layers, and a layer left with so much as an empty style attribute is not
   // the page it was. It is read only before and after, never while a life runs: reading an element's HTML makes Chrome
   // write its pending inline style into the attribute, which hides exactly that leak.
-  // The page as written is read from its own load, earlier than the page it is compared with, so text the site
-  // changes by itself over time ([data-proof-line]) is left out of the comparison; its element still counts.
   const snapshot = (page, withBackdrop = true) => page.evaluate((backdrop) => {
-    const main = document.querySelector('main').cloneNode(true);
-    main.querySelectorAll('[data-proof-line]').forEach((element) => { element.textContent = ''; });
-    return [document.body.className, main.innerHTML, document.querySelector('.site-footer').innerHTML, document.querySelectorAll('body > :not(script)').length, backdrop ? (document.querySelector('.theme-backdrop') || {}).outerHTML : ''].join('\u0000');
+    return [document.body.className, document.querySelector('main').innerHTML, document.querySelector('.site-footer').innerHTML, document.querySelectorAll('body > :not(script)').length, backdrop ? (document.querySelector('.theme-backdrop') || {}).outerHTML : ''].join('\u0000');
   }, withBackdrop);
   const firstDifference = (a, b) => {
     let i = 0;
@@ -1480,6 +1492,8 @@ async function checkThemeContrast(baseUrl) {
       for (const pageName of pages) {
         const page = await browser.newPage();
         try {
+          // The home page's words are read here on the page without its house, and over the house by checkHomeWordsRead.
+          if (pageName === 'index.html') await refuseHouse(page);
           // Nothing leaves the local copy: no comments, no analytics, nothing outside this machine.
           await guardPage(page, baseUrl);
           await page.setViewport({ width: 1440, height: 900 });
@@ -5577,8 +5591,8 @@ const PAGE_PATIENCE_MS = 120000;
 
 async function openPage(page, url, { scene = false, autoplay = false, heldClock = false, painted = false } = {}) {
   await guardPage(page, new URL(url).origin);
-  if (new URL(url).pathname.startsWith('/chapters/')) {
-    filmPages.add(page);
+  if (new URL(url).pathname.startsWith('/chapters/') || isHomePage(url)) {
+    scenePages.add(page);
     await page.evaluateOnNewDocument(givePaintingSwitch, painted);
   }
   if (heldClock) await page.evaluateOnNewDocument(holdPageClock);
@@ -5619,7 +5633,7 @@ async function sceneGoesLive(page) {
   }
 }
 
-// Runs in a film page before its own scripts, and puts a switch on its painting. The film works out every frame as ever, and paints one when a
+// Runs in a page with a scene, a film or the home page, before its own scripts, and puts a switch on its painting. It works out every frame as ever, and paints one when a
 // picture is taken of it or a check draws it with chapterFilm.render(), and none in between. With openPage's `painted` it paints them all, for
 // the check that is about a film running. No number a check reads is changed by this, because a film never reads back what it has painted.
 //
@@ -5669,7 +5683,9 @@ function givePaintingSwitch(painted) {
 }
 
 // The pages with that switch.
-const filmPages = new WeakSet();
+const scenePages = new WeakSet();
+
+const isHomePage = (url) => ['/', '/index.html'].includes(new URL(url).pathname);
 
 // Runs in a page before its own scripts, for openPage's heldClock. It takes the clock, the date and the frames away from the page
 // and moves them only when the check calls heldClock.run, so every load of a film goes through the same moments. Left to itself no
@@ -5760,17 +5776,26 @@ const spent = { launches: 0, launchMs: 0, loads: 0, loadMs: 0, sceneWaitMs: 0, s
 // repeatable in this browser with either encoder, by one step of 255 in about 3% of its values, and that is the same between
 // two encoders as between two pictures from one. A check that asks for an encoding by name still gets what it asks for.
 //
-// A film is painted for its picture and stands still until it is taken: see givePaintingSwitch.
+// A film, and the house on the home page, is painted for its picture and stands still until it is taken: see givePaintingSwitch.
 //
 // Under --timings each page load and each picture is also counted and timed.
 function preparePage(page) {
   const takePicture = page.screenshot.bind(page);
   page.screenshot = async (options = {}) => {
-    const film = filmPages.has(page);
-    if (film) await page.evaluate(() => window.painting.stand());
+    // A check that takes several pictures of one moment holds the canvas itself, and then it is not painted anew for each.
+    const stood = scenePages.has(page) && await page.evaluate(() => !window.painting.held && window.painting.stand().then(() => true));
     const picture = await takePicture({ optimizeForSpeed: true, ...options });
-    if (film) await page.evaluate(() => { window.painting.held = false; });
+    if (stood) await page.evaluate(() => { window.painting.held = false; });
     return picture;
+  };
+  // The home page is opened by checks that only read its words, and not all of them open it with openPage. Its house is left unpainted for all of them.
+  const goThere = page.goto.bind(page);
+  page.goto = async (url, ...given) => {
+    if (isHomePage(url) && !scenePages.has(page)) {
+      scenePages.add(page);
+      await page.evaluateOnNewDocument(givePaintingSwitch, false);
+    }
+    return goThere(url, ...given);
   };
   if (!args.has('--timings')) return page;
   for (const [method, count, ms] of [['goto', 'loads', 'loadMs'], ['screenshot', 'shots', 'shotMs']]) {
@@ -6794,8 +6819,8 @@ async function shareOfPixelsChanged(page, first, second) {
 
 // Leaves only the 3D canvas visible, so the page's own animation, the cursor trail and the grain,
 // is not counted as the film moving.
-async function showOnlyTheCanvas(page) {
-  await page.addStyleTag({ content: 'body * { visibility: hidden !important } #chapter-scene { visibility: visible !important }' });
+async function showOnlyTheCanvas(page, canvas = '#chapter-scene') {
+  await page.addStyleTag({ content: `body * { visibility: hidden !important } ${canvas} { visibility: visible !important }` });
 }
 
 // The words nobody can read at any depth. Walks the page a quarter screen at a time with transitions
@@ -6804,14 +6829,15 @@ async function showOnlyTheCanvas(page) {
 // designed; a piece that is never solid is a word nobody will read.
 //
 // A piece is anything with words of its own: a heading, a paragraph, what a card says, a tag, a line of code.
-async function copyNobodyCanRead(page) {
-  return page.evaluate(async () => {
+async function copyNobodyCanRead(page, { within = 'main .act', except = null } = {}) {
+  return page.evaluate(async (holders, leftOut) => {
     const style = document.createElement('style');
     style.textContent = '*, *::before, *::after { transition: none !important }';
     document.head.appendChild(style);
     document.documentElement.style.scrollBehavior = 'auto';
     const hasWords = (el) => [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
-    const items = [...document.querySelectorAll('main .act *')]
+    const items = [...document.querySelectorAll(holders)].flatMap((holder) => [...holder.querySelectorAll('*')])
+      .filter((el) => !leftOut || !el.closest(leftOut))
       .filter((el) => hasWords(el) || (el.matches('h1, h2, h3, p, li') && el.textContent.trim()))
       .map((el) => ({
         el,
@@ -6844,7 +6870,7 @@ async function copyNobodyCanRead(page) {
       for (const item of items) if (!item.seen && solid(item)) item.seen = true;
     }
     return items.filter((item) => !item.seen).map((item) => item.text);
-  });
+  }, within, except);
 }
 
 // What a film holds up to be read is drawn whole, and nothing it is laid over shows through it.
@@ -8522,6 +8548,404 @@ async function checkFilmStageOptions(baseUrl) {
   }
 }
 
+// The home page is neither a film nor a page of words alone. Its words stand beside a house that assets/js/scene/home/ draws, and the scroll
+// takes the visitor through it, stop by stop. In a narrow window, without a script or without WebGL it is an ordinary page, and fetches none
+// of the house. The checks below look at both.
+
+// Gives a check the home page as visitors without the house get it: neither its script nor the stylesheet that lays the page out around it arrives.
+async function refuseHouse(page) {
+  await page.setRequestInterception(true);
+  page.on('request', (request) => {
+    if (!request.isInterceptResolutionHandled() && /\/assets\/(?:js\/scene\/home\.js|css\/home-house\.css)$/.test(request.url())) request.abort();
+  });
+}
+
+// Waits until the house stands and the cat is in it, and says whether they are. It takes a page opened with ?scene-debug.
+async function houseIsUp(page) {
+  try {
+    await page.waitForFunction(() => Boolean(window.homeHouse?.cat) || document.getElementById('with-the-house').disabled, { timeout: PAGE_PATIENCE_MS });
+  } catch (error) {
+    if (error?.name !== 'TimeoutError') throw error;
+  }
+  return page.evaluate(() => {
+    document.documentElement.style.scrollBehavior = 'auto';
+    return Boolean(window.homeHouse?.cat);
+  });
+}
+
+// What the home page says of him has to agree with the CV, and its timeline runs from his childhood to his job (owner ruling, 2026-12-26).
+// A new job is an edit of three places: the first screen, the timeline's last line and the CV. The first of them is easy to forget.
+async function checkHomeStory() {
+  const home = await readFile(resolve(repoRoot, 'index.html'), 'utf8');
+  const cv = (await readFile(resolve(repoRoot, 'cv.html'), 'utf8')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const first = home.match(/<section class="[^"]*\bhome-door\b[\s\S]*?<p class="home-facts">([^<]+)<\/p>/)?.[1].trim();
+  const [, title, employer] = first?.match(/^(.+) at ([^,]+),/) ?? [];
+  const lines = [...home.matchAll(/<li><time>([^<]+)<\/time><span>([^<]+)<\/span><\/li>/g)].map(([, date, what]) => ({ date, what }));
+  if (!title || lines.length < 10) {
+    failures.push(`The home page's story could not be read: its first screen says "${first ?? 'nothing'}" where it names the job, and its timeline has ${lines.length} lines.`);
+    return;
+  }
+
+  const job = `${title} - ${employer}`;
+  if (!cv.includes(job)) failures.push(`The home page's first screen says he is "${first}", and the CV does not have "${job}". Change both together.`);
+  const present = lines.find(({ date }) => /Present$/.test(date));
+  if (present && present.what !== job) failures.push(`The home page's first screen says he is "${first}", and its timeline has him as "${present.what}" today. Change both together.`);
+
+  // A line stands at the moment it began: "2018 - 2020" at 2018, "09/2023 - 07/2025" at September 2023. Two lines of one year are only put in
+  // order where both say their month.
+  const began = ({ date }) => {
+    const [, month, year] = date.match(/^(?:(\d{2})\/)?(\d{4})/) ?? [];
+    return { year: Number(year), month: month ? Number(month) : null };
+  };
+  for (let i = 1; i < lines.length; i++) {
+    const [before, now] = [began(lines[i - 1]), began(lines[i])];
+    if (now.year < before.year || (now.year === before.year && before.month && now.month && now.month < before.month)) {
+      failures.push(`The home page's timeline goes back in time: "${lines[i].date} ${lines[i].what}" stands under "${lines[i - 1].date} ${lines[i - 1].what}".`);
+    }
+  }
+}
+
+// The house comes up, every stop shows the room it is about, each room can be opened from the picture of the whole house, and nothing throws.
+//
+// The page is opened as a visitor opens it and gone down stop by stop, with every frame painted, because a shader that does not compile says
+// so only then. What a page writes to the console as an error counts, and so does a file it asks this site for and does not get. Then it is
+// opened again part of the way down, where a reload puts a visitor.
+const HOUSE_SEEN_AT = [0.15, 0.95]; // of the time the camera stays with a stop
+const HOUSE_FRAMES = 90; // at most, for the camera to arrive: it glides after the scroll
+const HOUSE_COLOURS_LEAST = 12; // with 32 steps to a channel, in a picture 144 by 90
+
+// Given to the page: goes to a place on it, waits for the camera, and says which stop that is and how many colours the picture has.
+async function seeHouse(place, stop, most) {
+  window.scrollTo(0, place);
+  const house = window.homeHouse;
+  for (let i = 0; i < most && !(i > 2 && house.w?.here.name === stop && !house.w.going); i++) await new Promise((done) => requestAnimationFrame(done));
+  const copy = document.createElement('canvas');
+  [copy.width, copy.height] = [144, 90];
+  const pen = copy.getContext('2d', { willReadFrequently: true });
+  // A frame that throws has thrown in the page's own frames as well, which is where it is counted.
+  try { house.draw(performance.now()); } catch { /* counted there */ }
+  pen.drawImage(house.renderer.domElement, 0, 0, copy.width, copy.height);
+  const { data } = pen.getImageData(0, 0, copy.width, copy.height);
+  const colours = new Set();
+  for (let i = 0; i < data.length; i += 4) colours.add(((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3));
+  return { here: house.w.here.name, colours: colours.size };
+}
+
+// Given to the page: the rooms' names as they hang on the picture of the house, and whether a click in the middle of a room opens that room.
+function readRooms() {
+  return [...document.querySelectorAll('[data-room]')].map((link) => {
+    const [room, name] = [link.getBoundingClientRect(), link.firstElementChild.getBoundingClientRect()];
+    const style = getComputedStyle(link);
+    return {
+      name: link.textContent.trim(),
+      shown: style.visibility === 'visible' && Number(style.opacity) > 0.9 && name.left >= 0 && name.top >= 0 && name.right <= innerWidth && name.bottom <= innerHeight,
+      opens: document.elementFromPoint(room.x + room.width / 2, room.y + room.height / 2)?.closest('[data-room]') === link,
+      at: [name.left, name.top, name.right, name.bottom]
+    };
+  });
+}
+
+async function checkHomeRunsClean(baseUrl) {
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setCacheEnabled(false);
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    const errors = [];
+    const asked = [];
+    page.on('pageerror', (error) => errors.push(String(error.message || error).slice(0, 160)));
+    page.on('console', (message) => {
+      if (message.type() === 'error' && !message.text().includes('ERR_BLOCKED_BY_CLIENT')) errors.push(message.text().slice(0, 160));
+    });
+    page.on('request', (request) => asked.push(new URL(request.url()).pathname));
+    page.on('response', (response) => {
+      if (response.status() >= 400) errors.push(`${new URL(response.url()).pathname} answered ${response.status()}`);
+    });
+    const address = `${baseUrl}/?scene-debug`;
+    await openPage(page, address, { painted: true });
+    if (!await houseIsUp(page)) {
+      failures.push(`The home page never brought up its house with the cat in it, so nothing about it was measured${errors.length ? `; the page says "${errors[0]}"` : ''}. See assets/js/scene/home/tour.js.`);
+      return;
+    }
+
+    const stops = await page.evaluate(() => window.homeHouse.stops().map(({ name, from, to }) => ({ name, from, to })));
+    const look = async ({ name, from, to }, share, when) => {
+      const { here, colours } = await page.evaluate(seeHouse, from + (to - from) * share, name, HOUSE_FRAMES);
+      if (here !== name) failures.push(`The home page ${when} at its stop "${name}" shows the stop "${here}".`);
+      else if (colours < HOUSE_COLOURS_LEAST) failures.push(`The home page ${when} at its stop "${name}" shows an empty picture: ${colours} colours, floor ${HOUSE_COLOURS_LEAST}.`);
+    };
+    for (const stop of stops) for (const share of HOUSE_SEEN_AT) await look(stop, share, 'gone down');
+
+    const whole = stops.find(({ name }) => name === 'house');
+    await look(whole, 0.6, 'gone back up');
+    const rooms = await page.evaluate(readRooms);
+    if (rooms.length < 7) failures.push(`The picture of the whole house on the home page has ${rooms.length} rooms to open, and seven places have a room.`);
+    for (const room of rooms) {
+      if (!room.shown) failures.push(`On the picture of the whole house on the home page, the name "${room.name}" is not there to be read.`);
+      else if (!room.opens) failures.push(`On the picture of the whole house on the home page, a click in the middle of the room "${room.name}" does not open it.`);
+    }
+    rooms.forEach((one, i) => rooms.slice(i + 1).forEach((other) => {
+      if (one.at[0] < other.at[2] && other.at[0] < one.at[2] && one.at[1] < other.at[3] && other.at[1] < one.at[3]) failures.push(`On the picture of the whole house on the home page, the names "${one.name}" and "${other.name}" lie over each other.`);
+    }));
+    if (asked.some((path) => path.endsWith('/home-house.webp'))) failures.push('The home page with its house also fetches home-house.webp, the still picture for windows without room for the house, which nobody sees there.');
+
+    await page.evaluateOnNewDocument(() => window.addEventListener('DOMContentLoaded', () => {
+      document.documentElement.style.scrollBehavior = 'auto';
+      window.scrollTo(0, Number(sessionStorage.getItem('opened-at')));
+    }));
+    const hall = stops.find(({ name }) => name === 'hall');
+    await page.evaluate((y) => sessionStorage.setItem('opened-at', y), hall.from + (hall.to - hall.from) * 0.5);
+    await openPage(page, address, { painted: true });
+    if (await houseIsUp(page)) await look(hall, 0.5, 'opened');
+    else failures.push('The home page opened part of the way down never brought up its house.');
+
+    if (errors.length) failures.push(`The home page throws while it runs: ${errors.length} error${errors.length === 1 ? '' : 's'}, first "${errors[0]}".`);
+  } finally {
+    await browser.close();
+  }
+}
+
+// Without the house the page is its words, and it has to be a whole page then: every word there to be read, no wider than the window, with the
+// house as a picture, and with nothing of the 3D fetched for a visitor who will not see it.
+//
+// On 2026-12-26 the page that was about to be published drew its house in a phone's window too, with the words in a column 120px wide and the
+// timeline cut off at the edge.
+const HOUSE_FILES = /\/assets\/(?:js\/scene\/home\/|models\/home\/|vendor\/three\/)/;
+// What is left out of its words: those that are only for a page with the house, a heading that is there for screen readers, and what the
+// comments say about themselves, which changes while they load.
+const NOT_ITS_WORDS = '.home-moving, .comment-shell h3, .comment-note, .comment-list';
+
+async function checkHomeWithoutHouse(baseUrl) {
+  const cases = [
+    { name: "in a phone's window", width: 390, height: 844 },
+    { name: 'in a window taller than it is wide', width: 1000, height: 1300 },
+    { name: 'without a script', script: false },
+    { name: 'in a browser without WebGL', webgl: false },
+    { name: 'when the scripts of the house do not arrive', refuse: '/assets/js/scene/home/tour.js' },
+    { name: 'when the house itself does not arrive', refuse: '/assets/models/home/house.bin.gz' }
+  ];
+  for (const one of cases) {
+    const browser = await launchTestBrowser('scene');
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: one.width ?? 1440, height: one.height ?? 900, deviceScaleFactor: 1 });
+      await page.setJavaScriptEnabled(one.script !== false);
+      const thrown = [];
+      const fetched = [];
+      page.on('pageerror', (error) => thrown.push(String(error.message || error).slice(0, 120)));
+      page.on('request', (request) => { if (HOUSE_FILES.test(request.url())) fetched.push(new URL(request.url()).pathname); });
+      if (one.refuse) {
+        await page.setRequestInterception(true);
+        page.on('request', (request) => { if (!request.isInterceptResolutionHandled() && request.url().endsWith(one.refuse)) request.abort(); });
+      }
+      if (one.webgl === false) await page.evaluateOnNewDocument(() => {
+        const original = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/i.test(String(type)) ? null : original.call(this, type, ...rest); };
+      });
+      await openPage(page, `${baseUrl}/`);
+      if (one.refuse) await page.waitForFunction(() => document.getElementById('with-the-house').disabled, { timeout: PAGE_PATIENCE_MS });
+      else await new Promise((done) => setTimeout(done, 800));
+
+      const problems = [];
+      const seen = await page.evaluate(() => ({
+        canvas: getComputedStyle(document.querySelector('.home-canvas')).display !== 'none',
+        still: getComputedStyle(document.querySelector('.home-still')).display !== 'none',
+        wide: document.documentElement.scrollWidth - innerWidth
+      }));
+      if (seen.canvas || !seen.still) problems.push('is laid out around a house that is not there');
+      if (seen.wide > 0) problems.push(`is ${seen.wide}px wider than the window`);
+      // With scripts off a page has no frames to wait for and nothing that fades in: what is hidden there stays hidden.
+      const unread = one.script === false
+        ? await page.evaluate((except) => [...document.querySelectorAll('main .home-stop :is(h1, h2, p, a, li)')].filter((el) => !el.closest(except)).filter((el) => !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((el) => el.textContent.trim().slice(0, 40)), NOT_ITS_WORDS)
+        : await copyNobodyCanRead(page, { within: 'main .home-stop', except: NOT_ITS_WORDS });
+      if (unread.length) problems.push(`shows no readable copy for ${unread.length} pieces, first "${unread[0]}"`);
+      if (one.script !== false && !await page.evaluate(() => document.querySelector('.home-still').naturalWidth > 0)) problems.push('does not show the picture of the house');
+      // Where one of its files is refused the page has asked for the house, and only finds out then.
+      if (!one.refuse && fetched.length) problems.push(`fetches ${fetched.length} files of the house that nobody will see, first ${fetched[0]}`);
+      if (thrown.length) problems.push(`throws ${thrown.length} uncaught error${thrown.length === 1 ? '' : 's'}, first "${thrown[0]}"`);
+      if (problems.length) failures.push(`The home page ${one.name} ${problems.join(', and ')}. Who gets the house is said once, in the media attribute of home-house.css in index.html.`);
+    } finally {
+      await browser.close();
+    }
+  }
+}
+
+// With motion off, by the operating system's setting or by the site's own menu, the house stands still. The default is the control: a house
+// that never moved at all would pass the other two.
+const HOUSE_STILL_AT = ['sky', 'house', 'bedroom', 'workshop', 'garage'];
+
+async function checkHomeMotionOff(baseUrl) {
+  const browser = await launchTestBrowser('scene');
+  try {
+    for (const one of [
+      { name: 'by default', moves: true },
+      { name: "with the operating system's reduced motion setting", os: true },
+      { name: "with the site's Motion menu set to Off", menu: true }
+    ]) {
+      const context = await browser.createBrowserContext();
+      try {
+        const page = await context.newPage();
+        await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
+        if (one.os) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+        await openPage(page, `${baseUrl}/?scene-debug`);
+        if (!await houseIsUp(page)) {
+          failures.push(`The home page ${one.name} never brought up its house, so whether it stands still was not measured.`);
+          continue;
+        }
+        if (one.menu) await page.evaluate(() => {
+          const select = document.querySelector('[data-motion-select]');
+          select.value = 'off';
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await showOnlyTheCanvas(page, '.home-canvas');
+        for (const stop of one.moves ? ['house'] : HOUSE_STILL_AT) {
+          await page.evaluate(async (name) => {
+            const { from, to } = window.homeHouse.stops().find((other) => other.name === name);
+            window.scrollTo(0, from + (to - from) * 0.5);
+            for (let i = 0; i < 90; i++) await new Promise((done) => requestAnimationFrame(done));
+          }, stop);
+          const first = await page.screenshot({ encoding: 'base64' });
+          await new Promise((done) => setTimeout(done, MOTION_WINDOW_MS));
+          const share = await shareOfPixelsChanged(page, first, await page.screenshot({ encoding: 'base64' }));
+          if (one.moves && share < MOTION_QUIET_SHARE) failures.push(`The home page's house never moves by default (${(share * 100).toFixed(3)}% of the picture changed in ${MOTION_WINDOW_MS}ms), so that it stands still with motion off proves nothing.`);
+          if (!one.moves && share > MOTION_QUIET_SHARE) failures.push(`The home page's house keeps moving ${one.name}, at the stop "${stop}": ${(share * 100).toFixed(2)}% of the picture changed in ${MOTION_WINDOW_MS}ms, ceiling ${MOTION_QUIET_SHARE * 100}%. The tour reads body[data-motion]; see tour.js.`);
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+// The words on the home page stand on a picture, so whether they can be read is decided by what the house, its lamps and the shade over it do
+// behind them, and that is another thing in every theme and at every stop.
+//
+// Each line is taken in pieces HOUSE_READ_PIECE wide and judged by its worst, against the pixels its own letters cover, as checkThemeContrast
+// does with a whole block: a line that runs out over a bright wall is read well on average and not at its end. WCAG AA: 4.5:1, or 3:1 for
+// large text. On 2026-12-27 the garage's line read at 3.9:1 in Paper, on sunlit bricks, and everything else had passed.
+const HOUSE_READ_AT = [0, 0.98]; // of the time the camera stays with a stop: as it is reached and as it is left
+const HOUSE_READ_PIECE = 48; // px
+
+// Given to the page: goes to a stop and marks every line of words on it that is on the screen.
+async function linesOfStop(name, share) {
+  const { from, to } = window.homeHouse.stops().find((other) => other.name === name);
+  window.scrollTo(0, from + (to - from) * share);
+  for (let i = 0; i < 5; i++) await new Promise((done) => requestAnimationFrame(done));
+  document.querySelectorAll('[data-house-probe]').forEach((el) => el.removeAttribute('data-house-probe'));
+  const lines = [];
+  for (const el of document.querySelector(`[data-stop="${name}"]`).querySelectorAll('h1, h2, p, time, li > span, .home-rooms span, .button, .comment-list *')) {
+    const style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || ![...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim())) continue;
+    el.dataset.houseProbe = '';
+    const letters = document.createRange();
+    letters.selectNodeContents(el);
+    const size = parseFloat(style.fontSize);
+    for (const box of letters.getClientRects()) {
+      if (box.width < 6 || box.height < 6 || box.top < 70 || box.bottom > innerHeight || box.left < 0 || box.right > innerWidth) continue;
+      lines.push({ text: el.textContent.trim().replace(/\s+/g, ' ').slice(0, 40), color: style.color, large: size >= 24 || (Number(style.fontWeight) >= 700 && size >= 18.66), x: box.x, y: box.y, width: box.width, height: box.height });
+    }
+  }
+  return lines;
+}
+
+// Given to the page: each line's worst piece, as a contrast ratio, from two pictures of it, with the words and without. Null where no letter was found.
+async function worstPieces(withWords, withoutWords, lines, piece) {
+  const read = async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [image.width, image.height];
+    const pen = canvas.getContext('2d', { willReadFrequently: true });
+    pen.drawImage(image, 0, 0);
+    return pen;
+  };
+  const [words, behind] = [await read(withWords), await read(withoutWords)];
+  const channel = (v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  const light = ([r, g, b]) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+  return lines.map(({ color, x, y, width, height }) => {
+    const [r, g, b, alpha = 1] = color.match(/[\d.]+/g).map(Number);
+    let worst = null;
+    for (let left = x; left < x + width; left += piece) {
+      const wide = Math.min(piece, x + width - left);
+      if (wide < 10) continue;
+      const [one, other] = [words, behind].map((pen) => pen.getImageData(left, y, wide, height).data);
+      const sum = [0, 0, 0];
+      let covered = 0;
+      for (let i = 0; i < one.length; i += 4) {
+        if (Math.abs(one[i] - other[i]) + Math.abs(one[i + 1] - other[i + 1]) + Math.abs(one[i + 2] - other[i + 2]) <= 30) continue;
+        for (let c = 0; c < 3; c++) sum[c] += other[i + c];
+        covered++;
+      }
+      if (covered < 6) continue;
+      const ground = sum.map((v) => v / covered);
+      const [ink, paper] = [light([r, g, b].map((v, c) => v * alpha + ground[c] * (1 - alpha))), light(ground)];
+      const ratio = (Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05);
+      if (worst === null || ratio < worst) worst = ratio;
+    }
+    return worst;
+  });
+}
+
+async function checkHomeWordsRead(baseUrl) {
+  const js = await readFile(resolve(repoRoot, 'assets/js/portfolio-v2.js'), 'utf8');
+  const menu = js.match(/const themeOptions = \[([\s\S]*?)\];/);
+  const themes = menu ? [...menu[1].matchAll(/\[\s*"([^"]+)"\s*,/g)].map((m) => m[1]) : [];
+  if (themes.length === 0) {
+    failures.push('The check that the words on the home page can be read could not read the theme list in assets/js/portfolio-v2.js, so it measured nothing.');
+    return;
+  }
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
+    await page.evaluateOnNewDocument(() => {
+      localStorage.setItem('abdullah-portfolio-cursor', 'off');
+      localStorage.setItem('abdullah-portfolio-motion', 'off');
+    });
+    await openPage(page, `${baseUrl}/?scene-debug`);
+    if (!await houseIsUp(page)) {
+      failures.push('The home page never brought up its house, so whether its words can be read over it was not measured.');
+      return;
+    }
+    await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
+    await page.evaluate(() => document.querySelectorAll('.reveal').forEach((el) => el.classList.add('is-visible')));
+    const stops = await page.evaluate(() => window.homeHouse.stops().map(({ name }) => name));
+    for (const theme of themes) {
+      await page.evaluate((value) => {
+        const select = document.querySelector('[data-theme-select]');
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }, theme);
+      await new Promise((done) => setTimeout(done, 300));
+      let read = 0;
+      for (const stop of stops) for (const share of HOUSE_READ_AT) {
+        const lines = await page.evaluate(linesOfStop, stop, share);
+        if (lines.length === 0) continue;
+        // One painting of the house for both pictures.
+        await page.evaluate(() => window.painting.stand());
+        const withWords = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
+        const hide = await page.addStyleTag({ content: '[data-house-probe], [data-house-probe] * { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; }' });
+        const withoutWords = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
+        await hide.evaluate((node) => node.remove());
+        await page.evaluate(() => { window.painting.held = false; });
+        const ratios = await page.evaluate(worstPieces, withWords, withoutWords, lines, HOUSE_READ_PIECE);
+        lines.forEach(({ text, large }, i) => {
+          if (ratios[i] === null) return;
+          read++;
+          const need = large ? 3 : 4.5;
+          if (ratios[i] < need) failures.push(`In the ${theme} theme, "${text}" on the home page's stop "${stop}" reads at ${ratios[i].toFixed(2)}:1 where the house behind it is worst; it needs ${need}:1. How dark the page is behind the words is .home-shade in assets/css/home-house.css and shade in assets/js/scene/home/plan.js.`);
+        });
+      }
+      if (read < 60) failures.push(`The check that the words on the home page can be read found only ${read} lines in the ${theme} theme, so it cannot vouch for that theme.`);
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 // Every check the gate runs, in the order it runs them, with what each one guarantees when it
 // passes. A check marked served needs the local copy of the site and is handed its address.
 //
@@ -8557,6 +8981,11 @@ const CHECKS = [
     fault: { breaks: 'the home page title leverages something', file: 'index.html', find: '</title>', replace: ' leveraging synergy</title>', says: 'index.html uses the filler word "leveraging"' } },
   { run: checkPresentDates, guarantees: "Only index.html and cv.html carry a date range ending in Present, once each, and the two read the same.",
     fault: { breaks: 'the projects page dates something as ongoing', file: 'projects.html', find: '</main>', replace: '<p>2024 to Present</p></main>', says: 'dates something as ongoing' } },
+  { run: checkHomeStory, guarantees: "The home page's first screen and its timeline name the same current job as the CV, and the timeline goes from the oldest line to the newest.",
+    fault: [
+      { breaks: 'the first screen names another job than the CV', file: 'index.html', find: 'Associate Offensive Security Engineer at Tkxel, Lahore', replace: 'Penetration Tester at Tkxel, Lahore', says: 'the CV does not have "Penetration Tester - Tkxel"' },
+      { breaks: 'two lines of the timeline stand the wrong way round', file: 'index.html', find: '<li><time>2017</time>', replace: '<li><time>2013</time>', says: 'goes back in time' }
+    ] },
   { run: checkFilmPagesListed, guarantees: "Every film page is reachable from projects.html, the sitemap and the protected list; each featured project shows picture, dates and link.",
     fault: { breaks: 'the sitemap loses the linear regression film', file: 'sitemap.xml', find: '<loc>https://abdullah-mehtab.github.io/chapters/linear-regression.html</loc>', replace: '', says: '/chapters/linear-regression.html is missing from sitemap.xml' } },
   { run: checkThemes, guarantees: "Every theme in the Style menu sets every value Professional sets, has a real cursor trail, and no retired theme keeps styles.",
@@ -8576,8 +9005,11 @@ const CHECKS = [
       { breaks: "the Expression Parser's third yard is seen from further along, so its wagons stand behind the steps", file: 'assets/js/scene/expression-parser/03-siding.js', find: 'look: [-14, 10, 14], then: [[ALONG, [-55, 25, 6]]]', replace: 'look: [14, 10, 14], then: [[ALONG, [-27, 25, 6]]]', says: 'px of "' },
       { breaks: "Cyber Sentinel's camera looks straight ahead in its last act in a narrow window too, so the dashboard stands behind the ends of lines", file: 'assets/js/scene/cyber-sentinel/04-outputs.js', find: 'get aimFollow() { return -0.22 * clamp01((1440 - window.innerWidth) / 160); },', replace: 'aimFollow: 0,', says: 'in a 1280x720 window: ' }
     ] },
-  { run: checkPageChrome, guarantees: "Every page's header, footer and truck strip match the home page's, apart from each page's own footer headline, a film page's Autoplay choice and the admin page's short menu.",
-    fault: { breaks: "the projects page's menu names the list differently", file: 'projects.html', find: '<a href="todo.html">Never-Ending List</a>', replace: '<a href="todo.html">The List</a>', says: "projects.html's header differs from index.html's" } },
+  { run: checkPageChrome, guarantees: "Every page's header, footer and truck strip match the home page's, apart from each page's own footer headline, a film page's Autoplay choice, the admin page's short menu and the credit for the cat, which the home page has to carry.",
+    fault: [
+      { breaks: "the projects page's menu names the list differently", file: 'projects.html', find: '<a href="todo.html">Never-Ending List</a>', replace: '<a href="todo.html">The List</a>', says: "projects.html's header differs from index.html's" },
+      { breaks: "the credit for the cat's model loses its licence", file: 'index.html', find: ' (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>).', replace: '.', says: 'no longer credits the model the cat was made from' }
+    ] },
   { run: checkVisitorTableOneDoor, guarantees: "Visits reach the visitor table only through the edge function: no page script writes the table, its row level security is on and no policy lets the public insert into it.",
     fault: [
       { breaks: 'the page writes a visit straight into the table', file: 'assets/js/visitor-proof.js', find: 'await recordViaEdge(await buildPayload());', replace: 'await recordViaEdge(await buildPayload()); await client.from("visitor_events").insert({});', says: 'writes to visitor_events directly' },
@@ -8755,6 +9187,18 @@ const CHECKS = [
     fault: { breaks: 'the Forest theme respaces every film heading', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="forest"] {', replace: 'body[data-theme="forest"] h1 { letter-spacing: 0.3em !important; }\nbody[data-theme="forest"] {', says: 'sets its type differently under forest' } },
   { run: checkNoPageOpensBlank, served: true, guarantees: "On the four main pages, in windows from 1440x900 down to a zoomed small laptop's, nothing with words in it is still invisible once it has a quarter of the window, from the moment the page opens to its end.",
     fault: { breaks: 'a block is only ever asked for a share of itself, so the CV page opens with a title over nothing', file: 'assets/js/portfolio-v2.js', find: 'block.height > window.innerHeight ? seen.height >= window.innerHeight * 0.16 : share >= 0.16', replace: 'share >= 0.16', says: '/cv.html leaves a hole in a 1440x900 window: as it opens' } },
+  { run: checkHomeRunsClean, served: true, guarantees: "The home page brings up its house with the cat in it, shows every stop's own room on the way down and after a reload, opens every room from the picture of the house, and throws nothing.",
+    fault: [
+      { breaks: 'something in the garage throws on every frame', file: 'assets/js/scene/home/life.js', find: 'rooms[GARAGE].lamp *= since', replace: 'rooms.garage.lamp *= since', says: 'The home page throws while it runs' },
+      { breaks: 'the cat does not arrive', missing: 'assets/models/home/cat.json', says: 'never brought up its house with the cat in it' },
+      { breaks: 'the hall cannot be opened from the picture of the house', file: 'index.html', find: '<a data-room="hall" href="#hall"><span>Guest book</span></a>', replace: '', says: 'has 6 rooms to open' }
+    ] },
+  { run: checkHomeWithoutHouse, served: true, guarantees: "In a narrow or a tall window, without a script, without WebGL or when its files do not arrive, the home page shows every word, fits the window and fetches none of the house.",
+    fault: { breaks: 'every window is laid out around the house', file: 'index.html', find: 'media="(min-width: 901px) and (min-aspect-ratio: 1/1) and (scripting: enabled)"', replace: 'media="all"', says: 'is laid out around a house that is not there' } },
+  { run: checkHomeMotionOff, served: true, guarantees: "The home page's house moves by default and stands still under OS reduced motion or Motion Off.",
+    fault: { breaks: 'the house does not hear the Motion menu', file: 'assets/js/scene/home/tour.js', find: 'document.body.dataset.motion !== "off"', replace: 'true', says: 'keeps moving' } },
+  { run: checkHomeWordsRead, served: true, guarantees: "In every theme, every line of the home page's words meets WCAG AA contrast against the house behind it, as each stop is reached and as it is left.",
+    fault: { breaks: 'nothing darkens the page behind the words on the left', file: 'assets/css/home-house.css', find: '.home-shade::before { opacity: calc(var(--left, 0) * var(--thick, 1));', replace: '.home-shade::before { opacity: 0;', says: 'where the house behind it is worst' } },
   { run: checkThemeContrast, served: true, guarantees: "In every theme, text on the four main pages meets WCAG AA contrast against the pixels actually behind it.",
     fault: { breaks: 'Light mode writes its paragraphs in pale grey', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="light"] {', replace: 'body[data-theme="light"] main p { color: #cccccc !important; }\nbody[data-theme="light"] {', says: 'In the light theme, ' } },
   { run: checkKeyboardAndAssistive, served: true, guarantees: "Visitors get a visible focus ring in every theme, spoken labels, reduced motion without script, and comment errors saying what to do.",
@@ -8763,7 +9207,10 @@ const CHECKS = [
       { breaks: 'a link of the menu shrinks to nothing once the header is scrolled, with the keyboard on it', file: 'assets/css/portfolio-v2.css', find: '\n.site-header {', replace: '\n.site-header.is-scrolled .nav-links a[href="cv.html"] { display: inline-block; width: 0 !important; padding: 0 !important; overflow: hidden; }\n.site-header {', says: 'cannot be seen: what it goes round is 0.0px wide' }
     ] },
   { run: checkCommentsAndSignInSurviveFaults, served: true, guarantees: "A comment still sends, once, when the browser refuses storage or the library failed to load once, and the admin sign-in works before the health rows settle.",
-    fault: { breaks: 'a comment saved in a browser that refuses storage is reported as not sent', file: 'assets/js/comments.js', find: 'rememberPostTime();', replace: 'localStorage.setItem(localPrefix + "last-post", String(Date.now()));', says: 'a comment that was saved was answered with' } },
+    fault: [
+      { breaks: 'a comment saved in a browser that refuses storage is reported as not sent', file: 'assets/js/comments.js', find: 'rememberPostTime();', replace: 'localStorage.setItem(localPrefix + "last-post", String(Date.now()));', says: 'a comment that was saved was answered with' },
+      { breaks: 'the admin page wipes out the answer to Send magic link when it finishes opening', file: 'assets/js/admin.js', find: 'if (!opening || !linkRequested) ', replace: '', says: 'asked for 1 links and answered "Sign in with' }
+    ] },
   { run: checkVisitCounting, served: true, guarantees: "The visitor counter stays silent for local previews and automated browsers, yet tries to record a real visitor on the published host, with or without storage.",
     fault: { breaks: 'the visitor counter counts visits to a local preview', file: 'assets/js/site-config.js', find: 'visitorProofHost: "abdullah-mehtab.github.io"', replace: 'visitorProofHost: "127.0.0.1"', says: 'the visitor counter tried to record a visit' } },
 ];

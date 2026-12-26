@@ -1,0 +1,188 @@
+// ABOUTME: The tour of the house. The page's own scroll takes one camera through it; the words are plain page text beside it.
+// ABOUTME: Every [data-stop] section of the page is a place to stand. The camera stays while the section's words are pinned and travels in between.
+import * as THREE from "../../../vendor/three/three.module.min.js";
+import { FOV, FRONT, FRONTS, GARAGE, OUTSIDE, ROOMS, ROOM_OF, STREET, STUDY, BEDROOM, STAIRS, WORKSHOP, KITCHEN, HALL, MIRROR } from "./plan.js";
+import { TAN, clamp, closeness, layOut, lookFrom, mix, shows, soft, stand, where } from "./way.js";
+import { loadHouse } from "./house.js";
+import { faceOfDots } from "./dots.js";
+import { nightSky } from "./night.js";
+import { fontsForHouse, paintList, pictures, readList } from "./paint.js";
+import { bulbs, steam } from "./glow.js";
+import { bringToLife } from "./life.js";
+import { bringCat } from "./cat.js";
+import { knockAway } from "./knock.js";
+import { warm } from "./warm.js";
+
+// The face stands in the sky over the courtyard and its tree. eye: the place on the first screen from which it is seen as in the photo.
+const FACE = { x: 0, y: 13.9, z: -4.6, high: 8.0, deep: 1.9, eye: [0, 7.45, 21.9] };
+// When each room's lamps come on while the dots of the face fall into the house: shares of the fall, from the top of the house down.
+const LIT_AT = { [BEDROOM]: 0.56, [STUDY]: 0.6, [STAIRS]: 0.65, [FRONT]: 0.68, [WORKSHOP]: 0.7, [KITCHEN]: 0.75, [HALL]: 0.8, [GARAGE]: 0.85, [STREET]: 0.9 };
+// Parts that are seen from more than their own room.
+const EVERYWHERE = new Set(["house", "panes", "todoList", "train"]);
+const SHARPEST = 1.75;
+
+const files = new URL("../../../", import.meta.url).href;
+// For taking pictures: ?still shows every stop as it is once everything has come to rest.
+const still = /[?&]still\b/.test(location.search);
+
+// canvas: one with a WebGL 2 context. giveUp: called when a file of the house does not arrive.
+// Hands back how to rest while the window has no room for the house, and how to wake again.
+export function startTour(canvas, giveUp) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", stencil: false });
+  renderer.toneMapping = THREE.AgXToneMapping; renderer.setClearColor(0x000000, 1);
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, 0.4, 260), colour = () => ({ value: new THREE.Color() });
+  const nothing = Object.assign(new THREE.DataTexture(new Uint8Array(4).fill(255), 1, 1), { needsUpdate: true });     // until the cat is here to throw a shadow
+  const shared = { uTime: { value: 0 }, uWindow: { value: new THREE.Vector2(1, 1) }, uSkyHigh: colour(), uSkyLow: colour(), uSkyGlow: colour(), uHorizon: { value: 0 }, uTall: { value: 1 }, uLampTint: colour(), uSkyTint: colour(), uSunTint: colour(), uScreenTint: colour(), uRooms: { value: Array.from({ length: ROOMS }, () => new THREE.Vector4()) },
+    uCatShade: { value: nothing }, uCatUnder: { value: nothing }, uCatShadeFrom: { value: new THREE.Matrix4() }, uCatUnderFrom: { value: new THREE.Matrix4() }, uCatSpot: { value: new THREE.Vector4() }, uCatDeep: { value: new THREE.Vector4(1, 1, 1, 1) }, uCatKey: { value: new THREE.Vector2() }, uCatPat: { value: new THREE.Vector4(0, -99, 0, -99) }, uGlass: { value: new THREE.Vector4(...MIRROR) } };
+  const night = nightSky(shared); scene.add(night.group);
+  const rooms = Array.from({ length: ROOMS }, () => ({ level: 0, lamp: 0, screen: 0, gone: 1 }));
+  let house = null, face = null, cat = null, glow = null, vapour = null, life = null;
+
+  // ---- the theme: the page's own colours make it night or day --------------------------------------------------------------
+  function readTheme() {
+    const css = getComputedStyle(document.body), token = (name) => new THREE.Color().setStyle(css.getPropertyValue(name).trim() || "#000", THREE.SRGBColorSpace);
+    const [bg, deep, text, accent, amber] = ["--bg", "--bg-deep", "--text", "--cyan", "--amber"].map(token);
+    const day = bg.r * 0.2126 + bg.g * 0.7152 + bg.b * 0.0722 > 0.4;
+    const shown = (c) => c.clone().convertLinearToSRGB();     // the sky and the dots are written straight to the screen
+    if (day) {
+      shared.uSkyHigh.value.copy(shown(bg).lerp(shown(accent), 0.10)); shared.uSkyLow.value.copy(shown(bg)); shared.uSkyGlow.value.setRGB(0.02, 0.015, 0);
+      shared.uLampTint.value.setRGB(1, 0.80, 0.55).multiplyScalar(0.75); shared.uSkyTint.value.setRGB(0.86, 0.93, 1).multiplyScalar(1.25); shared.uSunTint.value.setRGB(1, 0.93, 0.82).multiplyScalar(1.15); shared.uScreenTint.value.setRGB(0.5, 0.72, 1).multiplyScalar(0.5);
+      night.city.uCity.value.copy(shown(bg).lerp(shown(text), 0.16)); night.stars.uLoud.value = 0; night.lamps.uLoud.value = 0;
+    } else {
+      const moon = accent.clone().lerp(new THREE.Color(0.35, 0.55, 1), 0.5); moon.multiplyScalar(1 / Math.max(moon.r, moon.g, moon.b)).lerp(new THREE.Color(1, 1, 1), 0.42);
+      shared.uSkyHigh.value.copy(shown(deep).lerp(shown(bg), 0.55)); shared.uSkyLow.value.copy(shown(bg).lerp(shown(accent), 0.17)); shared.uSkyGlow.value.copy(shown(amber)).multiplyScalar(0.07);
+      shared.uLampTint.value.setRGB(1, 0.70, 0.40).multiplyScalar(2.75); shared.uSkyTint.value.copy(moon).multiplyScalar(0.20); shared.uSunTint.value.copy(moon).multiplyScalar(0.15); shared.uScreenTint.value.setRGB(0.42, 0.7, 1).multiplyScalar(1.6);
+      night.city.uCity.value.copy(shown(deep).lerp(shown(bg), 0.25)); night.stars.uLoud.value = 0.7; night.stars.uInk.value.copy(shown(text)); night.lamps.uLoud.value = 0.6; night.lamps.uInk.value.copy(shown(amber).lerp(new THREE.Color(1, 0.9, 0.72), 0.45));
+    }
+    if (face) { const u = face.uniforms; u.uInk.value.copy(shown(text)); u.uSpark.value.copy(day ? shown(accent) : shown(amber).lerp(new THREE.Color(1, 0.95, 0.85), 0.35)); u.uDay.value = day ? 1 : 0; face.points.material.blending = day ? THREE.NormalBlending : THREE.AdditiveBlending; }
+    if (glow) { glow.uniforms.uLoud.value = day ? 0.16 : 0.55; vapour.uniforms.uInk.value.set(day ? "#ffffff" : "#fff0da"); }
+  }
+
+  // ---- the page as stops ------------------------------------------------------------------------------------------------------
+  const sections = [...document.querySelectorAll("[data-stop]")], order = Object.fromEntries(sections.map((section, i) => [section.dataset.stop, i]));
+  let vw = 1, vh = 1, stops = [], quality = SHARPEST, hairs = 1, tall = 0;
+  function measure() {
+    vw = window.innerWidth; vh = window.innerHeight; const ratio = Math.min(window.devicePixelRatio || 1, quality), from = window.scrollY;
+    renderer.setPixelRatio(ratio); renderer.setSize(vw, vh, false); camera.aspect = vw / vh; camera.updateProjectionMatrix(); renderer.getDrawingBufferSize(shared.uWindow.value); night.stars.uRatio.value = ratio;
+    stops = layOut(sections.map((section) => { const box = section.getBoundingClientRect(); return { name: section.dataset.stop, top: box.top + from, height: box.height, share: Number(section.dataset.share || 0.62) }; }), vw, vh);
+    tall = document.documentElement.scrollHeight;
+  }
+  let at = null;
+  function aim(view, px, py) {
+    at = stand(view, px, py, vw, vh); camera.position.set(at.x, at.y, at.z); camera.setViewOffset(vw, vh, -at.right * vw, -at.down * vh, vw, vh); camera.updateMatrixWorld();
+    shared.uTall.value = 2 * TAN * (at.z + 30); shared.uHorizon.value = 0.5 - at.down - at.y / shared.uTall.value;
+  }
+
+  // ---- the pointer --------------------------------------------------------------------------------------------------------------
+  const pointer = { nx: 0, ny: 0, sx: 0, sy: 0, here: false, moved: -1e9, speed: 0 }, ray = new THREE.Vector3(), spot = new THREE.Vector3();
+  let lastX = null, touching = false;
+  const point = (e) => { pointer.nx = (e.clientX / vw) * 2 - 1; pointer.ny = (e.clientY / vh) * 2 - 1; pointer.here = true; pointer.moved = performance.now(); };
+  window.addEventListener("pointermove", point, { passive: true });
+  // A click on the cat. What is a link or a field of the page stays one.
+  window.addEventListener("click", (e) => { if (!cat || resting || e.target.closest?.("a, button, input, select, textarea, label")) return; point(e); if (cat.under(reach)) cat.call(true); });
+  // She slaps the pointer out of the window. While it is gone nobody is there for her.
+  const slapped = (across, up) => { knockAway(((pointer.nx + 1) / 2) * vw, ((pointer.ny + 1) / 2) * vh, across, up).then(() => { pointer.here = false; }); };
+  document.documentElement.addEventListener("pointerleave", () => { pointer.here = false; });
+  // Where the pointer is in the house, z metres deep.
+  const reach = (z, out) => { ray.set(pointer.nx, -pointer.ny, 0.5).unproject(camera).sub(camera.position); return out.copy(camera.position).addScaledVector(ray, (z - camera.position.z) / ray.z); };
+
+  // ---- each room's lamps ----------------------------------------------------------------------------------------------------------
+  let hovered = -1, arrived = 0;
+  function light(w, fall, dt, moves) {
+    // On a long way past other rooms those are half lit, or one would travel along a dark house.
+    const passing = w.going ? 0.42 * clamp((Math.abs(w.next.wide.x - w.here.near.x) - 7) / 8) * Math.sin(Math.PI * w.going) ** 2 : 0, t = soft(w.going), quick = moves ? 1 - Math.exp(-dt * 10) : 1; arrived = house ? (moves ? Math.min(1, arrived + dt / 0.9) : 1) : 0;
+    for (let r = 0; r < ROOMS; r += 1) {
+      let lamp = w.going ? mix(w.here.plan.lamps[r], w.next.plan.lamps[r], t) : w.here.plan.lamps[r];
+      lamp = Math.max(lamp, passing);
+      // The dots bring the light: until they land the rooms are dark. Then whatever room the visitor points at stands out.
+      if (r in LIT_AT && fall < 1) lamp = soft((fall - LIT_AT[r]) / 0.12);
+      if (hovered >= 0 && w.here.name === "house" && r in LIT_AT && r !== STREET) lamp *= r === hovered ? 1.35 : r === FRONT ? 0.6 : 0.45;
+      const room = rooms[r]; room.level = r === OUTSIDE ? 1 : mix(room.level, lamp, quick); room.lamp = room.level; if (r !== GARAGE) room.screen = room.lamp; room.gone = 1 - soft(arrived); shared.uRooms.value[r].set(room.lamp, room.screen, room.gone, 0);
+    }
+  }
+
+  // ---- the rooms as links, laid over the whole house ----------------------------------------------------------------------------
+  const links = [...document.querySelectorAll("[data-room]")].map((link) => ({ link, room: ROOM_OF[link.dataset.room], front: FRONTS[ROOM_OF[link.dataset.room]] }));
+  for (const { link, room } of links) { for (const on of ["pointerenter", "focus"]) link.addEventListener(on, () => { hovered = room; }); for (const off of ["pointerleave", "blur"]) link.addEventListener(off, () => { hovered = -1; }); }
+  let laid = "";
+  function layLinks(w, fall) {
+    const shown = w.here.name === "house" ? (w.going ? 1 - soft(w.going * 4) : soft((fall - 0.9) / 0.1)) * soft(arrived) : 0; const slid = Math.max(0, window.scrollY - w.here.to);     // how far the section has already scrolled on
+    const key = shown < 0.02 ? "none" : `${shown.toFixed(2)} ${slid.toFixed(0)} ${at.x.toFixed(3)} ${at.y.toFixed(3)} ${at.z.toFixed(2)} ${at.right.toFixed(4)} ${at.down.toFixed(4)} ${vw} ${vh}`; if (key === laid) return; laid = key;
+    const [left, right, bottom, top] = shows(at, 0, vw, vh), across = vw / (right - left), up = vh / (top - bottom);
+    for (const { link, front: [x0, x1, y0, y1] } of links) {
+      link.style.visibility = key === "none" ? "hidden" : "visible"; if (key === "none") continue;
+      link.style.opacity = shown.toFixed(2); link.style.transform = `translate(${((x0 - left) * across).toFixed(1)}px, ${((top - y1) * up + slid).toFixed(1)}px)`; link.style.width = `${((x1 - x0) * across).toFixed(1)}px`; link.style.height = `${((y1 - y0) * up).toFixed(1)}px`;
+    }
+  }
+
+  // Close to a thing, the room runs on under the words. That side of the window goes dark then, as it does away from a lamp.
+  const shade = document.querySelector(".home-shade"); let shaded = "";
+  function darken(w) {
+    const part = ({ plan }, k) => (plan.shade ? mix(plan.shade[0], plan.shade[1], k) : 0), sides = { left: 0, right: 0 }; sides[w.here.plan.words] = part(w.here, closeness(w.hold)) * (1 - soft(w.going * 1.7));
+    if (w.going) sides[w.next.plan.words] = Math.max(sides[w.next.plan.words], part(w.next, 0) * soft((w.going - 0.22) / 0.5));
+    const reaches = ({ plan }) => plan.wide || 0, wide = w.going ? mix(reaches(w.here), reaches(w.next), soft(w.going)) : reaches(w.here), values = { left: sides.left, right: sides.right, wide }, key = Object.values(values).map((v) => v.toFixed(2)).join(" "); if (key === shaded || !shade) return; shaded = key; for (const [name, value] of Object.entries(values)) shade.style.setProperty(`--${name}`, value.toFixed(2));
+  }
+
+  // The marks on the door frame, one line of the list after another.
+  const marks = document.querySelector(".home-marks"); let cut = ""; for (const [i, line] of [...document.querySelectorAll(".home-marks li")].entries()) line.style.setProperty("--i", String(i));
+  function cutMarks(w) { const key = (w.here.name === "stairs" ? clamp(w.hold * 1.3) : w.i > order.stairs ? 1 : 0).toFixed(3); if (key === cut || !marks) return; cut = key; marks.style.setProperty("--drawn", key); }
+
+  // ---- the frame --------------------------------------------------------------------------------------------------------------------
+  let scroll = window.scrollY, time = 0, last = 0, opened = 0, slow = 0, w = null;
+  function draw(now) {
+    const dt = clamp((now - last) / 1000, 0, 0.1), moves = !still && document.body.dataset.motion !== "off"; last = now; if (moves) time += dt; shared.uTime.value = time;
+    const target = window.scrollY; scroll = moves && Math.abs(target - scroll) > 0.2 ? scroll + (target - scroll) * (1 - Math.exp(-dt * 9)) : target; w = where(stops, scroll); w.order = order;
+    const follow = moves && pointer.here ? 1 : 0, ease = moves ? 1 - Math.exp(-dt * 4) : 1; pointer.sx += (pointer.nx * follow - pointer.sx) * ease; pointer.sy += (pointer.ny * follow - pointer.sy) * ease;
+    aim(lookFrom(w), pointer.sx, pointer.sy); if (follow) { reach(-1.8, spot); pointer.speed = lastX === null || !dt ? 0 : (spot.x - lastX) / dt; lastX = spot.x; } else { pointer.speed = 0; lastX = null; }
+
+    // The dots let go of the face from the first scroll on and have all landed a little way into the second stop.
+    const [sky, home] = stops, begins = sky.from + vh * 0.04, fall = clamp((scroll - begins) / Math.max(1, home.from + (home.to - home.from) * 0.3 - begins));
+    light(w, fall, dt, moves); darken(w); cutMarks(w); layLinks(w, fall);
+    const near = shared.uWindow.value.y / (2 * TAN); for (const u of [night.lamps, face?.uniforms, glow?.uniforms, vapour?.uniforms]) if (u) u.uHighAtOne.value = near;
+    if (face) {
+      const u = face.uniforms; u.uGather.value = moves ? clamp((now - opened) / 2300) : 1; u.uFall.value = fall; face.points.visible = fall < 1; u.uTurn.value.w = pointer.sx * 0.2;
+      if (follow && face.points.visible) { reach(FACE.z + FACE.deep * 0.5, spot); const p = u.uPointer.value, k = p.x > 90 ? 1 : 1 - Math.exp(-dt * 12); p.x += (spot.x - p.x) * k; p.y += (spot.y - p.y) * k; }
+      u.uPush.value += ((follow && now - pointer.moved < 2600 ? 1 : 0) - u.uPush.value) * (1 - Math.exp(-dt * 5));
+    }
+    if (house) {
+      const [left, right, bottom, top] = shows(at, 0, vw, vh), inside = at.z < 0.6;
+      life.update({ dt, now, time, w, moves, pointer, rooms }); house.leaves.update({ dt, moves, pointer, reach }); shared.uRooms.value[GARAGE].x = rooms[GARAGE].lamp; shared.uRooms.value[GARAGE].y = rooms[GARAGE].screen;
+      for (const mesh of house.group.children) { const front = EVERYWHERE.has(mesh.name) ? null : FRONTS[mesh.userData.room]; mesh.visible = !mesh.userData.off && (!front || (inside ? at.x > front[0] && at.x < front[1] && at.y > front[2] && at.y < front[3] : front[1] > left && front[0] < right && front[3] > bottom && front[2] < top)); }
+      if (cat) { cat.update({ dt, time, now, w, moves, pointer, rooms, reach, watch: life.watch, hairs }); const on = Boolean(follow) && cat.under(reach); if (on !== touching) { touching = on; document.body.classList.toggle("home-hand", on); } }
+    }
+    renderer.render(scene, camera);
+    // A machine that cannot keep up gets fewer dots and a thinner coat on the cat, not a stuttering page.
+    if (moves && house && !document.hidden) { slow = dt > 0.028 ? slow + 1 : Math.max(0, slow - 0.5); if (slow > 50 && (quality > 1 || hairs > 0.2)) { quality = Math.max(1, quality - 0.4); hairs = Math.max(0.2, hairs * 0.6); slow = 0; measure(); } }
+  }
+  let running = false, resting = false;
+  const frame = (now) => { if (!running) return; requestAnimationFrame(frame); draw(now); };
+  const go = () => { if (running || resting || document.hidden) return; running = true; last = performance.now(); requestAnimationFrame(frame); };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) running = false; else if (opened) go(); });
+
+  measure(); readTheme(); window.addEventListener("resize", measure);
+  new MutationObserver(readTheme).observe(document.body, { attributes: true, attributeFilter: ["data-theme"] });
+  // The guest book grows when its comments arrive, and moves everything under it.
+  new ResizeObserver(() => { if (document.documentElement.scrollHeight !== tall) measure(); }).observe(document.querySelector("main"));
+
+  // ---- first the face, then the house, then the cat -------------------------------------------------------------------------------
+  const photo = new Image(); photo.src = `${files}images/face-dots.webp`;
+  const faceReady = photo.decode().then(async () => { face = faceOfDots(photo, FACE, shared); scene.add(face.points); measure(); readTheme(); await warm(renderer, camera, scene); opened = performance.now(); document.body.classList.add("home-live"); measure(); go(); });
+  Promise.all([loadHouse(`${files}models/home/`, shared, renderer), fontsForHouse(), faceReady]).then(async ([built]) => {
+    const art = pictures(built.parts, renderer); face.land(built); life = bringToLife(built, art, shared, reach); glow = bulbs([...built.table.glows, ...built.table.marks.filter((m) => m.what === "glow").map((m) => [...m.at, m.size, m.room, 0])], shared); vapour = steam(built.table.marks, shared); readTheme();
+    const list = built.parts.todoList; readList().then((items) => art.hang(list, paintList(items, list.userData.length))).catch((problem) => { console.error("The list for the fridge could not be read:", problem); });
+    for (const group of [built.group, built.leaves.mesh, glow.points, vapour.points]) await warm(renderer, camera, group, scene); scene.add(built.group, built.leaves.mesh, glow.points, vapour.points); house = built; document.body.classList.add("home-built");
+    window.addEventListener("keydown", (e) => { if (!resting && life.key(e, w)) cat?.call(); });
+    const book = document.querySelector("[data-comments]"); book?.addEventListener("input", () => { const [name, words] = ["author_name", "body"].map((field) => book.querySelector(`[name="${field}"]`)?.value || ""); life.write(name, words); });
+    const mail = document.querySelector('.home-street a[href^="mailto:"]'); for (const on of ["pointerenter", "focus"]) mail?.addEventListener(on, () => life.flag(true)); for (const off of ["pointerleave", "blur"]) mail?.addEventListener(off, () => life.flag(false));
+    cat = await bringCat({ scene, shared, folder: `${files}models/home/`, sounds: `${files}sounds/cassie/`, renderer, camera, slapped });
+  }).catch((problem) => { giveUp(); console.error("The house could not be finished:", problem); });
+
+  // A measurement seam, off unless asked for by hand: ?scene-debug hands the scene to the tools that check the page.
+  if (/[?&]scene-debug\b/.test(location.search)) window.homeHouse = { scene, camera, renderer, shared, rooms, draw, measure, go, stop: () => { running = false; }, stops: () => stops, at: (s, px = 0, py = 0) => aim(lookFrom(where(stops, s)), px, py), get life() { return life; }, get w() { return w; }, get house() { return house; }, get face() { return face; }, get cat() { return cat; } };
+
+  return {
+    // The rooms' names go back into their row: only the house had moved them.
+    rest() { resting = true; running = touching = false; laid = ""; document.body.classList.remove("home-hand"); for (const { link } of links) link.removeAttribute("style"); },
+    wake() { if (!resting) return; resting = false; measure(); if (opened) go(); }
+  };
+}

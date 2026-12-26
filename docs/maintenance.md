@@ -30,6 +30,17 @@ Do not move these without adding redirects or updating the deployment strategy:
 - `supabase/`: local Supabase schema, migrations, config, and edge function source.
 - `docs/`: maintenance notes. Only this file is tracked; the audits and history files beside it are git-ignored working notes and never ship.
 
+## The Home Page
+
+Every word on it is in `index.html`.
+
+- **The timeline** has one line for each entry, the oldest first. To add one, copy a line and change its date and its words.
+- **A new job** is an edit of three places: the first screen, the last line of the timeline, and `cv.html`. `npm test` fails while they disagree.
+- **The list on the fridge** is read from `todo.html`, so nothing has to be done here when that list changes.
+- **The house** beside the words is drawn by `assets/js/scene/home/` from the files in `assets/models/home/`. The scripts that make those are in `assets/models/_source/home/`, with a README.
+- **Who gets the house** is said once, in the `media` attribute of `home-house.css` in `index.html`. In a narrow window, without a script or without WebGL the page is only its words, laid out by `home.css`, and downloads none of the house.
+- **Two pictures show the page itself**: `home-house.webp` stands in for the house where it is not drawn, and `share-home.jpg` goes with a shared link. Both are in `assets/images/optimized/`. Take them again after a change that shows in them; `assets/images/source/README.md` says how.
+
 ## Checks Before Updating
 
 Run these before pushing structural or asset changes:
@@ -54,7 +65,7 @@ Each check is named with its time as it ends, so a run that is cut short still s
 
 To see where a run's time went, add `--timings`. It ends with one line per check: its total, the browsers it started, the pages it loaded, the pictures it took, and what is left for scrolling and waiting.
 
-GitHub's machines have no graphics card, so there the processor paints the films, and painting is most of what a film check costs. A film opened by a check therefore works out every frame but paints one only when a picture is taken of it, or when the check draws it with `chapterFilm.render()`: see `givePaintingSwitch` in `tools/check-site.mjs`. A check that is about a film running opens its page with `painted: true`.
+GitHub's machines have no graphics card, so there the processor paints the films and the house on the home page, and painting is most of what a check of them costs. A film or a home page opened by a check therefore works out every frame but paints one only when a picture is taken of it, or when the check draws it with `chapterFilm.render()`: see `givePaintingSwitch` in `tools/check-site.mjs`. A check that is about a film running opens its page with `painted: true`.
 
 GitHub stops a job after six hours, so six machines share the checks there. `CHECK_SITE_SHARE=0/6` runs the first of six shares. The `machine` list in `.github/workflows/validate-site.yml` says how many there are: a longer list makes each share smaller. A machine that takes three hours is stopped, and its log says how long each check took.
 

@@ -1,0 +1,45 @@
+/* ABOUTME: The home page: its words, one stop under the other. That is the whole page in a narrow window, without a script or without WebGL. */
+/* ABOUTME: Everywhere else home-house.css comes on top of it and puts the same words beside a house. */
+body.home { --home-side: clamp(24px, 5.2vw, 104px); }
+
+.home h1 { margin: 0 0 0.26em; font-size: clamp(3rem, 6.3vw, 6.9rem); line-height: 0.94; letter-spacing: -0.035em; font-weight: 800; }
+.home-line { margin: 0 0 0.62em; font-family: var(--font-display); font-size: clamp(1.45rem, 2.35vw, 2.5rem); line-height: 1.16; letter-spacing: -0.018em; font-weight: 700; color: var(--text); text-wrap: balance; }
+.home-door .home-line { font-size: clamp(1.3rem, 2.05vw, 2.15rem); max-width: 24ch; }
+.home-facts { margin: 0 0 1.5em; font-size: clamp(1rem, 1.16vw, 1.2rem); line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.home-doors { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 1.5em; }
+.home-hint { margin: 0; color: var(--muted); font-size: 1rem; }
+
+.home-rooms a { color: var(--text); text-decoration: none; }
+.home-rooms span { flex: none; padding: 5px 12px 6px; border: 1px solid rgba(var(--edge-rgb), 0.18); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bg-deep) 82%, transparent); font-weight: 700; font-size: 0.98rem; line-height: 1.2; white-space: nowrap; transition: background 160ms ease, color 160ms ease; }
+.home-rooms a:hover span, .home-rooms a:focus-visible span { background: var(--text); color: var(--bg-deep); }
+.home-rooms a:focus-visible { outline: 2px solid var(--text); outline-offset: -4px; }
+body[data-theme="light"] .home-rooms span, body[data-theme="paper"] .home-rooms span { background: color-mix(in srgb, var(--bg) 88%, transparent); }
+body[data-theme="light"] .home-rooms a:hover span, body[data-theme="light"] .home-rooms a:focus-visible span, body[data-theme="paper"] .home-rooms a:hover span, body[data-theme="paper"] .home-rooms a:focus-visible span { background: var(--text); color: var(--bg); }
+
+.home-marks { list-style: none; margin: 0; padding: 0 0 0 26px; position: relative; line-height: 1.2; }
+.home-marks::before { content: ""; position: absolute; left: 0; top: -0.3em; bottom: -0.3em; width: 8px; border-radius: 2px; background: linear-gradient(90deg, #6d4a30, #8a6242 45%, #5b3d28); }
+.home-marks li { position: relative; display: grid; grid-template-columns: 10.8em 1fr; gap: 0.9em; padding: 5px 0; }
+/* The marks on the wood are cut one after another while the visitor goes down the stairs: --drawn runs from 0 to 1, --i counts the lines. */
+.home-marks li::before { content: ""; position: absolute; left: -26px; top: 50%; width: 20px; height: 1.5px; background: var(--text); transform: scaleX(clamp(0, calc(var(--drawn, 99) * 24 - var(--i, 0)), 1)); transform-origin: left; }
+.home-marks li:nth-child(odd)::before { width: 15px; }
+.home-marks time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.home-marks span { font-weight: 600; }
+
+/* The guest book is the site's own comments, without their frame and their heading. */
+.home .comment-shell { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.home .comment-shell h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.home .comment-form input:not(.hidden-field), .home .comment-form textarea { background: color-mix(in srgb, var(--bg-deep) 55%, transparent); border: 1px solid rgba(var(--edge-rgb), 0.24); }
+/* Without the grip for dragging it larger: drawing that for the first time holds Chrome up for a tenth of a second, in the middle of the way from the garage to the hall. */
+.home .comment-form textarea { min-height: 104px; resize: none; }
+
+/* ---- an ordinary page ---- */
+.home-canvas, .home-shade, .home-moving { display: none; }
+.home-pin { padding: 44px var(--home-side); }
+/* The site's header lies over the top of the page. */
+.home-door .home-pin { padding-top: 116px; }
+.home-words { max-width: 720px; }
+.home-rooms { display: flex; flex-wrap: wrap; gap: 10px; }
+.home-rooms span { display: block; }
+/* The house as a picture, where nobody can walk through it. */
+.home-still { display: block; width: 100%; max-width: 900px; height: auto; margin: 0 0 20px; border-radius: var(--radius-md); }
+@media (max-width: 560px) { .home-marks li { grid-template-columns: 1fr; gap: 1px; } }

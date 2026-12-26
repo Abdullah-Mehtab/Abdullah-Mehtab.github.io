@@ -3,21 +3,28 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Abdullah Mehtab - Offensive Security Engineer, full-stack builder, and security-minded computer science graduate.">
+    <meta name="description" content="Companies ask me to break into their systems before someone else does.">
     <meta name="theme-color" content="#0e1116">
     <meta name="robots" content="index, follow">
-    <meta property="og:title" content="Abdullah Mehtab">
-    <meta property="og:description" content="Offensive security, full-stack engineering, DevOps, AI/ML, IoT, and project-focused computer science work.">
+    <meta property="og:title" content="Abdullah Mehtab, Offensive Security Engineer">
+    <meta property="og:description" content="Companies ask me to break into their systems before someone else does.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://abdullah-mehtab.github.io/">
-    <meta name="twitter:card" content="summary">
-    <meta name="twitter:title" content="Abdullah Mehtab">
-    <meta name="twitter:description" content="Offensive security, full-stack engineering, DevOps, AI/ML, IoT, and project-focused computer science work.">
+    <meta property="og:image" content="https://abdullah-mehtab.github.io/assets/images/optimized/share-home.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Abdullah Mehtab, his face drawn in dots in the night sky over the roof of a house.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Abdullah Mehtab, Offensive Security Engineer">
+    <meta name="twitter:description" content="Companies ask me to break into their systems before someone else does.">
     <link rel="canonical" href="https://abdullah-mehtab.github.io/">
-    <title>Abdullah Mehtab | Security-Minded Builder</title>
+    <title>Abdullah Mehtab, Offensive Security Engineer</title>
     <link rel="icon" href="assets/images/icon.png" type="image/png">
     <link rel="stylesheet" href="assets/css/animations.css">
     <link rel="stylesheet" href="assets/css/portfolio-v2.css">
+    <link rel="stylesheet" href="assets/css/home.css">
+    <!-- Only where a house has room beside the words and a script can run it. Everywhere else home.css alone makes an ordinary page. -->
+    <link rel="stylesheet" href="assets/css/home-house.css" id="with-the-house" media="(min-width: 901px) and (min-aspect-ratio: 1/1) and (scripting: enabled)">
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -49,7 +56,7 @@
       }
     </script>
   </head>
-  <body class="portfolio-v2">
+  <body class="portfolio-v2 home">
     <a class="skip-link" href="#top">Skip to content</a>
     <header class="site-header">
       <nav class="site-nav" aria-label="Primary navigation">
@@ -92,495 +99,151 @@
       </div>
     </header>
 
+    <canvas class="home-canvas" aria-hidden="true"></canvas>
+    <div class="home-shade" aria-hidden="true"></div>
     <main id="top">
-      <section class="hero">
-        <div class="section-inner hero-grid">
-          <div>
-            <p class="eyebrow">Offensive Security Engineer / Full-stack builder</p>
-            <h1 class="hero-title-compact">I build, break, document, automate, and occasionally procrastinate.</h1>
-            <p class="hero-lede">
-              I am Abdullah Mehtab: an offensive security engineer who builds practical systems across web/API testing, backend engineering, DevOps, AI/ML, and IoT.
-            </p>
-            <p class="hero-lede" data-proof-line></p>
-            <div class="hero-actions">
-              <a class="button primary" href="projects.html">View projects</a>
-              <a class="button" href="cv.html">View CV</a>
-              <a class="button arcade-cta" href="play/">Drive My Portfolio</a>
-              <a class="button ghost" href="todo.html">The never-ending list</a>
+      <section class="home-stop home-door" data-stop="sky" data-share="0.52">
+        <div class="home-pin">
+          <div class="home-words">
+            <h1>Abdullah Mehtab</h1>
+            <p class="home-line">Companies ask me to break into their systems before someone else does.</p>
+            <p class="home-facts">Associate Offensive Security Engineer at Tkxel, Lahore</p>
+            <div class="home-doors">
+              <a class="button primary" href="cv.html">Read my CV</a>
+              <a class="button" href="projects.html">See my projects</a>
+              <a class="button" href="mailto:abdullahmehtab666@gmail.com">Email me</a>
             </div>
-          </div>
-          <figure class="profile-panel kinetic-card">
-            <div class="profile-stage">
-              <picture>
-                <source srcset="assets/images/optimized/meOG.webp" type="image/webp">
-                <img src="assets/images/meOG.png" alt="Abdullah Mehtab" width="913" height="947" fetchpriority="high" decoding="async">
-              </picture>
-              <span class="orbit-ring"></span>
-            </div>
-          </figure>
-        </div>
-        <div class="section-inner proof-grid" role="group" aria-label="Quick proof points">
-          <div class="proof-item"><strong>Tkxel</strong><span>Associate Offensive Security Engineer</span></div>
-          <div class="proof-item"><strong>6x</strong><span>Vice Rector's Honor List</span></div>
-          <div class="proof-item"><strong>Projects</strong><span>Security, software, ML, and IoT</span></div>
-        </div>
-      </section>
-
-      <section class="section alt" id="about-me">
-        <div class="section-inner about-snapshot reveal">
-          <p class="eyebrow">About</p>
-          <h2>Hi, I'm Abdullah.</h2>
-          <p>
-            I graduated from Forman Christian College with a Computer Science degree and a minor in Mathematics. My academic work, project experience, and technical society involvement gave me a broad base across software engineering, cybersecurity, AI/ML, IoT, and applied problem solving.
-          </p>
-          <p>
-            I prefer work with evidence: reports, demos, logs, diagrams, test results, and enough context for another person to understand what changed.
-          </p>
-        </div>
-      </section>
-
-      <section class="section stats-section" id="stats">
-        <div class="section-inner stats-grid" role="group" aria-label="Portfolio counters">
-          <article class="stat-card reveal">
-            <strong data-count="19">0</strong>
-            <span>Projects Delivered</span>
-          </article>
-          <article class="stat-card reveal">
-            <strong data-count="153">0</strong>
-            <span>Features Built &amp; Deployed</span>
-          </article>
-          <article class="stat-card reveal">
-            <strong data-count="297">0</strong>
-            <span>User Needs Analyzed</span>
-          </article>
-          <article class="stat-card reveal">
-            <strong data-count="12">0</strong>
-            <span>Teams Collaborated With</span>
-          </article>
-        </div>
-      </section>
-
-      <section class="section proof-lane-section" id="proof">
-        <div class="section-inner">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">Proof</p>
-              <h2>Security depth and engineering range.</h2>
-            </div>
-            <p>
-              Assessed systems, shipped projects, documented decisions, technical competitions, academic recognition, and a public trail of practical work.
-            </p>
-          </div>
-          <div class="proof-lanes">
-            <article class="proof-lane reveal">
-              <span class="proof-lane-mark">01</span>
-              <h3>Security</h3>
-              <p>Offensive security work, web/API testing practice, vulnerability reporting, and OWASP-aligned remediation thinking.</p>
-              <div class="tag-list">
-                <span class="tag">Tkxel</span>
-                <span class="tag">Wazuh</span>
-                <span class="tag">Burp Suite</span>
-                <span class="tag">PortSwigger</span>
-              </div>
-            </article>
-            <article class="proof-lane reveal">
-              <span class="proof-lane-mark">02</span>
-              <h3>Engineering</h3>
-              <p>Backend, DevOps, IoT, ML, embedded systems, compilers, games, and search projects, with code and working artifacts across the trail.</p>
-              <div class="tag-list">
-                <span class="tag">Python</span>
-                <span class="tag">Docker</span>
-                <span class="tag">ESP32</span>
-                <span class="tag">ML</span>
-              </div>
-            </article>
-            <article class="proof-lane reveal">
-              <span class="proof-lane-mark">03</span>
-              <h3>Public trail</h3>
-              <p>Early projects, games, comments, money honesty, and personal notes keep the portfolio human while the technical work stays central.</p>
-              <div class="tag-list">
-                <span class="tag">Comments</span>
-                <span class="tag">Timeline</span>
-                <span class="tag">Projects</span>
-                <span class="tag accent">Personality</span>
-              </div>
-            </article>
+            <p class="home-hint">Or scroll down and look around the house.</p>
           </div>
         </div>
       </section>
 
-      <section class="section alt">
-        <div class="section-inner">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">What I do</p>
-              <h2>Security-first engineering with range.</h2>
-            </div>
-            <p>
-              I work across offensive security, backend systems, DevOps workflows, AI/ML experiments, IoT prototypes, and documentation that makes technical decisions easier to review.
-            </p>
+      <section class="home-stop home-map" data-stop="house" data-share="1" id="house">
+        <div class="home-pin">
+          <div class="home-words">
+            <h2 class="home-line">Pick a room</h2>
+            <p class="home-facts">Or keep scrolling<span class="home-moving"> and follow my&nbsp;cat,&nbsp;Cassie</span>.</p>
           </div>
-          <div class="grid three">
-            <article class="panel">
-              <h3>Offensive Security</h3>
-              <p>Web/API testing, vulnerability assessment, OWASP Top 10, Active Directory practice, reporting, remediation guidance, and ongoing HTB/PortSwigger work.</p>
-              <div class="tag-list">
-                <span class="tag">Burp Suite</span>
-                <span class="tag">Nmap</span>
-                <span class="tag">Nessus</span>
-                <span class="tag">Metasploit</span>
-              </div>
-            </article>
-            <article class="panel">
-              <h3>Backend, DevOps, and Data</h3>
-              <p>Backend demos, deployment architecture, Docker, Terraform, Ansible, Jenkins, monitoring stacks, dashboards, and enough logs to question reality.</p>
-              <div class="tag-list">
-                <span class="tag">Docker</span>
-                <span class="tag">AWS</span>
-                <span class="tag">ELK</span>
-                <span class="tag">Grafana</span>
-              </div>
-            </article>
-            <article class="panel">
-              <h3>Cross-Domain Projects</h3>
-              <p>Cyber Sentinel, automated pentest reports, AI admissions chatbot, time-series ML, IoT monitoring, compilers, games, robots, and early experiments.</p>
-              <div class="tag-list">
-                <span class="tag accent">Practical impact</span>
-                <span class="tag">Python</span>
-                <span class="tag">C/C++</span>
-                <span class="tag">JavaScript</span>
-              </div>
-            </article>
+          <img class="home-still" src="assets/images/optimized/home-house.webp" width="1400" height="627" loading="lazy" alt="The house at night with its front open: six rooms around a courtyard with a tree.">
+          <nav class="home-rooms" aria-label="The rooms of the house">
+            <a data-room="study" href="cv.html"><span>My CV</span></a>
+            <a data-room="bedroom" href="kali/"><span>Kali Box</span></a>
+            <a data-room="stairs" href="#stairs"><span>Timeline</span></a>
+            <a data-room="workshop" href="projects.html"><span>Projects</span></a>
+            <a data-room="kitchen" href="todo.html"><span>Never-Ending List</span></a>
+            <a data-room="garage" href="play/"><span>Portfolio Drive</span></a>
+            <a data-room="hall" href="#hall"><span>Guest book</span></a>
+          </nav>
+        </div>
+      </section>
+
+      <section class="home-stop" data-stop="study" id="study">
+        <div class="home-pin">
+          <div class="home-words">
+            <h2 class="home-line">What I do</h2>
+            <p class="home-facts">I test web apps, APIs and company networks for security holes, then write up how to fix them.</p>
+            <a class="button primary" href="cv.html">Read my CV</a>
           </div>
         </div>
       </section>
 
-      <!--
-        Self-rated proficiency bars, deferred rather than deleted. The percentages are a claim
-        nobody can check, which reads as invention to the technical reader this page is for.
-        The markup is kept intact so the section can be restored, or rebuilt around something
-        verifiable, without being written again from nothing.
-      
-      <section class="section" id="skills">
-        <div class="section-inner">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">Skills</p>
-              <h2>Practical range, tested carefully.</h2>
-            </div>
-            <p>What I actually reach for, rather than everything I have opened once and added to a list.</p>
-          </div>
-          <div class="skills-grid">
-            <article class="skill-item reveal" style="--level: 100%">
-              <span class="skill-name">Python / C / C++ / Java</span>
-              <div class="skill-bar"><span></span></div>
-            </article>
-            <article class="skill-item reveal" style="--level: 100%">
-              <span class="skill-name">Cybersecurity (Wazuh, ELK, Web/API Testing)</span>
-              <div class="skill-bar"><span></span></div>
-            </article>
-            <article class="skill-item reveal" style="--level: 90%">
-              <span class="skill-name">Web Development (HTML, CSS, JavaScript)</span>
-              <div class="skill-bar"><span></span></div>
-            </article>
-            <article class="skill-item reveal" style="--level: 80%">
-              <span class="skill-name">Git, DevOps, Docker, CI/CD</span>
-              <div class="skill-bar"><span></span></div>
-            </article>
-            <article class="skill-item reveal" style="--level: 90%">
-              <span class="skill-name">Data Structures &amp; Algorithms</span>
-              <div class="skill-bar"><span></span></div>
-            </article>
-            <article class="skill-item reveal" style="--level: 75%">
-              <span class="skill-name">Arduino, ESP32, Raspberry Pi</span>
-              <div class="skill-bar"><span></span></div>
-            </article>
-            <article class="skill-item reveal" style="--level: 100%">
-              <span class="skill-name">Database (SQL / SSMS / MySQL)</span>
-              <div class="skill-bar"><span></span></div>
-            </article>
-            <article class="skill-item reveal" style="--level: 55%">
-              <span class="skill-name">TensorFlow Model Training</span>
-              <div class="skill-bar"><span></span></div>
-            </article>
-          </div>
-        </div>
-      </section>
-      -->
-
-      <section class="section alt" id="services">
-        <div class="section-inner">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">Services</p>
-              <h2>What I can actually help with.</h2>
-            </div>
-            <p>Anything from a full build to a second opinion, with enough honesty to say when a simpler solution is better.</p>
-          </div>
-          <div class="services-grid">
-            <article class="service-card reveal">
-              <h3>Cybersecurity Consulting</h3>
-              <p>Offensive and defensive security work across web/API testing, Wazuh, ELK Stack, reporting, remediation, and system-hardening thinking.</p>
-            </article>
-            <article class="service-card reveal">
-              <h3>Custom Software Development</h3>
-              <p>Clean, maintainable applications in Python, Java, C/C++, and JavaScript, from backend utilities to automation scripts and AI-driven chatbots.</p>
-            </article>
-            <article class="service-card reveal">
-              <h3>Machine Learning &amp; AI Solutions</h3>
-              <p>Model training, NLP-style assistants, forecasting practice, exploratory analysis, and deployment experiments that can be explained without fog machines.</p>
-            </article>
-            <article class="service-card reveal">
-              <h3>Embedded Systems &amp; IoT</h3>
-              <p>IoT prototypes with Arduino, ESP32, Raspberry Pi, Google Sheets logging, and practical monitoring/control workflows.</p>
-            </article>
-            <article class="service-card reveal">
-              <h3>Full-Stack Web Development</h3>
-              <p>Responsive applications, backend demos, admin workflows, routing, data modeling, and interfaces that do more than sit there looking pretty.</p>
-            </article>
-            <article class="service-card reveal">
-              <h3>Project Management</h3>
-              <p>Coordination, documentation, research, client communication, and delivery tracking from freelance projects, hackathons, and academic work.</p>
-            </article>
+      <section class="home-stop home-right" data-stop="bedroom" id="bedroom">
+        <div class="home-pin">
+          <div class="home-words">
+            <h2 class="home-line">Kali Linux in your browser</h2>
+            <p class="home-facts">It is the system security testers work with.<br>
+              You can try it here without installing anything.</p>
+            <a class="button primary" href="kali/">Open the Kali Box</a>
           </div>
         </div>
       </section>
 
-      <section class="section">
-        <div class="section-inner">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">Featured Projects</p>
-              <h2>Selected builds across security, IoT, and low-level ML.</h2>
-            </div>
-            <a class="button" href="projects.html">All projects</a>
-          </div>
-          <div class="grid three featured-grid">
-            <article class="work-card">
-              <div class="work-media lite-video" data-video-id="TLKqw3Hti8c" data-video-title="Cyber Sentinel Demonstration">
-                <button class="video-play" type="button" aria-label="Watch the Cyber Sentinel demo, 2 minutes 38 seconds">
-                  <span class="video-play-icon" aria-hidden="true"></span>
-                  <span>Watch demo &middot; 2:38</span>
-                </button>
-              </div>
-              <div>
-                <h3>Cyber Sentinel</h3>
-                <p>A low-cost security monitoring SIEM integrating Wazuh, ELK Stack, and Suricata, with deployment automation and email alerting.</p>
-                <div class="tag-list">
-                  <span class="tag">Wazuh</span>
-                  <span class="tag">ELK</span>
-                  <span class="tag">Suricata</span>
-                </div>
-                <div class="button-row">
-                  <a class="button" href="chapters/cyber-sentinel.html">Explore Cyber Sentinel</a>
-                </div>
-              </div>
-            </article>
-            <article class="work-card">
-              <img src="assets/images/optimized/Project2.webp" alt="Smart LED monitoring web application" width="624" height="595" loading="lazy" decoding="async">
-              <div>
-                <h3>Smart LED Monitoring</h3>
-                <p>ESP32-based logging into Google Sheets through a custom web app, because even LEDs deserve accountability.</p>
-                <div class="tag-list">
-                  <span class="tag">ESP32</span>
-                  <span class="tag">IoT</span>
-                  <span class="tag">Google Sheets</span>
-                </div>
-              </div>
-            </article>
-            <article class="work-card">
-              <img src="assets/images/optimized/Project6.webp" alt="Linear regression assembly output" width="620" height="538" loading="lazy" decoding="async">
-              <div>
-                <h3>Linear Regression in Assembly</h3>
-                <p>A MIPS Assembly implementation of linear regression, built to connect low-level programming with machine learning fundamentals.</p>
-                <div class="tag-list">
-                  <span class="tag">MIPS</span>
-                  <span class="tag">Assembly</span>
-                  <span class="tag">ML</span>
-                </div>
-              </div>
-            </article>
+      <section class="home-stop home-right home-stairs" data-stop="stairs" data-share="0.5" id="stairs">
+        <div class="home-pin">
+          <div class="home-words">
+            <h2 class="home-line">How I got here</h2>
+            <ol class="home-marks">
+              <li><time>2014 - 2015</time><span>GTA Modding &amp; Minecraft Command Blocks</span></li>
+              <li><time>2016</time><span>Minecraft Server Development</span></li>
+              <li><time>2017</time><span>Visual Basic Introduction</span></li>
+              <li><time>2018</time><span>Age of Mythology Custom Scenarios</span></li>
+              <li><time>2018 - 2020</time><span>Intermediate F.Sc Pre-Engineering - KIPS College</span></li>
+              <li><time>2020</time><span>Minecraft Custom Datapacks</span></li>
+              <li><time>03/2021 - 06/2025</time><span>Bachelor's in Computer Science, minor in Mathematics - Forman Christian College</span></li>
+              <li><time>2021</time><span>Facial Image Recognition</span></li>
+              <li><time>2022</time><span>Cab/Taxi Management System</span></li>
+              <li><time>2022</time><span>Small Scale Search Engine</span></li>
+              <li><time>2022</time><span>Line-Following Mini-Robot</span></li>
+              <li><time>2023</time><span>Bluetooth Controlled Car</span></li>
+              <li><time>2023</time><span>3rd Place - Programming Competition</span></li>
+              <li><time>09/2023 - 07/2025</time><span>Teacher Assistant - Forman Christian College</span></li>
+              <li><time>01/2024</time><span>Linear Regression in Assembly</span></li>
+              <li><time>05/2024</time><span>Expression Parser Compiler Construction</span></li>
+              <li><time>07/2024</time><span>2nd Place - Web Development Competition</span></li>
+              <li><time>11/2024 - 06/2025</time><span>Cyber Sentinel - Wazuh, ELK, Suricata</span></li>
+              <li><time>01/2025</time><span>Smart LED On-Time Monitoring System</span></li>
+              <li><time>01/2025</time><span>Remote Project Manager - Freelancing</span></li>
+              <li><time>01/2025</time><span>AI-Powered University Admissions Chatbot</span></li>
+              <li><time>07/2025 - 08/2025</time><span>Engineering Intern - Tkxel</span></li>
+              <li><time>09/2025 - Present</time><span>Associate Offensive Security Engineer - Tkxel</span></li>
+            </ol>
           </div>
         </div>
       </section>
 
-      <section class="section alt">
-        <div class="section-inner">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">Timeline</p>
-              <h2>Career, projects, competitions, and early technical roots.</h2>
-            </div>
-            <div class="timeline-controls" role="group" aria-label="Timeline controls">
-              <button class="timeline-control" type="button" data-timeline-prev aria-label="Previous timeline item">&lt;</button>
-              <button class="timeline-control" type="button" data-timeline-next aria-label="Next timeline item">&gt;</button>
-            </div>
-          </div>
-          <div class="timeline-shell">
-            <div class="timeline-rail" aria-hidden="true"></div>
-            <div class="story-timeline" data-timeline-track tabindex="0" role="region" aria-label="Horizontal career and project timeline">
-              <article class="timeline-item reveal">
-              <time class="timeline-date">09/2025 - Present</time>
-              <div class="timeline-card">
-                <h3>Associate Offensive Security Engineer - Tkxel</h3>
-                <p>Authorized web/API assessments, vulnerability research, reporting, OWASP-aligned remediation, and active offensive security practice.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">07/2025 - 08/2025</time>
-              <div class="timeline-card">
-                <h3>Engineering Intern - Tkxel</h3>
-                <p>Rotated through BA, UI/UX, development, SQA, cyber, and DevOps with project-based learning in Agile engineering environments.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">02/2025</time>
-              <div class="timeline-card">
-                <h3>AI-Powered University Admissions Chatbot</h3>
-                <p>Designed a conversational assistant to streamline university admissions inquiries using Python and NLP-style query handling.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">01/2025</time>
-              <div class="timeline-card">
-                <h3>Remote Project Manager - Freelancing</h3>
-                <p>Led research and documentation work for technical projects, coordinating delivery details and keeping work moving.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">12/2024</time>
-              <div class="timeline-card">
-                <h3>Smart LED On-Time Monitoring System</h3>
-                <p>Built an ESP32 system that logs LED usage into Google Sheets through a web app, combining embedded work, cloud logging, and analytics.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">11/2024 - 06/2025</time>
-              <div class="timeline-card">
-                <h3>Cyber Sentinel - Wazuh, ELK, Suricata</h3>
-                <p>Final Year Project: a cost-effective security monitoring stack with deployment automation, alerting, and small-environment practicality.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">09/2023 - 07/2025</time>
-              <div class="timeline-card">
-                <h3>Teacher Assistant - Forman Christian College</h3>
-                <p>Led labs, evaluated quizzes and assignments, managed student records, and learned that teaching exposes every weak explanation immediately.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">07/2024</time>
-              <div class="timeline-card">
-                <h3>2nd Place - Web Development Competition</h3>
-                <p>Secured second place at Forman Ignite 2024 for a full-stack web application.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">05/2024</time>
-              <div class="timeline-card">
-                <h3>Expression Parser Compiler Construction</h3>
-                <p>Built a C parser and evaluator for arithmetic expressions: rewrote the grammar to remove left recursion and ambiguity, and generated assembly from it.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">01/2024</time>
-              <div class="timeline-card">
-                <h3>Linear Regression in Assembly</h3>
-                <p>Implemented linear regression in MIPS Assembly. Not the easiest route, but definitely a memorable one.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2023</time>
-              <div class="timeline-card">
-                <h3>3rd Place - Programming Competition</h3>
-                <p>Ranked third in a GDSC competitive coding challenge focused on algorithmic problem solving.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2023</time>
-              <div class="timeline-card">
-                <h3>Bluetooth Controlled Car</h3>
-                <p>Designed an Arduino-powered car controlled over Bluetooth, turning embedded systems practice into something physical.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2022</time>
-              <div class="timeline-card">
-                <h3>Line-Following Mini-Robot</h3>
-                <p>Built an autonomous robot capable of navigating predefined paths using infrared sensors.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2022</time>
-              <div class="timeline-card">
-                <h3>Small Scale Search Engine</h3>
-                <p>Developed a search engine prototype using hash tables, indexing, retrieval, and graph-style thinking.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2021</time>
-              <div class="timeline-card">
-                <h3>Facial Image Recognition</h3>
-                <p>Created a facial recognition system using TensorFlow, reaching strong test accuracy while learning practical model workflows.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2021</time>
-              <div class="timeline-card">
-                <h3>Cab/Taxi Management System</h3>
-                <p>Designed a GUI-based fleet management application with Python and Tkinter.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2020</time>
-              <div class="timeline-card">
-                <h3>Minecraft Custom Datapacks</h3>
-                <p>Made JSON/JavaScript gameplay modifications and learned that "just one more rule" can turn into a real systems problem.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2019</time>
-              <div class="timeline-card">
-                <h3>Intermediate F.Sc Pre-Engineering - KIPS College</h3>
-                <p>Studied physics, chemistry, and mathematics, strengthening the foundations that later fed programming and systems work.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2018</time>
-              <div class="timeline-card">
-                <h3>Age of Mythology Custom Scenarios</h3>
-                <p>Modded a 2002 RTS game to create custom scenarios, an early entry point into design logic and game systems.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2017</time>
-              <div class="timeline-card">
-                <h3>Visual Basic Introduction</h3>
-                <p>Learned conditions, loops, and basic programming constructs during high school.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2016</time>
-              <div class="timeline-card">
-                <h3>Minecraft Server Development</h3>
-                <p>Hosted a private server with custom plugins and mods, building early teamwork and troubleshooting instincts.</p>
-              </div>
-              </article>
-              <article class="timeline-item reveal">
-              <time class="timeline-date">2014 - 2015</time>
-              <div class="timeline-card">
-                <h3>GTA Modding &amp; Minecraft Command Blocks</h3>
-                <p>Explored game modding communities through custom GTA Vice City/San Andreas mods and command-block experiments.</p>
-              </div>
-              </article>
-            </div>
+      <section class="home-stop home-right" data-stop="workshop" id="workshop">
+        <div class="home-pin">
+          <div class="home-words">
+            <h2 class="home-line">What I've built</h2>
+            <p class="home-facts">Security tools, a compiler, robots and a few games.<br>
+              Most of the code is on GitHub.</p>
+            <a class="button primary" href="projects.html">See my projects</a>
           </div>
         </div>
       </section>
 
-      <section class="section alt">
-        <div class="section-inner">
-          <div data-comments data-type="page" data-slug="home" data-title="Comments on the home page"></div>
+      <section class="home-stop" data-stop="kitchen" id="kitchen">
+        <div class="home-pin">
+          <div class="home-words">
+            <h2 class="home-line">The Never-Ending List</h2>
+            <p class="home-facts">The opposite of a bucket list.<br>
+              Cross one thing off, three more appear.</p>
+            <a class="button primary" href="todo.html">Read the list</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="home-stop" data-stop="garage" id="garage">
+        <div class="home-pin">
+          <div class="home-words">
+            <h2 class="home-line">Drive my portfolio</h2>
+            <p class="home-facts">A 3D game where you drive around an island.<br>
+              Each building opens a part of my CV or projects.</p>
+            <a class="button primary" href="play/">Start driving</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="home-stop home-right home-hall" data-stop="hall" id="hall">
+        <div class="home-pin">
+          <div class="home-words">
+            <h2 class="home-line">Sign the guest book before you go.</h2>
+            <div data-comments data-type="page" data-slug="home" data-title="Comments on the home page"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="home-stop home-right home-street" data-stop="street" data-share="1" id="street">
+        <div class="home-pin">
+          <div class="home-words">
+            <h2 class="home-line">That's the house. Come back when the list is finished.</h2>
+            <p class="home-facts">Or write to me before that.</p>
+            <div class="home-doors">
+              <a class="button primary" href="mailto:abdullahmehtab666@gmail.com">Email me</a>
+              <a class="button" href="https://linkedin.com/in/abdullah-mehtab" target="_blank" rel="me noopener">LinkedIn</a>
+              <a class="button" href="https://github.com/Abdullah-Mehtab" target="_blank" rel="me noopener">GitHub</a>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -601,7 +264,7 @@
         <div>
           <h2>Abdullah Mehtab</h2>
           <p class="footer-note">Computer science professional across offensive security, full-stack engineering, DevOps, AI/ML, IoT, and applied problem solving.</p>
-          <p class="footer-note">&copy; 2023-<span data-year></span> Abdullah Mehtab.</p>
+          <p class="footer-note">&copy; 2023-<span data-year></span> Abdullah Mehtab. Cat model based on <a href="https://sketchfab.com/3d-models/3d-modelling-my-cat-fripouille-0ab14bf98e754f8d90fe1bf1c84ca66c" target="_blank" rel="noopener">Fripouille by guillaume.bolis</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>).</p>
         </div>
         <div class="footer-section">
           <h3>Contact</h3>
@@ -626,5 +289,6 @@
     <script src="assets/js/portfolio-v2.js"></script>
     <script src="assets/js/comments.js"></script>
     <script src="assets/js/visitor-proof.js"></script>
+    <script type="module" src="assets/js/scene/home.js"></script>
   </body>
 </html>
