@@ -1692,12 +1692,14 @@ async function checkCommentFailureSaysWhatNext(browser, baseUrl) {
 // machine, so the real library and the real project are both out of reach, and without a stand-in
 // no check could tell a comment that was saved from one that was not. It answers the calls
 // comments.js and admin.js make, keeps what it was sent on window.__sentToBackend, and waits
-// window.__backendDelayMs before each answer.
+// window.__backendDelayMs before each answer. Lists and the session also wait for
+// window.__backendHeld, a promise a check can hold the page's start-up with.
 const STAND_IN_SUPABASE_LIBRARY = [
   'const answer = (value) => new Promise((resolve) => setTimeout(() => resolve(value), window.__backendDelayMs || 0));',
+  'const held = (value) => Promise.resolve(window.__backendHeld).then(() => answer(value));',
   'const sent = (window.__sentToBackend = window.__sentToBackend || { comments: [], signIns: [] });',
   'function rows() {',
-  '  const query = { then: (onDone, onFail) => answer({ data: [], error: null, count: 0 }).then(onDone, onFail) };',
+  '  const query = { then: (onDone, onFail) => held({ data: [], error: null, count: 0 }).then(onDone, onFail) };',
   '  for (const step of ["select", "eq", "order", "limit", "update"]) query[step] = () => query;',
   '  query.insert = (row) => { sent.comments.push(row); return answer({ error: null }); };',
   '  return query;',
@@ -1706,7 +1708,7 @@ const STAND_IN_SUPABASE_LIBRARY = [
   '  return {',
   '    from: () => rows(),',
   '    auth: {',
-  '      getSession: () => answer({ data: { session: null } }),',
+  '      getSession: () => held({ data: { session: null } }),',
   '      signInWithOtp: ({ email }) => { sent.signIns.push(email); return answer({ error: null }); },',
   '      signOut: () => answer({ error: null })',
   '    }',
@@ -1802,13 +1804,20 @@ async function checkCommentsAndSignInSurviveFaults(baseUrl) {
       await page.close();
     }
 
-    const admin = await openWithStandInBackend(browser, baseUrl, '/admin.html', { libraryDown: false }, () => { window.__backendDelayMs = 1500; });
+    const admin = await openWithStandInBackend(browser, baseUrl, '/admin.html', { libraryDown: false }, () => {
+      window.__backendDelayMs = 200;
+      window.__backendHeld = new Promise((letGo) => { window.__letBackendAnswer = letGo; });
+    });
     try {
       await admin.waitForSelector('.health-state.is-checking', { timeout: 20000 });
       await admin.type('[data-admin-login] input[name="email"]', 'someone@example.com');
       const stillChecking = await admin.evaluate(() => Boolean(document.querySelector('.health-state.is-checking')));
       await admin.click('[data-admin-login] button[type="submit"]');
       await admin.waitForFunction(() => document.querySelector('[data-admin-status]')?.textContent || window.location.search, { timeout: 8000 }).catch(() => {});
+      // The page goes on loading its comments and visitor rows after the health rows, and each has a message
+      // of its own. The answer to the button has to be the one still standing when the last of them is done.
+      await admin.evaluate(() => window.__letBackendAnswer?.());
+      const settled = await admin.waitForFunction(() => /No visitor proof rows/.test(document.querySelector('[data-admin-visitor-stats]')?.textContent || ''), { timeout: 20000 }).then(() => true, () => false);
       await new Promise((resolveWait) => setTimeout(resolveWait, 500));
       const seen = await admin.evaluate(() => ({
         search: window.location.search,
@@ -1817,6 +1826,7 @@ async function checkCommentsAndSignInSurviveFaults(baseUrl) {
       }));
       if (!stillChecking) failures.push('The admin sign-in check could not press the button while the health rows were still checking, so it did not test those seconds.');
       else if (seen.search.includes('email=')) failures.push('On admin.html, Send magic link pressed while the health rows were still checking reloaded the page with the typed address in the URL and asked for no link.');
+      else if (!settled) failures.push('The admin sign-in check waited 20 s and admin.html never finished opening, so it cannot tell whether the answer to Send magic link stays on the page.');
       else if (seen.asked !== 1 || !/sign-in link/.test(seen.status)) failures.push(`On admin.html, Send magic link pressed while the health rows were still checking asked for ${seen.asked} links and answered "${seen.status}".`);
     } finally {
       await admin.close();

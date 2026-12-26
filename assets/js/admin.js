@@ -1,6 +1,7 @@
 (function () {
   const config = window.PORTFOLIO_CONFIG || {};
   let supabaseClientPromise = null;
+  let linkRequested = false;
 
   function escapeHtml(value) {
     return String(value || "")
@@ -230,7 +231,13 @@
     renderHealth(rows);
   }
 
-  async function loadComments() {
+  // The page loads both lists by itself once the health rows are done, seconds after it opens. By then somebody
+  // may have asked for a sign-in link, and being told to sign in would wipe out the answer they got.
+  function askToSignIn(what, opening) {
+    if (!opening || !linkRequested) setStatus(`Sign in with the admin email to load ${what}.`);
+  }
+
+  async function loadComments({ opening = false } = {}) {
     const supabase = await getSupabase();
     if (!supabase) {
       setStatus("Supabase config is missing.");
@@ -240,7 +247,7 @@
     const { data: sessionData } = await supabase.auth.getSession();
     if (!sessionData.session) {
       renderComments([]);
-      setStatus("Sign in with the admin email to load moderation.");
+      askToSignIn("moderation", opening);
       return;
     }
 
@@ -260,7 +267,7 @@
     setStatus(`Loaded ${(data || []).length} comments.`);
   }
 
-  async function loadVisitors() {
+  async function loadVisitors({ opening = false } = {}) {
     const supabase = await getSupabase();
     if (!supabase) {
       setStatus("Supabase config is missing.");
@@ -270,7 +277,7 @@
     const { data: sessionData } = await supabase.auth.getSession();
     if (!sessionData.session) {
       renderVisitors([]);
-      setStatus("Sign in with the admin email to load visitor proof.");
+      askToSignIn("visitor proof", opening);
       return;
     }
 
@@ -358,6 +365,7 @@
         setStatus("Supabase config is missing.");
         return;
       }
+      linkRequested = true;
       const email = new FormData(login).get("email");
       const { error } = await supabase.auth.signInWithOtp({
         email,
@@ -398,7 +406,7 @@
       updateComment(item.dataset.commentId, button.dataset.adminAction);
     });
 
-    await loadComments();
-    await loadVisitors();
+    await loadComments({ opening: true });
+    await loadVisitors({ opening: true });
   });
 })();
