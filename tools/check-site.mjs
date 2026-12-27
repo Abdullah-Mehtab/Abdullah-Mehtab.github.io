@@ -8560,17 +8560,20 @@ async function refuseHouse(page) {
   });
 }
 
-// Waits until the house stands and the cat is in it, and says whether they are. It takes a page opened with ?scene-debug.
-async function houseIsUp(page) {
+// Waits until the house stands and the cat is in it. Says nothing once they are there, and what is wrong if they do not come. It takes a page
+// opened with ?scene-debug.
+async function whyNoHouse(page) {
   try {
     await page.waitForFunction(() => Boolean(window.homeHouse?.cat) || document.getElementById('with-the-house').disabled, { timeout: PAGE_PATIENCE_MS });
   } catch (error) {
     if (error?.name !== 'TimeoutError') throw error;
   }
-  return page.evaluate(() => {
+  return page.evaluate((seconds) => {
     document.documentElement.style.scrollBehavior = 'auto';
-    return Boolean(window.homeHouse?.cat);
-  });
+    if (window.homeHouse?.cat) return '';
+    if (document.getElementById('with-the-house').disabled) return 'the page went back to being its words alone';
+    return `after ${seconds} s ${window.homeHouse?.house ? 'the house stood without the cat' : 'there was no house'}`;
+  }, PAGE_PATIENCE_MS / 1000);
 }
 
 // What the home page says of him has to agree with the CV, and its timeline runs from his childhood to his job (owner ruling, 2026-12-26).
@@ -8608,11 +8611,17 @@ async function checkHomeStory() {
 // The house comes up, every stop shows the room it is about, each room can be opened from the picture of the whole house, and nothing throws.
 //
 // The page is opened as a visitor opens it and gone down stop by stop, with every frame painted, because a shader that does not compile says
-// so only then. What a page writes to the console as an error counts, and so does a file it asks this site for and does not get. Then it is
-// opened again part of the way down, where a reload puts a visitor.
+// so only then. What a page writes to the console as an error counts, and so does a file it asks this site for and does not get.
+//
+// Then it is opened again part of the way down, where a reload puts a visitor, and once the house stands every frame is held up for a tenth of
+// a second. Where the processor draws, a frame holds up the page's own thread like that. The cat is built in pieces with a frame after each, and
+// while a piece was 8 ms long whatever a frame took, she took 195 frames. In the hall, whose frames are the slow ones, GitHub's machine waited
+// for her for two minutes and gave up (2026-12-27). A computer with a graphics card did not notice, so the frames are counted.
 const HOUSE_SEEN_AT = [0.15, 0.95]; // of the time the camera stays with a stop
 const HOUSE_FRAMES = 90; // at most, for the camera to arrive: it glides after the scroll
 const HOUSE_COLOURS_LEAST = 12; // with 32 steps to a channel, in a picture 144 by 90
+const HOUSE_FRAME_HELD_MS = 100;
+const HOUSE_FRAMES_TO_CAT = 80; // at most, from the house standing to the cat being in it: 29 with a graphics card, 40 on four slow threads, and 123 and 176 with pieces of 8 ms
 
 // Given to the page: goes to a place on it, waits for the camera, and says which stop that is and how many colours the picture has.
 async function seeHouse(place, stop, most) {
@@ -8663,8 +8672,9 @@ async function checkHomeRunsClean(baseUrl) {
     });
     const address = `${baseUrl}/?scene-debug`;
     await openPage(page, address, { painted: true });
-    if (!await houseIsUp(page)) {
-      failures.push(`The home page never brought up its house with the cat in it, so nothing about it was measured${errors.length ? `; the page says "${errors[0]}"` : ''}. See assets/js/scene/home/tour.js.`);
+    const missing = await whyNoHouse(page);
+    if (missing) {
+      failures.push(`The home page never brought up its house with the cat in it (${missing}), so nothing about it was measured${errors.length ? `; the page says "${errors[0]}"` : ''}. See assets/js/scene/home/tour.js.`);
       return;
     }
 
@@ -8689,15 +8699,31 @@ async function checkHomeRunsClean(baseUrl) {
     }));
     if (asked.some((path) => path.endsWith('/home-house.webp'))) failures.push('The home page with its house also fetches home-house.webp, the still picture for windows without room for the house, which nobody sees there.');
 
-    await page.evaluateOnNewDocument(() => window.addEventListener('DOMContentLoaded', () => {
-      document.documentElement.style.scrollBehavior = 'auto';
-      window.scrollTo(0, Number(sessionStorage.getItem('opened-at')));
-    }));
+    await page.evaluateOnNewDocument((held) => {
+      window.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.style.scrollBehavior = 'auto';
+        window.scrollTo(0, Number(sessionStorage.getItem('opened-at')));
+      });
+      window.framesToCat = 0;
+      requestAnimationFrame(function hold() {
+        if (window.homeHouse?.cat) return;
+        requestAnimationFrame(hold);
+        if (!window.homeHouse?.house) return;
+        window.framesToCat++;
+        const over = performance.now() + held;
+        while (performance.now() < over) { /* the frame is held up */ }
+      });
+    }, HOUSE_FRAME_HELD_MS);
     const hall = stops.find(({ name }) => name === 'hall');
     await page.evaluate((y) => sessionStorage.setItem('opened-at', y), hall.from + (hall.to - hall.from) * 0.5);
     await openPage(page, address, { painted: true });
-    if (await houseIsUp(page)) await look(hall, 0.5, 'opened');
-    else failures.push('The home page opened part of the way down never brought up its house.');
+    const missingThere = await whyNoHouse(page);
+    if (missingThere) failures.push(`The home page opened part of the way down never brought up its house with the cat in it (${missingThere}).`);
+    else {
+      const frames = await page.evaluate(() => window.framesToCat);
+      if (frames > HOUSE_FRAMES_TO_CAT) failures.push(`On the home page the cat takes ${frames} frames to be built where a frame takes ${HOUSE_FRAME_HELD_MS} ms, ceiling ${HOUSE_FRAMES_TO_CAT}: a slow computer waits minutes for her. See buildCoat in assets/js/scene/home/coat.js.`);
+      await look(hall, 0.5, 'opened');
+    }
 
     if (errors.length) failures.push(`The home page throws while it runs: ${errors.length} error${errors.length === 1 ? '' : 's'}, first "${errors[0]}".`);
   } finally {
@@ -8788,8 +8814,9 @@ async function checkHomeMotionOff(baseUrl) {
         await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
         if (one.os) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
         await openPage(page, `${baseUrl}/?scene-debug`);
-        if (!await houseIsUp(page)) {
-          failures.push(`The home page ${one.name} never brought up its house, so whether it stands still was not measured.`);
+        const missing = await whyNoHouse(page);
+        if (missing) {
+          failures.push(`The home page ${one.name} never brought up its house (${missing}), so whether it stands still was not measured.`);
           continue;
         }
         if (one.menu) await page.evaluate(() => {
@@ -8906,8 +8933,9 @@ async function checkHomeWordsRead(baseUrl) {
       localStorage.setItem('abdullah-portfolio-motion', 'off');
     });
     await openPage(page, `${baseUrl}/?scene-debug`);
-    if (!await houseIsUp(page)) {
-      failures.push('The home page never brought up its house, so whether its words can be read over it was not measured.');
+    const missing = await whyNoHouse(page);
+    if (missing) {
+      failures.push(`The home page never brought up its house (${missing}), so whether its words can be read over it was not measured.`);
       return;
     }
     await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
@@ -9191,6 +9219,7 @@ const CHECKS = [
     fault: [
       { breaks: 'something in the garage throws on every frame', file: 'assets/js/scene/home/life.js', find: 'rooms[GARAGE].lamp *= since', replace: 'rooms.garage.lamp *= since', says: 'The home page throws while it runs' },
       { breaks: 'the cat does not arrive', missing: 'assets/models/home/cat.json', says: 'never brought up its house with the cat in it' },
+      { breaks: 'the cat is built 8 ms at a time however long a frame takes', file: 'assets/js/scene/home/coat.js', find: 'piece = Math.min(100, Math.max(8, since - now));', replace: '', says: 'frames to be built where a frame takes' },
       { breaks: 'the hall cannot be opened from the picture of the house', file: 'index.html', find: '<a data-room="hall" href="#hall"><span>Guest book</span></a>', replace: '', says: 'has 6 rooms to open' }
     ] },
   { run: checkHomeWithoutHouse, served: true, guarantees: "In a narrow or a tall window, without a script, without WebGL or when its files do not arrive, the home page shows every word, fits the window and fetches none of the house.",

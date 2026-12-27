@@ -300,9 +300,10 @@ function whiskers(front) {
   } const strands = list.slice(0, WHISKERS); for (const s of [1, -1]) for (let k = 0; k < MOUTH.length - 1; k += 1) { const [a, b] = [MOUTH[k], MOUTH[k + 1]].map(([y, z]) => [front(y, z * s) + 0.5, y, z * s]), way = b.map((v, i) => v - a[i]); strands.push({ from: a, way, long: (Math.hypot(...way) * 1.6) / 2.3, mouth: true, mouthEnd: k / (MOUTH.length - 2), exact: true }); } return strands;
 }
 
-// Built a few thousandths of a second at a time, so that the page goes on moving meanwhile.
+// Built a few thousandths of a second at a time, so that the page goes on moving meanwhile. Each pause lets a frame through, and where frames are
+// slow the next piece is as long as the pause was: at 8 ms a piece, a computer that draws in software drew 195 frames before she was there, for two minutes.
 export async function buildCoat(table, buffer, sky) {
-  let since = performance.now(); const breathe = async () => { if (performance.now() - since < 8) return; await new Promise((go) => setTimeout(go, 0)); since = performance.now(); };
+  let since = performance.now(), piece = 8; const breathe = async () => { const now = performance.now(); if (now - since < piece) return; await new Promise((go) => setTimeout(go, 0)); since = performance.now(); piece = Math.min(100, Math.max(8, since - now)); };
   const f = unpackCat(buffer, table), bones = new Skeleton(table), n = table.corners, m = table.triangles, BONES = bones.count; const v3 = () => new THREE.Vector3(); await breathe();
   // ---- the skin in each pose, with the way it faces
   const skins = POSES.map((name, p) => { const { low, span } = bones.poses[name], at = new Float32Array(n * 3), out = new Float32Array(n * 3); for (let i = 0; i < n; i += 1) { at[i * 3] = f.places[p][0][i] / 65535 * span + low.x; at[i * 3 + 1] = f.places[p][1][i] / 65535 * span + low.y; at[i * 3 + 2] = f.places[p][2][i] / 65535 * span + low.z; }
