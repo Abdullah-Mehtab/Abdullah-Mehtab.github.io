@@ -12,35 +12,48 @@ export function levelFor(took, wide, high, ratio) {
   const card = Math.max(took - ON_THE_WAY, 0.3); const fits = LEVELS.findIndex(([sharp, hairs]) => { const r = Math.min(sharp, ratio); return card * (HOUSE * ((wide * high * r * r) / 1e6) + HAIRS * THOUSANDS * high * r * hairs) < ROOM; }); return fits < 0 ? LEVELS.length - 1 : fits;
 }
 
-// SMOOTH: a frame at sixty a second. HALF: at thirty, for machines that cannot do sixty: even steps look calmer than fast ones with gaps. A judgement takes so many milliseconds and at least so many frames.
-const [SMOOTH, HALF, JUDGES, FRAMES] = [1000 / 60, 1000 / 30, 450, 8];
+// A screen shows pictures at a beat of its own: mostly sixty a second, 48 or 40 on some laptops while they run on the battery, thirty under a battery saver. A machine that is too slow leaves out whole beats of it.
+// SIXTY: more often than that nothing has to move, however fast the screen is. THIRTY: for machines that cannot keep up with any picture, every second beat, because even steps look calmer than fast ones with gaps. SLOWEST: longer
+// than that no screen takes.
+const [SIXTY, THIRTY, SLOWEST] = [1000 / 60, 1000 / 30, 36];
+// A frame that takes so many times as long as it should is late. A judgement takes so many milliseconds and at least so many frames.
+const [LATE, JUDGES, FRAMES] = [1.35, 450, 8];
 // This slow, even with the lightest picture, for so many judgements in a row: the page is better off without its house.
 const [HOPELESS, OFTEN] = [58, 3];
-// So long everything has to go well before a better picture is tried. Three late frames and it is called off, and the next try at that picture waits three times as long.
-const [PROVES, LATE, TRIAL] = [1800, 3, 24];
+// So long everything has to go well before something better is tried, every beat instead of every second one or a better picture. Three late frames and it is called off, and the next try at the same waits three times as long.
+const [PROVES, ENOUGH, TRIAL] = [1800, 3, 24];
+const inOrder = (list) => [...list].sort((a, b) => a - b);
 
 // change(level): to be told which of the LEVELS to draw. giveUp(): to be told that it is no use.
 export function keepPace(change, giveUp) {
-  const last = LEVELS.length - 1, failed = LEVELS.map(() => 0); let level = 0, heavy = true, goal = SMOOTH, times = [], sum = 0, skip = 4, well = 0, trial = 0, late = 0, bad = 0, over = false;
-  const to = (next) => { level = Math.max(0, Math.min(last, next)); times = []; sum = 0; skip = 4; well = trial = late = 0; change(level); };
+  const last = LEVELS.length - 1, failed = LEVELS.map(() => 0); let level = 0, beat = SIXTY, every = 1, refused = 0, opening = [], times = [], sum = 0, skip = 4, heavy = true, well = 0, trial = 0, late = 0, faster = false, managed = last, bad = 0, over = false;
+  const goal = () => (every === 1 ? Math.max(beat, SIXTY) : Math.max(beat * 2, THIRTY)), again = () => { times = []; sum = 0; skip = 4; well = trial = late = 0; }, to = (next) => { level = Math.max(0, Math.min(last, next)); again(); change(level); };
   function judge() {
-    const middle = [...times].sort((a, b) => a - b)[times.length >> 1], gaps = times.filter((t) => t > goal * 1.35).length / times.length, long = sum; times = []; sum = 0;
-    if (middle > goal * 1.25 || gaps > 0.3) {
-      well = 0; if (level < last) { bad = 0; to(middle > 250 ? last : level + (middle > goal * 3 ? 3 : middle > goal * 1.8 ? 2 : 1)); return; }
-      // The lightest picture and still too slow: thirty even frames a second, with as good a picture as that leaves time for. A screen or a battery saver that shows thirty a second whatever is drawn ends up here too and climbs back to the best.
-      if (goal === SMOOTH && middle < HALF * 1.35) { goal = HALF; bad = 0; failed.fill(0); to(level); return; }
-      goal = HALF; bad = middle > HOPELESS ? bad + 1 : 0; if (bad >= OFTEN) { over = true; giveUp(); } return;
+    const sorted = inOrder(times), middle = sorted[sorted.length >> 1], share = (test) => sorted.filter(test).length / sorted.length, long = sum; times = []; sum = 0;
+    // The screen's beat may change, when a laptop's charger is pulled out for one. A shorter step than the beat so far is one in any case, and so is an even step that is no multiple of it.
+    if (every === 1) { const quick = sorted[Math.floor(sorted.length * 0.2)], beats = middle / beat; if (quick < beat * 0.7) beat = quick; else if (middle < SLOWEST && Math.abs(beats - Math.round(beats)) > 0.12 && share((t) => Math.abs(t - middle) < middle * 0.08) > 0.7) beat = middle; }
+    const most = goal() * LATE; if (middle > most || share((t) => t > most) > 0.3) {
+      well = 0; if (every === 1 && middle < beat * 2 * LATE) managed = Math.min(managed, level); if (level < last) { bad = 0; to(middle > 250 ? last : level + (middle > goal() * 3 ? 3 : middle > goal() * 1.8 ? 2 : 1)); return; }
+      // The lightest picture and still too slow: every second beat, with the best picture that already managed that on the way down. A battery saver that only comes on later ends up here too, and has its best picture back at once.
+      if (every === 1 && Math.max(middle, beat * 2) < HOPELESS) { every = 2; failed.fill(0); to(managed); managed = last; return; }
+      bad = middle > HOPELESS ? bad + 1 : 0; if (bad >= OFTEN) { over = true; giveUp(); } return;
     }
-    bad = 0; if (heavy) well += long; if (level > 0 && well > PROVES * 3 ** failed[level - 1]) { to(level - 1); trial = TRIAL; }
+    bad = 0; managed = last; if (heavy) well += long;
+    if (every === 2 && well > PROVES * 3 ** refused) { every = 1; again(); trial = TRIAL; faster = true; } else if (level > 0 && well > PROVES * 3 ** failed[level - 1]) { to(level - 1); trial = TRIAL; faster = false; }
   }
   return {
-    get level() { return level; }, get goal() { return goal; }, start(first) { if (first !== level) to(first); },
+    get level() { return level; }, get goal() { return goal(); },
+    // How long a frame took before the house stands. The page draws next to nothing then, so on almost any machine the quicker ones have the screen's own beat. The two shortest do not count: the first frame after a pause is only part of one.
+    open(took) { opening?.push(took); },
+    // The level to begin with, once the cat is there. What was judged until now does not count any more: the page was busy loading as well.
+    start(first) { every = 1; refused = bad = 0; managed = last; failed.fill(0); to(first); },
     // Whether it is time to draw again, so many milliseconds after the last picture.
-    due(since) { return goal === SMOOTH || since > HALF - 5; },
-    // How long a frame took, from the picture before it to this one. The first ones after a change do not count, nor does a pause while the page was hidden. hard: whether there was a lot to draw; only then does it say anything about a better picture.
+    due(since) { return every === 1 || since > goal() - beat * 0.6; },
+    // How long a frame took, from the picture before it to this one. The first ones after a change do not count, nor does a pause while the page was hidden. hard: whether there was a lot to draw; only then does it say anything about something better.
     frame(took, hard = true) {
+      if (opening) { const quick = inOrder(opening)[Math.max(2, Math.floor(opening.length * 0.2))]; if (opening.length >= FRAMES && quick < SLOWEST) beat = quick; opening = null; }
       heavy = hard; if (over || took > 1500) return; if (skip > 0) { skip -= 1; return; }
-      if (trial > 0) { trial -= 1; if (took > goal * 1.35) late += 1; if (late >= LATE) { failed[level] += 1; to(level + 1); return; } }
+      if (trial > 0) { trial -= 1; if (took > goal() * LATE) late += 1; if (late >= ENOUGH) { if (faster) { every = 2; refused += 1; again(); } else { failed[level] += 1; to(level + 1); } return; } }
       times.push(took); sum += took; if ((sum >= JUDGES && times.length >= FRAMES) || (sum > JUDGES * 2 && times.length >= 3)) judge();
     }
   };

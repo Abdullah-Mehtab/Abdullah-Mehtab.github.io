@@ -61,10 +61,10 @@ export function startTour(canvas, giveUp) {
   // ---- the page as stops ------------------------------------------------------------------------------------------------------
   const sections = [...document.querySelectorAll("[data-stop]")], order = Object.fromEntries(sections.map((section, i) => [section.dataset.stop, i]));
   let vw = 1, vh = 1, stops = [], tall = 0, [sharpest, hairs] = LEVELS[0];
-  // How many dots the canvas has to a dot of the window. Setting it makes the canvas anew, so it is only done when it changes.
+  // How many dots the canvas has to a dot of the window. Setting it makes the canvas anew, and an empty one, so it is only done when it changes and right before something is drawn on it.
   let laidOut = ""; function sharpen() { const ratio = Math.min(window.devicePixelRatio || 1, sharpest), size = `${vw} ${vh} ${ratio}`; if (size === laidOut) return; laidOut = size; renderer.setPixelRatio(ratio); renderer.setSize(vw, vh, false); renderer.getDrawingBufferSize(shared.uWindow.value); night.stars.uRatio.value = ratio; }
   function measure() {
-    vw = window.innerWidth; vh = window.innerHeight; const from = window.scrollY; sharpen(); camera.aspect = vw / vh; camera.updateProjectionMatrix();
+    vw = window.innerWidth; vh = window.innerHeight; const from = window.scrollY; camera.aspect = vw / vh; camera.updateProjectionMatrix();
     stops = layOut(sections.map((section) => { const box = section.getBoundingClientRect(); return { name: section.dataset.stop, top: box.top + from, height: box.height, share: Number(section.dataset.share || 0.62) }; }), vw, vh);
     tall = document.documentElement.scrollHeight;
   }
@@ -147,9 +147,10 @@ export function startTour(canvas, giveUp) {
   // ---- the frame --------------------------------------------------------------------------------------------------------------------
   let scroll = window.scrollY, time = 0, last = 0, opened = 0, w = null;
   // A machine that cannot keep up gets a lighter picture instead of a stuttering page, and the ordinary page if that does not help either. Whoever checks the page wants the house however slow it is.
-  const pace = keepPace((level) => { [sharpest, hairs] = LEVELS[level]; sharpen(); }, () => { if (!window.homeHouse) giveUp(); });
+  const pace = keepPace((level) => { [sharpest, hairs] = LEVELS[level]; }, () => { if (!window.homeHouse) giveUp(); });
+  // Tells whether anything on the picture moves.
   function draw(now) {
-    const dt = clamp((now - last) / 1000, 0, 0.1), moves = !still && document.body.dataset.motion !== "off"; last = now; if (moves) time += dt; shared.uTime.value = time;
+    sharpen(); const dt = clamp((now - last) / 1000, 0, 0.1), moves = !still && document.body.dataset.motion !== "off", before = scroll; last = now; if (moves) time += dt; shared.uTime.value = time;
     const target = window.scrollY; scroll = !jumped(target, moves) && moves && Math.abs(target - scroll) > 0.2 ? scroll + (target - scroll) * (1 - Math.exp(-dt * 9)) : target; w = where(stops, scroll); w.order = order;
     const follow = moves && pointer.here ? 1 : 0, ease = moves ? 1 - Math.exp(-dt * 4) : 1; pointer.sx += (pointer.nx * follow - pointer.sx) * ease; pointer.sy += (pointer.ny * follow - pointer.sy) * ease;
     aim(looking(w, dt, moves), pointer.sx, pointer.sy); if (follow) { reach(-1.8, spot); pointer.speed = lastX === null || !dt ? 0 : (spot.x - lastX) / dt; lastX = spot.x; } else { pointer.speed = 0; lastX = null; }
@@ -169,14 +170,17 @@ export function startTour(canvas, giveUp) {
       for (const mesh of house.group.children) { const front = EVERYWHERE.has(mesh.name) ? null : FRONTS[mesh.userData.room]; mesh.visible = !mesh.userData.off && (!front || (inside ? at.x > front[0] && at.x < front[1] && at.y > front[2] && at.y < front[3] : front[1] > left && front[0] < right && front[3] > bottom && front[2] < top)); }
       if (cat) { cat.update({ dt, time, now, w, moves, pointer, rooms, reach, watch: life.watch, hairs, unseen }); const on = Boolean(follow) && cat.under(reach); if (on !== touching) { touching = on; document.body.classList.toggle("home-hand", on); } }
     }
-    renderer.render(scene, camera);
+    renderer.render(scene, camera); return moves || scroll !== before;
   }
   let running = false, resting = false;
-  const frame = (now) => { if (!running) return; requestAnimationFrame(frame); const since = now - last; if (!pace.due(since)) return; draw(now); if (house) pace.frame(since, (cat?.fur ?? 0) > 0.6); };
+  const frame = (now) => { if (!running) return; requestAnimationFrame(frame); const since = now - last; if (!pace.due(since)) return; const moving = draw(now);
+    // A picture that stands still, with motion off, looks the same however often it is drawn, and so it stays as it is until the page is scrolled.
+    if (!house) pace.open(since); else if (moving || !cat) pace.frame(since, (cat?.fur ?? 0) > 0.6);
+  };
   const go = () => { if (running || resting || document.hidden) return; running = true; last = performance.now(); requestAnimationFrame(frame); };
   document.addEventListener("visibilitychange", () => { if (document.hidden) running = false; else if (opened) go(); });
 
-  measure(); readTheme(); window.addEventListener("resize", measure);
+  measure(); sharpen(); readTheme(); window.addEventListener("resize", measure);
   new MutationObserver(readTheme).observe(document.body, { attributes: true, attributeFilter: ["data-theme"] });
   // The guest book grows when its comments arrive, and moves everything under it.
   new ResizeObserver(() => { if (document.documentElement.scrollHeight !== tall) measure(); }).observe(document.querySelector("main"));

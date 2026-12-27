@@ -5644,15 +5644,25 @@ async function sceneGoesLive(page) {
 // A picture has two frames painted, the second of which begins once the first has been handed over, and then the canvas is left as it is until
 // the picture is there. The browser does not wait for a slow painter: it goes on asking for frames, and a picture waits until all of them are
 // painted. That made one picture of the Home Lab take up to 17 seconds in software, and 1.6 with the canvas left alone.
+//
+// Left alone means that it keeps its size as well. The house on the home page draws itself with fewer dots when its frames are slow, as the two
+// painted ones are, and a canvas that gets another size is empty: on 2026-12-27 a check compared the house with an empty picture that way. The
+// new size waits until the picture is there.
 function givePaintingSwitch(painted) {
   if (window.painting) {
     window.painting.on = painted;
     return;
   }
   const frame = window.requestAnimationFrame.bind(window);
+  let held = false;
+  const waiting = [];
   const painting = window.painting = {
     on: painted,
-    held: false,
+    get held() { return held; },
+    set held(asked) {
+      held = asked;
+      if (!held) for (const resize of waiting.splice(0)) resize();
+    },
     stand() {
       const before = painting.on;
       painting.on = true;
@@ -5664,6 +5674,23 @@ function givePaintingSwitch(painted) {
     WebGL2RenderingContext.prototype[name] = function paintIfAsked(...given) {
       if (!painting.held && (painting.on || name === 'clear')) paint.apply(this, given);
     };
+  }
+  const scenes = new WeakSet();
+  const { getContext } = HTMLCanvasElement.prototype;
+  HTMLCanvasElement.prototype.getContext = function noteScene(kind, ...given) {
+    const context = getContext.call(this, kind, ...given);
+    if (context && /webgl/.test(kind)) scenes.add(this);
+    return context;
+  };
+  for (const side of ['width', 'height']) {
+    const own = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, side);
+    Object.defineProperty(HTMLCanvasElement.prototype, side, {
+      ...own,
+      set(size) {
+        const resize = () => own.set.call(this, size);
+        if (held && scenes.has(this)) waiting.push(resize); else resize();
+      }
+    });
   }
   // The page hands its film out by this name once it is made.
   let film;
@@ -8619,6 +8646,9 @@ async function checkHomeStory() {
 // for her for two minutes and gave up (2026-12-27). A computer with a graphics card did not notice, so the frames are counted. Since then the
 // coat grows on a thread of its own; that opening has none, because a browser without such threads still builds her on the page's own.
 //
+// A slow computer gets a picture with fewer dots (pace.js), and a canvas that gets another size is empty until something is drawn on it. Drawn only
+// on the next frame, that was a blink with every change (2026-12-27, found when a check on GitHub took its picture in just that moment).
+//
 // A room is picked from the picture of the house, and the camera has to go to that room and to no other on the way: the owner found that a
 // click led to another page (2026-12-27), and the first version of the ride there went past every room in between.
 const HOUSE_SEEN_AT = [0.15, 0.95]; // of the time the camera stays with a stop
@@ -8660,6 +8690,27 @@ function readRooms() {
       at: [name.left, name.top, name.right, name.bottom]
     };
   });
+}
+
+// Given to the page: has it draw every one of its pictures, from the best to the lightest and back, and counts the frames that leave the canvas
+// empty. What is drawn is solid everywhere, so a dot one can see through is one that nothing was drawn on.
+async function countEmptyFrames() {
+  const { renderer, pace } = window.homeHouse;
+  const gl = renderer.getContext();
+  const levels = [1, 2, 3, 4, 5, 6, 7, 5, 0];
+  let [empty, drawn, looked] = [0, renderer.info.render.frame, 0];
+  for (let i = 0; looked < levels.length * 3 && i < 600; i++) {
+    await new Promise((done) => requestAnimationFrame(done));
+    if (renderer.info.render.frame === drawn) continue;
+    drawn = renderer.info.render.frame;
+    if (looked % 3 === 0) pace.start(levels[looked / 3]);
+    looked++;
+    const dot = new Uint8Array(4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot);
+    if (dot[3] === 0) empty++;
+  }
+  return { empty, looked };
 }
 
 // Given to the page: writes down at which stops the camera is from now on, frame by frame; and waits until it has come to rest at one. Meanwhile the
@@ -8735,6 +8786,9 @@ async function checkHomeRunsClean(baseUrl) {
         else if (went.past.length) failures.push(`On the home page ${how} rushes past ${went.past.length} other rooms on the way, first "${went.past[0]}".`);
       }
     }
+    const { empty, looked } = await page.evaluate(countEmptyFrames);
+    if (looked < 27) failures.push(`The house on the home page was drawn ${looked} times in 600 frames, so whether a change of its picture leaves the canvas empty was not measured.`);
+    if (empty) failures.push(`The house on the home page leaves the canvas empty for ${empty} frame${empty === 1 ? '' : 's'} when its picture gets lighter or better: a blink on a slow computer. See sharpen in assets/js/scene/home/tour.js.`);
     if (asked.some((path) => path.endsWith('/home-house.webp'))) failures.push('The home page with its house also fetches home-house.webp, the still picture for windows without room for the house, which nobody sees there.');
 
     await page.evaluateOnNewDocument((held) => {
@@ -8867,40 +8921,55 @@ async function checkCassieWays() {
   if (light.steps !== steps) failures.push(`The light the cat walks through (assets/models/home/cat-light.json) has ${light.steps} steps, and her ways in assets/js/scene/home/walk.js need ${steps}. Bake it again: assets/models/_source/home/tools/cat-light.sh.`);
 }
 
-// Machines that do not exist, from how long the best picture takes on them (full, ms) to what their screen allows (cap, ms). The share of that time
-// the lighter pictures take was measured on a graphics card on 2026-12-27.
+// Machines that do not exist: how long the best picture takes on them (full, ms), how many pictures a second their screen shows (hz), and how many
+// times slower they are for a while (busy). The share of that time the lighter pictures take was measured on a graphics card on 2026-12-27.
+//
+// That day the page went out with a pace that took every screen for one of sixty pictures a second: a strong laptop whose screen goes down to 48 or
+// 40 on the battery got the lightest picture at 24 and 20 a second, and a computer that was busy for a few seconds stayed at thirty for good.
 const PACE_SHARES = [1, 0.72, 0.52, 0.42, 0.36, 0.29, 0.22, 0.16];
+const [PACE_HOUSE, PACE_CAT, PACE_ROOMS] = [1, 2, 5]; // seconds until the house stands, until the cat is there and the page has drawn its sample of her, until the visitor is in a room
 const PACE_MACHINES = [
-  { name: 'a strong computer', full: 4, best: true, least: 58 },
-  { name: 'a strong computer on a screen with 144 pictures a second', full: 4, cap: 1000 / 144, best: true, least: 140 },
-  { name: 'a strong computer whose battery saver allows 30 pictures a second', full: 4, cap: 1000 / 30, best: true, least: 29 },
-  { name: 'a strong computer that is busy for its first four seconds', full: 5, busy: (t) => (t < 4000 ? 12 : 1), best: true, least: 58 },
+  { name: 'a strong computer', full: 4, best: 'always', least: 58 },
+  { name: 'a strong computer on a screen with 144 pictures a second', full: 4, hz: 144, best: 'always', least: 140 },
+  { name: 'a strong laptop whose screen shows 48 pictures a second', full: 4, hz: 48, best: 'always', least: 47 },
+  { name: 'a strong laptop whose screen shows 40 pictures a second', full: 4, hz: 40, best: 'always', least: 39 },
+  { name: 'a strong laptop whose charger is pulled out, from 60 to 40 pictures a second', full: 4, hz: (s) => (s < 20 ? 60 : 40), best: 'always', least: 39 },
+  { name: 'a strong laptop whose battery saver allows 30 pictures a second', full: 4, hz: 30, best: 'always', least: 29 },
+  { name: 'a strong laptop whose battery saver comes on after a while', full: 4, hz: (s) => (s < 20 ? 60 : 30), best: 'in the end', least: 29 },
+  { name: 'a strong computer that is busy for its first four seconds', full: 5, busy: (s) => (s < 4 ? 12 : 1), best: 'in the end', least: 58 },
+  { name: 'a strong computer that is very busy for six seconds', full: 5, busy: (s) => (s > 10 && s < 16 ? 40 : 1), best: 'in the end', least: 58 },
   { name: 'an ordinary office laptop', full: 45, least: 58 },
+  { name: 'an ordinary office laptop whose screen shows 48 pictures a second', full: 45, hz: 48, least: 46 },
   { name: 'an old laptop', full: 130, least: 29 },
   { name: 'a computer on which nothing helps', full: 900, gives: 12 }
 ];
 
-function runPace(keepPace, { full, cap = 1000 / 60, busy = () => 1 }, seconds) {
-  let [level, given, time, last, ready] = [0, null, 0, 0, 0];
+function runPace({ keepPace, levelFor }, { full, hz = 60, busy = () => 1 }, seconds) {
+  let [level, given, time, last, ready, started, lightest] = [0, null, 0, 0, 0, false, 0];
   const frames = [];
   const pace = keepPace((next) => { level = next; }, () => { given = time / 1000; });
   while (time < seconds * 1000 && given === null) {
-    time += cap;
+    time += 1000 / (typeof hz === 'function' ? hz(time / 1000) : hz);
     if (time < ready || !pace.due(time - last)) continue;
-    pace.frame(time - last);
-    frames.push([time, time - last]);
+    const [now, took] = [time / 1000, time - last];
     last = time;
-    ready = time + full * PACE_SHARES[level] * busy(time) - 0.5;
+    if (now < PACE_HOUSE) pace.open(took); else pace.frame(took, now > PACE_ROOMS);
+    // The sample takes about as long as the best picture does, and a few milliseconds on the way.
+    if (!started && now > PACE_CAT) { started = true; pace.start(levelFor(4 + full * 1.1 * busy(now), 1536, 864, 1.25)); }
+    if (started) lightest = Math.max(lightest, level);
+    frames.push([time, took]);
+    ready = time + (now < PACE_HOUSE ? 1 : full * PACE_SHARES[level]) * busy(now) - 0.5;
   }
   const end = frames.filter(([at]) => at > (seconds - 8) * 1000).map(([, took]) => took);
-  return { level, given, rate: 1000 / (end.reduce((sum, took) => sum + took, 0) / end.length) };
+  return { level, given, lightest, rate: 1000 / (end.reduce((sum, took) => sum + took, 0) / end.length) };
 }
 
 async function checkHousePace() {
-  const { LEVELS, keepPace, levelFor } = await importHouseSums('pace.js');
+  const sums = await importHouseSums('pace.js');
+  const { LEVELS, levelFor } = sums;
   if (LEVELS.length !== PACE_SHARES.length) failures.push(`assets/js/scene/home/pace.js has ${LEVELS.length} levels, and this check knows what ${PACE_SHARES.length} of them cost.`);
   for (const machine of PACE_MACHINES) {
-    const { level, given, rate } = runPace(keepPace, machine, 40);
+    const { level, given, lightest, rate } = runPace(sums, machine, 45);
     const on = `On ${machine.name} the house on the home page`;
     if (machine.gives) {
       if (given === null) failures.push(`${on} stutters on for ever, where the page without it would be better.`);
@@ -8908,6 +8977,7 @@ async function checkHousePace() {
     } else if (given !== null) failures.push(`${on} gives up after ${given.toFixed(0)} s, and nothing is wrong.`);
     else if (rate < machine.least) failures.push(`${on} runs at ${rate.toFixed(0)} pictures a second in the end, floor ${machine.least}.`);
     else if (machine.best && level !== 0) failures.push(`${on} ends with picture ${level} of ${LEVELS.length - 1} instead of the best one.`);
+    else if (machine.best === 'always' && lightest !== 0) failures.push(`${on} goes down to picture ${lightest} of ${LEVELS.length - 1} for a while, and nothing is wrong.`);
   }
   // What the sample of her coat says has to matter: a card that is slower never begins with a better picture, a quick one with the best, a hopeless one with the lightest.
   const begins = [6, 12, 25, 40, 100, 600].map((took) => levelFor(took, 1920, 1080, 1));
@@ -9464,6 +9534,7 @@ const CHECKS = [
       { breaks: 'the cat does not arrive', missing: 'assets/models/home/cat.json', says: 'never brought up its house with the cat in it' },
       { breaks: 'the cat is built 8 ms at a time however long a frame takes', file: 'assets/js/scene/home/warm.js', find: 'piece = Math.min(100, Math.max(8, since - now));', replace: '', says: 'frames to be built where a frame takes' },
       { breaks: 'a room leads to another page', file: 'index.html', find: 'data-room="study" href="#study"', replace: 'data-room="study" href="cv.html"', says: 'leads to cv.html and not to that room' },
+      { breaks: 'the canvas is made anew after it was drawn on', file: 'assets/js/scene/home/tour.js', find: '[sharpest, hairs] = LEVELS[level]; }', replace: '[sharpest, hairs] = LEVELS[level]; sharpen(); }', says: 'leaves the canvas empty' },
       { breaks: 'the page glides to a room and the camera with it', file: 'assets/css/home-house.css', find: 'html:has(body.home) { scroll-behavior: auto; }', replace: '', says: 'other rooms on the way' },
       { breaks: 'the hall cannot be opened from the picture of the house', file: 'index.html', find: '<a data-room="hall" href="#hall"><span>Guest book</span></a>', replace: '', says: 'has 6 rooms to open' }
     ] },
@@ -9483,7 +9554,9 @@ const CHECKS = [
     fault: [
       { breaks: 'no picture is ever lighter than the best', file: 'assets/js/scene/home/pace.js', find: 'level = Math.max(0, Math.min(last, next));', replace: 'level = 0;', says: 'an ordinary office laptop' },
       { breaks: 'it never gives up', file: 'assets/js/scene/home/pace.js', find: 'over = true; giveUp();', replace: '', says: 'stutters on for ever' },
-      { breaks: 'a battery saver is taken for a slow computer for good', file: 'assets/js/scene/home/pace.js', find: 'if (level > 0 && well >', replace: 'if (false && well >', says: 'instead of the best one' }
+      { breaks: 'a computer that was busy for a while keeps a lighter picture', file: 'assets/js/scene/home/pace.js', find: 'if (level > 0 && well >', replace: 'if (false && well >', says: 'instead of the best one' },
+      { breaks: 'and stays at thirty pictures a second', file: 'assets/js/scene/home/pace.js', find: 'if (every === 2 && well >', replace: 'if (false && well >', says: 'very busy for six seconds the house on the home page runs at 30' },
+      { breaks: "a laptop's slow screen is taken for a slow computer", file: 'assets/js/scene/home/pace.js', find: 'if (opening.length >= FRAMES && quick < SLOWEST) beat = quick;', replace: '', also: [{ file: 'assets/js/scene/home/pace.js', find: '> 0.7) beat = middle;', replace: '> 0.7) heavy = true;' }], says: 'whose screen shows 40 pictures a second' }
     ] },
   { run: checkSharePicture, served: true, guarantees: "The picture that goes with a shared link is as large as the page says, and the square a chat shows of it cuts through nothing.",
     fault: { breaks: 'the picture is one with something at the edge of its square', file: 'index.html', find: '/assets/images/optimized/share-home.jpg', replace: '/assets/images/optimized/home-house.webp', says: 'edge of the square a chat shows' } },
