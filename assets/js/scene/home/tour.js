@@ -1,5 +1,5 @@
 // ABOUTME: The tour of the house. The page's own scroll takes one camera through it; the words are plain page text beside it.
-// ABOUTME: Every [data-stop] section of the page is a place to stand. The camera stays while the section's words are pinned and travels in between.
+// ABOUTME: Every [data-stop] section of the page is a place to stand. The camera stays while the section's words are there and travels in between.
 import * as THREE from "../../../vendor/three/three.module.min.js";
 import { FOV, FRONT, FRONTS, GARAGE, OUTSIDE, ROOMS, ROOM_OF, STREET, STUDY, BEDROOM, STAIRS, WORKSHOP, KITCHEN, HALL, MIRROR } from "./plan.js";
 import { TAN, clamp, closeness, hides, layOut, lookFrom, mix, onTheWay, shows, soft, stand, where } from "./way.js";
@@ -21,6 +21,8 @@ const LIT_AT = { [BEDROOM]: 0.56, [STUDY]: 0.6, [STAIRS]: 0.65, [FRONT]: 0.68, [
 // Parts that are seen from more than their own room.
 const EVERYWHERE = new Set(["house", "panes", "todoList", "train"]);
 
+// In an upright window the picture is small and a phone's dots are fine: so much sharper than the LEVELS say it is drawn there. And the camera sets off for the next stop when no more than so much is left of the words of this one, in dots of the window.
+const [FINER, LEAVES] = [1.6, 200];
 const files = new URL("../../../", import.meta.url).href;
 // For taking pictures: ?still shows every stop as it is once everything has come to rest.
 const still = /[?&]still\b/.test(location.search);
@@ -60,12 +62,18 @@ export function startTour(canvas, giveUp) {
 
   // ---- the page as stops ------------------------------------------------------------------------------------------------------
   const sections = [...document.querySelectorAll("[data-stop]")], order = Object.fromEntries(sections.map((section, i) => [section.dataset.stop, i]));
-  let vw = 1, vh = 1, stops = [], tall = 0, [sharpest, hairs] = LEVELS[0];
+  // vw, vh: how large the picture is. upright: it is the upper part of a window that is taller than wide, and the words lie under it (home-house.css says so).
+  let vw = 1, vh = 1, stops = [], tall = 0, upright = false, [sharpest, hairs] = LEVELS[0]; const finer = () => (upright ? FINER : 1);
   // How many dots the canvas has to a dot of the window. Setting it makes the canvas anew, and an empty one, so it is only done when it changes and right before something is drawn on it.
-  let laidOut = ""; function sharpen() { const ratio = Math.min(window.devicePixelRatio || 1, sharpest), size = `${vw} ${vh} ${ratio}`; if (size === laidOut) return; laidOut = size; renderer.setPixelRatio(ratio); renderer.setSize(vw, vh, false); renderer.getDrawingBufferSize(shared.uWindow.value); night.stars.uRatio.value = ratio; }
+  let laidOut = ""; function sharpen() { const ratio = Math.min(window.devicePixelRatio || 1, sharpest * finer()), size = `${vw} ${vh} ${ratio}`; if (size === laidOut) return; laidOut = size; renderer.setPixelRatio(ratio); renderer.setSize(vw, vh, false); renderer.getDrawingBufferSize(shared.uWindow.value); night.stars.uRatio.value = ratio; }
   function measure() {
-    vw = window.innerWidth; vh = window.innerHeight; const from = window.scrollY; camera.aspect = vw / vh; camera.updateProjectionMatrix();
-    stops = layOut(sections.map((section) => { const box = section.getBoundingClientRect(); return { name: section.dataset.stop, top: box.top + from, height: box.height, share: Number(section.dataset.share || 0.62) }; }), vw, vh);
+    upright = getComputedStyle(canvas).getPropertyValue("--layout").trim() === "upright"; vw = window.innerWidth; vh = upright ? canvas.clientHeight : window.innerHeight; const scrolled = window.scrollY, header = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop); camera.aspect = vw / vh; camera.updateProjectionMatrix();
+    // Where a link to each stop lands, in dots from the window's top: that is where its words stand once they have arrived. Whose words land higher up take that much of the picture's foot.
+    const lands = sections.map((section) => header + parseFloat(getComputedStyle(section).scrollMarginTop)), lowest = Math.max(...lands);
+    stops = layOut(sections.map((section, i) => {
+      const box = section.getBoundingClientRect(), stop = { name: section.dataset.stop, top: box.top + scrolled, height: box.height, share: Number(section.dataset.share || 0.62) }; if (!upright) return stop;
+      const foot = section.firstElementChild.getBoundingClientRect().bottom + scrolled, words = section.querySelector(".home-words").offsetHeight; stop.from = Math.max(0, stop.top - lands[i]); stop.to = Math.max(stop.from, foot - lands[i] - Math.min(words, LEAVES)); stop.cut = lowest - lands[i]; return stop;
+    }), vw, vh, upright);
     tall = document.documentElement.scrollHeight;
   }
   let at = null;
@@ -82,7 +90,7 @@ export function startTour(canvas, giveUp) {
   }
   window.addEventListener("popstate", () => { picked = performance.now(); });
   function jumped(target, moves) {
-    const far = Math.abs(target - stood); stood = target; if (far < (performance.now() - picked < 400 ? 2 : vh * 1.5) || !moves || !view) return false; picked = -1e9; const to = lookFrom(where(stops, target)); fly = { from: { ...view }, t: 0, long: 1 + 0.02 * Math.hypot(to.x - view.x, to.y - view.y, (to.z - view.z) * 0.4) }; document.body.classList.add("home-flying"); return true;
+    const far = Math.abs(target - stood); stood = target; if (far < (performance.now() - picked < 400 ? 2 : window.innerHeight * 1.5) || !moves || !view) return false; picked = -1e9; const to = lookFrom(where(stops, target)); fly = { from: { ...view }, t: 0, long: 1 + 0.02 * Math.hypot(to.x - view.x, to.y - view.y, (to.z - view.z) * 0.4) }; document.body.classList.add("home-flying"); return true;
   }
 
   // ---- the pointer --------------------------------------------------------------------------------------------------------------
@@ -91,9 +99,14 @@ export function startTour(canvas, giveUp) {
   const point = (e) => { pointer.nx = (e.clientX / vw) * 2 - 1; pointer.ny = (e.clientY / vh) * 2 - 1; pointer.here = true; pointer.moved = performance.now(); };
   window.addEventListener("pointermove", point, { passive: true });
   // A click on the cat. What is a link or a field of the page stays one.
-  window.addEventListener("click", (e) => { if (!cat || resting || e.target.closest?.("a, button, input, select, textarea, label")) return; point(e); if (cat.under(reach)) cat.call(true); });
-  // She slaps the pointer out of the window. While it is gone nobody is there for her.
-  const slapped = (across, up) => { knockAway(((pointer.nx + 1) / 2) * vw, ((pointer.ny + 1) / 2) * vh, across, up).then(() => { pointer.here = false; }); };
+  const poke = (e) => { if (!cat || resting || e.target.closest?.("a, button, input, select, textarea, label")) return; point(e); if (cat.under(reach)) cat.call(true); };
+  // A finger that only taps the page. Safari on an iPhone tells of no click where there is nothing to click, so the finger is followed by itself, and a click that comes after it is the same tap again. It is gone as soon as it is lifted, or the browser scrolls with it.
+  let finger = null; const lifted = () => { if (finger) pointer.here = false; };
+  window.addEventListener("pointerdown", (e) => { finger = e.pointerType === "touch" ? { x: e.clientX, y: e.clientY, at: performance.now() } : null; }); window.addEventListener("pointercancel", lifted);
+  window.addEventListener("pointerup", (e) => { if (finger && performance.now() - finger.at < 500 && Math.hypot(e.clientX - finger.x, e.clientY - finger.y) < 12) poke(e); lifted(); });
+  window.addEventListener("click", (e) => { if (!finger) poke(e); });
+  // She slaps the pointer out of the window. While it is gone nobody is there for her. A finger does not fly.
+  const slapped = (across, up) => { if (finger) return; knockAway(((pointer.nx + 1) / 2) * vw, ((pointer.ny + 1) / 2) * vh, across, up).then(() => { pointer.here = false; }); };
   document.documentElement.addEventListener("pointerleave", () => { pointer.here = false; });
   // Where the pointer is in the house, z metres deep.
   const reach = (z, out) => { ray.set(pointer.nx, -pointer.ny, 0.5).unproject(camera).sub(camera.position); return out.copy(camera.position).addScaledVector(ray, (z - camera.position.z) / ray.z); };
@@ -123,12 +136,13 @@ export function startTour(canvas, giveUp) {
   }
   let laid = "";
   function layLinks(w, fall) {
-    const shown = w.here.name === "house" ? (w.going ? 1 - soft(w.going * 4) : soft((fall - 0.9) / 0.1)) * soft(arrived) * (fly ? soft((fly.t - LANDS) / (1 - LANDS)) : 1) : 0; const slid = Math.max(0, window.scrollY - w.here.to);     // how far the section has already scrolled on
+    const shown = w.here.name === "house" ? (w.going ? 1 - soft(w.going * 4) : soft((fall - 0.9) / 0.1)) * soft(arrived) * (fly ? soft((fly.t - LANDS) / (1 - LANDS)) : 1) : 0; const slid = upright ? 0 : Math.max(0, window.scrollY - w.here.to);     // how far the section has already scrolled on; under an upright picture they are laid over the window and not over the section
     const key = shown < 0.02 ? "none" : `${shown.toFixed(2)} ${slid.toFixed(0)} ${at.x.toFixed(3)} ${at.y.toFixed(3)} ${at.z.toFixed(2)} ${at.right.toFixed(4)} ${at.down.toFixed(4)} ${vw} ${vh}`; if (key === laid) return; laid = key;
-    const [left, right, bottom, top] = shows(at, 0, vw, vh), across = vw / (right - left), up = vh / (top - bottom);
-    for (const { link, front: [x0, x1, y0, y1] } of links) {
-      link.style.visibility = key === "none" ? "hidden" : "visible"; if (key === "none") continue;
-      link.style.opacity = shown.toFixed(2); link.style.transform = `translate(${((x0 - left) * across).toFixed(1)}px, ${((top - y1) * up + slid).toFixed(1)}px)`; link.style.width = `${((x1 - x0) * across).toFixed(1)}px`; link.style.height = `${((y1 - y0) * up).toFixed(1)}px`;
+    const [left, right, bottom, top] = shows(at, 0, vw, vh), across = vw / (right - left), up = vh / (top - bottom), names = links.map(({ link }) => link.firstElementChild.offsetWidth);
+    for (const [i, { link, front: [x0, x1, y0, y1] }] of links.entries()) {
+      // As much of the room as the window shows, but room for its name inside the window in any case. While less than that is to be seen of a room, it has none.
+      const from = Math.max(0, (x0 - left) * across), part = Math.min(vw, (x1 - left) * across) - from, there = key !== "none" && part > Math.min((x1 - x0) * across, names[i] + 8) - 1, wide = Math.max(part, names[i] + 4), begins = clamp(from + (part - wide) / 2, 0, vw - wide); link.style.visibility = there ? "visible" : "hidden"; if (!there) continue;
+      link.style.opacity = shown.toFixed(2); link.style.transform = `translate(${begins.toFixed(1)}px, ${((top - y1) * up + slid).toFixed(1)}px)`; link.style.width = `${wide.toFixed(1)}px`; link.style.height = `${((y1 - y0) * up).toFixed(1)}px`;
     }
   }
 
@@ -139,6 +153,13 @@ export function startTour(canvas, giveUp) {
     if (w.going) sides[w.next.plan.words] = Math.max(sides[w.next.plan.words], part(w.next, 0) * soft((w.going - 0.22) / 0.5));
     const reaches = ({ plan }) => plan.wide || 0, wide = w.going ? mix(reaches(w.here), reaches(w.next), soft(w.going)) : reaches(w.here), soon = fly ? 1 - Math.exp(-dt * 5) : 1; for (const [name, value] of Object.entries({ ...sides, wide })) dusk[name] += (value - dusk[name]) * soon; const values = dusk, key = Object.values(values).map((v) => v.toFixed(2)).join(" "); if (key === shaded || !shade) return; shaded = key; for (const [name, value] of Object.entries(values)) shade.style.setProperty(`--${name}`, value.toFixed(2));
   }
+
+  // In an upright window some stops take a piece of the picture's foot for their words (--cut in home-house.css); its lower edge moves up and down on the way.
+  // Such values go to the elements that use them: told to the whole page, they have the browser work out every element's style again, 7 ms a frame on a slow phone.
+  const tell = (elements, name, value) => { for (const element of elements) if (value === "") element?.style.removeProperty(name); else element?.style.setProperty(name, value); };
+  let lid = ""; function moveLid(w) { const now = upright ? `${(w.going ? mix(w.here.cut, w.next.cut, soft(w.going)) : w.here.cut).toFixed(1)}px` : ""; if (now === lid) return; lid = now; tell([canvas, shade], "--lid", now); }
+  // And the first words stand on the picture there. They are gone before they get to his face, and nobody taps on what is not to be seen.
+  const first = document.querySelector(".home-door .home-words"); let door = ""; function openDoor(scrolled) { const left = upright ? clamp(1 - (scrolled - 6) / (vh * 0.22)).toFixed(2) : ""; if (left === door) return; door = left; tell([first], "--door", left); tell([first], "--door-taps", left && (left > 0.3 ? "auto" : "none")); }
 
   // The marks on the door frame, one line of the list after another.
   const marks = document.querySelector(".home-marks"); let cut = ""; for (const [i, line] of [...document.querySelectorAll(".home-marks li")].entries()) line.style.setProperty("--i", String(i));
@@ -157,7 +178,7 @@ export function startTour(canvas, giveUp) {
 
     // The dots let go of the face from the first scroll on and have all landed a little way into the second stop.
     const [sky, home] = stops, begins = sky.from + vh * 0.04, fall = clamp((scroll - begins) / Math.max(1, home.from + (home.to - home.from) * 0.3 - begins));
-    light(w, fall, dt, moves); darken(w, dt); cutMarks(w); layLinks(w, fall);
+    light(w, fall, dt, moves); darken(w, dt); moveLid(w); openDoor(target); cutMarks(w); layLinks(w, fall);
     const near = shared.uWindow.value.y / (2 * TAN); for (const u of [night.lamps, face?.uniforms, glow?.uniforms, vapour?.uniforms]) if (u) u.uHighAtOne.value = near;
     if (face) {
       const u = face.uniforms; u.uGather.value = moves ? clamp((now - opened) / 2300) : 1; u.uFall.value = fall; face.points.visible = fall < 1; u.uTurn.value.w = pointer.sx * 0.2;
@@ -195,14 +216,15 @@ export function startTour(canvas, giveUp) {
     window.addEventListener("keydown", (e) => { if (!resting && life.key(e, w)) cat?.call(); });
     const book = document.querySelector("[data-comments]"); book?.addEventListener("input", () => { const [name, words] = ["author_name", "body"].map((field) => book.querySelector(`[name="${field}"]`)?.value || ""); life.write(name, words); });
     const mail = document.querySelector('.home-street a[href^="mailto:"]'); for (const on of ["pointerenter", "focus"]) mail?.addEventListener(on, () => life.flag(true)); for (const off of ["pointerleave", "blur"]) mail?.addEventListener(off, () => life.flag(false));
-    cat = await bringCat({ scene, shared, folder: `${files}models/home/`, sounds: `${files}sounds/cassie/`, renderer, camera, slapped, redraw: () => draw(performance.now()) }); pace.start(levelFor(cat.needs, vw, vh, window.devicePixelRatio || 1));
+    cat = await bringCat({ scene, shared, folder: `${files}models/home/`, sounds: `${files}sounds/cassie/`, renderer, camera, slapped, redraw: () => { if (!resting) draw(performance.now()); } });     // the page may have gone back to its words while she was on her way, and then nothing may be laid over it any more
+    pace.start(levelFor(cat.needs, vw, vh, window.devicePixelRatio || 1, finer()));
   }).catch((problem) => { giveUp(); console.error("The house could not be finished:", problem); });
 
   // A measurement seam, off unless asked for by hand: ?scene-debug hands the scene to the tools that check the page.
   if (/[?&]scene-debug\b/.test(location.search)) window.homeHouse = { scene, camera, renderer, shared, rooms, draw, measure, pace, go, stop: () => { running = false; }, stops: () => stops, at: (s, px = 0, py = 0) => aim(lookFrom(where(stops, s)), px, py), get life() { return life; }, get w() { return w; }, get flying() { return Boolean(fly); }, get house() { return house; }, get face() { return face; }, get cat() { return cat; } };
 
   // The rooms' names go back into their row: only the house had moved them.
-  function rest() { resting = true; running = touching = false; laid = ""; fly = null; document.body.classList.remove("home-hand", "home-flying"); for (const { link } of links) link.removeAttribute("style"); }
+  function rest() { resting = true; running = touching = false; laid = lid = door = ""; fly = null; document.body.classList.remove("home-hand", "home-flying"); for (const name of ["--lid", "--door", "--door-taps"]) tell([canvas, shade, first], name, ""); for (const { link } of links) link.removeAttribute("style"); }
   // end: for good. The graphics card gets back what the house took.
   return { rest, wake() { if (!resting) return; resting = false; measure(); if (opened) go(); }, end() { rest(); renderer.dispose(); renderer.forceContextLoss(); } };
 }

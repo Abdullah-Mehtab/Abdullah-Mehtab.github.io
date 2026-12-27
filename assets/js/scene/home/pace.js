@@ -6,10 +6,10 @@
 export const LEVELS = [[1.75, 1], [1.5, 0.6], [1.25, 0.36], [1, 0.2], [1, 0.13], [0.85, 0.13], [0.7, 0.12], [0.55, 0.1]];
 
 // With which level a machine should begin, so that the first room is not where it finds out that it is too slow. took: how many milliseconds it needed for the sample of her hairs (coat.js), of which about four are spent on the way to the graphics card
-// and back. wide, high: the window. ratio: the dots of the screen to one of the window. What the house costs for a million dots and her coat for a thousand hairs, in parts of that sample, was measured on 2026-12-27.
+// and back. wide, high: the picture. ratio: the dots of the screen to one of the window. finer: how much sharper than the LEVELS say the picture is drawn. What the house costs for a million dots and her coat for a thousand hairs, in parts of that sample, was measured on 2026-12-27.
 const [ON_THE_WAY, HOUSE, HAIRS, THOUSANDS, ROOM] = [4, 0.12, 0.0034, 0.177, 12];
-export function levelFor(took, wide, high, ratio) {
-  const card = Math.max(took - ON_THE_WAY, 0.3); const fits = LEVELS.findIndex(([sharp, hairs]) => { const r = Math.min(sharp, ratio); return card * (HOUSE * ((wide * high * r * r) / 1e6) + HAIRS * THOUSANDS * high * r * hairs) < ROOM; }); return fits < 0 ? LEVELS.length - 1 : fits;
+export function levelFor(took, wide, high, ratio, finer = 1) {
+  const card = Math.max(took - ON_THE_WAY, 0.3); const fits = LEVELS.findIndex(([sharp, hairs]) => { const r = Math.min(sharp * finer, ratio); return card * (HOUSE * ((wide * high * r * r) / 1e6) + HAIRS * THOUSANDS * high * r * hairs) < ROOM; }); return fits < 0 ? LEVELS.length - 1 : fits;
 }
 
 // A screen shows pictures at a beat of its own: mostly sixty a second, 48 or 40 on some laptops while they run on the battery, thirty under a battery saver. A machine that is too slow leaves out whole beats of it.
@@ -19,7 +19,7 @@ const [SIXTY, THIRTY, SLOWEST] = [1000 / 60, 1000 / 30, 36];
 // A frame that takes so many times as long as it should is late. A judgement takes so many milliseconds and at least so many frames.
 const [LATE, JUDGES, FRAMES] = [1.35, 450, 8];
 // This slow, even with the lightest picture, for so many judgements in a row: the page is better off without its house.
-const [HOPELESS, OFTEN] = [58, 3];
+const [HOPELESS, OFTEN, LONGEST] = [58, 3, 1500];
 // So long everything has to go well before something better is tried, every beat instead of every second one or a better picture. Three late frames and it is called off, and the next try at the same waits three times as long.
 const [PROVES, ENOUGH, TRIAL] = [1800, 3, 24];
 const inOrder = (list) => [...list].sort((a, b) => a - b);
@@ -49,10 +49,10 @@ export function keepPace(change, giveUp) {
     start(first) { every = 1; refused = bad = 0; managed = last; failed.fill(0); to(first); },
     // Whether it is time to draw again, so many milliseconds after the last picture.
     due(since) { return every === 1 || since > goal() - beat * 0.6; },
-    // How long a frame took, from the picture before it to this one. The first ones after a change do not count, nor does a pause while the page was hidden. hard: whether there was a lot to draw; only then does it say anything about something better.
+    // How long a frame took, from the picture before it to this one. The first ones after a change do not count, and none counts for more than LONGEST: that was a computer asleep, or one so slow that it makes no difference any more. hard: whether there was a lot to draw; only then does it say anything about something better.
     frame(took, hard = true) {
       if (opening) { const quick = inOrder(opening)[Math.max(2, Math.floor(opening.length * 0.2))]; if (opening.length >= FRAMES && quick < SLOWEST) beat = quick; opening = null; }
-      heavy = hard; if (over || took > 1500) return; if (skip > 0) { skip -= 1; return; }
+      heavy = hard; took = Math.min(took, LONGEST); if (over) return; if (skip > 0) { skip -= 1; return; }
       if (trial > 0) { trial -= 1; if (took > goal() * LATE) late += 1; if (late >= ENOUGH) { if (faster) { every = 2; refused += 1; again(); } else { failed[level] += 1; to(level + 1); } return; } }
       times.push(took); sum += took; if ((sum >= JUDGES && times.length >= FRAMES) || (sum > JUDGES * 2 && times.length >= 3)) judge();
     }

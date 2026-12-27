@@ -8922,7 +8922,8 @@ const CAT_SLOWEST = 20; // seconds for the longest way in the house, all of it s
 const CAT_LATE = 9.5; // seconds after the visitor until she sits where they are: 8.9 on the way down the stairs of the whole house, 2 to 5 in the rooms
 const CAT_SCROLLS = [400, 1400, 6000]; // px a second: an unhurried wheel, a quick one, and somebody racing through
 const CAT_FRAME = 1 / 60;
-const HOUSE_WINDOW = [1440, 900];
+const HOUSE_WINDOWS = [{ name: '', size: [1440, 900] }, { name: ' on a phone', size: [393, 434], upright: true }]; // on a phone: the picture alone
+const HOUSE_PHONE = { stays: 385, travels: 420 }; // px of scroll a stop lasts there, and the way to the next one
 const HOUSE_SHARES = { sky: 0.52, house: 1, stairs: 0.5, street: 1 }; // data-share in index.html, 0.62 for the others
 const HOUSE_TALL = { sky: 1.12, house: 1.9, stairs: 2 }; // heights in home-house.css, in windows, 1.75 for the others
 
@@ -8958,10 +8959,13 @@ async function checkCassieWays() {
     else if (Math.hypot(...me.at.map((v, i) => v - seat.p[i])) > 0.001 || angle(me.turn, seat.turn) > 6) say(`does not sit on her seat at "${to}" when she comes from "${from}"`);
   }
 
-  const [vw, vh] = HOUSE_WINDOW;
-  let top = 0;
-  const stops = way.layOut(names.map((name) => { const one = { name, top, height: (HOUSE_TALL[name] ?? 1.75) * vh, share: HOUSE_SHARES[name] ?? 0.62 }; top += one.height; return one; }), vw, vh);
-  for (const speed of CAT_SCROLLS) {
+  for (const { name: where, size: [vw, vh], upright } of HOUSE_WINDOWS) for (const speed of CAT_SCROLLS) {
+    let top = 0;
+    const stops = way.layOut(names.map((name) => {
+      const one = { name, top, height: (HOUSE_TALL[name] ?? 1.75) * vh, share: HOUSE_SHARES[name] ?? 0.62, ...(upright && { from: top, to: top + HOUSE_PHONE.stays }) };
+      top += upright ? HOUSE_PHONE.stays + HOUSE_PHONE.travels : one.height;
+      return one;
+    }), vw, vh, upright);
     const { me, move, settle } = traveller(ways);
     settle(names[0]);
     let [scroll, target] = [0, 0];
@@ -8976,11 +8980,11 @@ async function checkCassieWays() {
         const before = watched(me);
         move(CAT_FRAME, w.going > 0.12 ? w.next.name : w.here.name, { hidden: ([x, y, z]) => way.hides(camera, [x, y + 0.3, z], 0.3, vw, vh) });
         // Wherever she can be seen she has come from right beside it, whether she could be seen there or not.
-        if (sees(me.at, 0.1)) judge(before, me, `near "${stop.name}" when the page is scrolled at ${speed} px a second`);
+        if (sees(me.at, 0.1)) judge(before, me, `near "${stop.name}"${where} when the page is scrolled at ${speed} px a second`);
         if (w.here !== stop || w.going) continue;
         if (me.seat === stop.name && me.seated === 1) break;
         since += CAT_FRAME;
-        if (since > CAT_LATE) say(`still does not sit at "${stop.name}" ${CAT_LATE} s after a visitor who scrolls at ${speed} px a second`);
+        if (since > CAT_LATE) say(`still does not sit at "${stop.name}"${where} ${CAT_LATE} s after a visitor who scrolls at ${speed} px a second`);
       }
     }
   }
@@ -9012,7 +9016,8 @@ const PACE_MACHINES = [
   { name: 'an ordinary office laptop', full: 45, least: 58 },
   { name: 'an ordinary office laptop whose screen shows 48 pictures a second', full: 45, hz: 48, least: 46 },
   { name: 'an old laptop', full: 130, least: 29 },
-  { name: 'a computer on which nothing helps', full: 900, gives: 12 }
+  { name: 'a computer on which nothing helps', full: 900, gives: 12 },
+  { name: 'a phone that needs ten seconds for the best picture', full: 10000, gives: 70 }
 ];
 
 function runPace({ keepPace, levelFor }, { full, hz = 60, busy = () => 1 }, seconds) {
@@ -9090,8 +9095,9 @@ async function checkSharePicture(baseUrl) {
 // Without the house the page is its words, and it has to be a whole page then: every word there to be read, no wider than the window, with the
 // house as a picture, and with nothing of the 3D fetched for a visitor who will not see it.
 //
-// On 2026-12-26 the page that was about to be published drew its house in a phone's window too, with the words in a column 120px wide and the
-// timeline cut off at the edge.
+// On 2026-12-26 the page that was about to be published drew its house in every window, with the words beside it in a column 120px wide on a phone
+// and the timeline cut off at the edge. An upright window has a layout of its own since 2026-12-27 (checkHomeOnPhone); a low one that is not wide,
+// a phone held on its side, has room for neither.
 //
 // A browser without a graphics card has a program draw the house, a few pictures a second. It is told by the name of what draws, so here every
 // page is told the same name, whatever this machine draws with. On a card that is too slow for any picture of the house the page gives it up
@@ -9099,6 +9105,9 @@ async function checkSharePicture(baseUrl) {
 const HOUSE_CARD = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0)';
 const HOUSE_PROGRAM = 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)';
 const HOUSE_HOPELESS_MS = 130; // a frame
+// The house is given up after some seven seconds. What was still being made ready then must not touch the page any more: on 2026-12-27 the cat's last
+// step laid the rooms' names over a picture that was gone, and hid them.
+const HOUSE_CAT_LATE_MS = 14000;
 const HOUSE_FILES = /\/assets\/(?:js\/scene\/home\/|models\/home\/|vendor\/three\/)/;
 // What is left out of its words: those that are only for a page with the house, a heading and labels that are there for screen readers, and what
 // the comments say about themselves, which changes while they load.
@@ -9106,17 +9115,21 @@ const NOT_ITS_WORDS = '.home-moving, .sr-only, .comment-shell h3, .comment-note,
 
 async function checkHomeWithoutHouse(baseUrl) {
   const cases = [
-    { name: "in a phone's window", width: 390, height: 844 },
-    { name: 'in a window taller than it is wide', width: 1000, height: 1300 },
+    { name: 'on a phone held on its side', width: 844, height: 390 },
+    { name: 'in a small window wider than it is tall', width: 880, height: 700 },
+    { name: 'on a phone that saves data', width: 393, height: 664, saves: true },
     { name: 'without a script', script: false },
     { name: 'in a browser without WebGL', webgl: false },
     { name: 'in a browser without a graphics card', painter: HOUSE_PROGRAM },
     { name: 'on a graphics card too slow for it', slow: 'workshop' },
+    { name: 'on a phone too slow for it', width: 393, height: 664, slow: 'workshop' },
+    { name: 'given up while the cat was still on her way', slow: 'workshop', late: { '/assets/models/home/cat.json': HOUSE_CAT_LATE_MS } },
     { name: 'when the scripts of the house do not arrive', refuse: '/assets/js/scene/home/tour.js' },
     { name: 'when the house itself does not arrive', refuse: '/assets/models/home/house.bin.gz' }
   ];
   for (const one of cases) {
     const browser = await launchTestBrowser('scene');
+    const slowSite = one.late ? await startStaticServer({}, one.late) : null;
     try {
       const page = await browser.newPage();
       await page.setViewport({ width: one.width ?? 1440, height: one.height ?? 900, deviceScaleFactor: 1 });
@@ -9133,6 +9146,7 @@ async function checkHomeWithoutHouse(baseUrl) {
         const original = HTMLCanvasElement.prototype.getContext;
         HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/i.test(String(type)) ? null : original.call(this, type, ...rest); };
       });
+      if (one.saves) await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true } }));
       await page.evaluateOnNewDocument((name) => {
         const own = WebGL2RenderingContext.prototype.getParameter;
         WebGL2RenderingContext.prototype.getParameter = function (what) { return what === 0x9246 ? name : own.call(this, what); };
@@ -9143,13 +9157,19 @@ async function checkHomeWithoutHouse(baseUrl) {
         const over = performance.now() + held;
         while (performance.now() < over) { /* the frame is held up */ }
       }), HOUSE_HOPELESS_MS);
-      await openPage(page, `${baseUrl}/`);
+      await openPage(page, `${slowSite?.baseUrl ?? baseUrl}/`);
       if (one.slow) {
         await page.waitForFunction(() => document.body.classList.contains('home-built'), { timeout: PAGE_PATIENCE_MS });
         await page.evaluate((id) => document.getElementById(id).scrollIntoView({ behavior: 'instant' }), one.slow);
       }
       if (one.refuse || one.slow) await page.waitForFunction(() => document.getElementById('with-the-house').disabled, { timeout: PAGE_PATIENCE_MS });
       else await new Promise((done) => setTimeout(done, 800));
+      if (one.late) {
+        const early = await page.evaluate(() => performance.getEntriesByType('resource').some(({ name }) => name.endsWith('/cat-light.json')) && !performance.getEntriesByType('resource').some(({ name }) => name.endsWith('/cat.json')));
+        if (!early) failures.push('The house on the home page was not given up before the cat arrived, so whether she still touches the page then was not measured.');
+        await page.waitForFunction(() => performance.getEntriesByType('resource').some(({ name }) => name.endsWith('/cat.json')), { timeout: PAGE_PATIENCE_MS });
+        await new Promise((done) => setTimeout(done, 5000));
+      }
 
       const problems = [];
       if (one.slow) {
@@ -9176,8 +9196,180 @@ async function checkHomeWithoutHouse(baseUrl) {
       if (problems.length) failures.push(`The home page ${one.name} ${problems.join(', and ')}. Who gets the house is said once, in the media attribute of home-house.css in index.html.`);
     } finally {
       await browser.close();
+      if (slowSite) await new Promise((closed) => slowSite.server.close(closed));
     }
   }
+}
+
+// On a phone held upright the picture is the upper part of the window, and the words come up from below, stay under it and go away behind it.
+//
+// Until 2026-12-27 a phone got the words and a still picture, and the owner saw it on an iPhone: "It isn't even a scroll film on phone". What can
+// go wrong there is not to be seen on a desktop: words that rest behind the picture or under the window's edge, a page wider than the window, a
+// finger that does less than a mouse (an iPhone tells of no click where there is no link), and a part of the house that asks the graphics card for
+// more than every phone has. Such a part is simply missing there, while a computer has four times that and says nothing.
+const PHONES = [{ name: 'a small phone', width: 360, height: 560 }, { name: 'a phone', width: 393, height: 664 }, { name: 'a tablet held upright', width: 820, height: 1100 }];
+const PHONE_STEP = 48; // px of scroll between two looks
+const PHONE_FLOWS = ['sky', 'stairs', 'hall']; // whose words go by without a stay: the first screen, the timeline, the guest book
+// What every device with WebGL 2 has at least, by its specification: numbers for the corners and for the dots of a shader, what it hands from one to the other, inputs, pictures.
+const EVERY_CARD = { corners: 256, dots: 224, handed: 15, inputs: 16, pictures: 16 };
+
+// Given to the page: goes down it from the top to the last stop, a little at a time, and writes down what a reader cannot read or should not see.
+async function walkDownPhone(step, flows) {
+  const house = window.homeHouse;
+  const canvas = document.querySelector('.home-canvas');
+  const wrong = new Set();
+  // The layout is the same with motion off, and the camera is there at once.
+  const { motion } = document.body.dataset;
+  document.body.dataset.motion = 'off';
+  const frames = async (count) => { for (let i = 0; i < count; i++) await new Promise((done) => requestAnimationFrame(done)); };
+  const pieces = [...document.querySelectorAll('[data-stop] :is(h1, h2, p, time, li > span, .button, input:not([type="hidden"]):not(.hidden-field), textarea)')].filter((el) => el.checkVisibility() && !el.closest('.comment-note, .comment-list, .sr-only')).map((el) => ({ el, stop: el.closest('[data-stop]').dataset.stop, seen: false }));
+  const last = house.stops().at(-1).to;
+  for (let y = 0; y <= last + step; y += step) {
+    window.scrollTo(0, y);
+    await frames(2);
+    const lid = canvas.getBoundingClientRect().bottom - (parseFloat(canvas.style.getPropertyValue('--lid')) || 0);
+    if (document.documentElement.scrollWidth > innerWidth + 1) wrong.add(`is ${document.documentElement.scrollWidth}px wide in a window of ${innerWidth}px`);
+    for (const piece of pieces) {
+      if (piece.seen) continue;
+      const box = piece.el.getBoundingClientRect();
+      // The first words stand on the picture, all the others go away behind it.
+      const top = piece.stop === 'sky' ? 60 : lid;
+      piece.seen = box.top >= top - 1 && box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= innerWidth + 1 && (piece.stop !== 'sky' || Number(getComputedStyle(piece.el.closest('.home-words')).opacity) > 0.9);
+    }
+  }
+  for (const { el, stop } of pieces.filter(({ seen }) => !seen)) wrong.add(`never shows "${(el.textContent.trim() || el.placeholder || el.name).slice(0, 40)}" at its stop "${stop}" whole`);
+
+  for (const { name, from, to } of house.stops()) for (const share of name === 'house' ? [0.05, 0.35, 0.5, 0.65, 0.8, 0.95] : [0.05, 0.95]) {
+    window.scrollTo(0, from + (to - from) * share);
+    await frames(4);
+    if (house.w.here.name !== name) { wrong.add(`has the camera at "${house.w.here.name}" while the words of "${name}" are there`); continue; }
+    const words = document.querySelector(`[data-stop="${name}"] .home-words`).getBoundingClientRect();
+    const lid = canvas.getBoundingClientRect().bottom;
+    if (!flows.includes(name)) {
+      if (words.top < lid) wrong.add(`has the words of "${name}" rest ${Math.round(lid - words.top)}px behind the picture`);
+      if (words.bottom > innerHeight) wrong.add(`has the words of "${name}" rest ${Math.round(words.bottom - innerHeight)}px under the window's lower edge`);
+    }
+    if (name !== 'house') continue;
+    const names = [...document.querySelectorAll('[data-room]')].filter((room) => getComputedStyle(room).visibility === 'visible').map((room) => ({ text: room.textContent.trim(), box: room.firstElementChild.getBoundingClientRect() }));
+    if (share > 0.4 && names.length < 3) wrong.add(`names only ${names.length} rooms on the picture of the house`);
+    names.forEach(({ text, box }, i) => {
+      if (box.left < 0 || box.right > innerWidth) wrong.add(`cuts the name "${text}" off at the window's edge`);
+      for (const other of names.slice(i + 1)) if (box.left < other.box.right && other.box.left < box.right && box.top < other.box.bottom && other.box.top < box.bottom) wrong.add(`has the names "${text}" and "${other.text}" lie over each other`);
+    });
+  }
+
+  // His face hangs over the first words: they are gone by the time they get there.
+  window.scrollTo(0, canvas.clientHeight * 0.3);
+  await frames(4);
+  const left = Number(getComputedStyle(document.querySelector('.home-door .home-words')).opacity);
+  if (left > 0.05) wrong.add(`still shows the first words at ${Math.round(left * 100)}% where they go over his face`);
+  document.body.dataset.motion = motion;
+  return [...wrong];
+}
+
+// Given to the page: the most that any shader of the house asks for, and of which part. Numbers a shader names and never uses are not counted, as a graphics card does not count them.
+function askedOfTheCard() {
+  const { renderer } = window.homeHouse;
+  const gl = renderer.getContext();
+  const most = {};
+  const note = (what, count, part) => { if (!(most[what]?.count >= count)) most[what] = { count, part }; };
+  for (const { program } of renderer.info.programs) {
+    const [corners, dots] = gl.getAttachedShaders(program).map((shader) => gl.getShaderSource(shader)).sort((a, b) => Number(/gl_Position/.test(b)) - Number(/gl_Position/.test(a)));
+    const count = { corners: 0, dots: 0, pictures: 0 };
+    const uses = (code, name) => (code.match(new RegExp(`\\b${name}\\b`, 'g')) || []).length > 1;
+    for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); i++) {
+      const { name, type, size } = gl.getActiveUniform(program, i);
+      const bare = name.replace(/\[.*/, '');
+      if ([gl.SAMPLER_2D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW].includes(type)) { count.pictures += size; continue; }
+      const rows = ({ [gl.FLOAT_MAT4]: 4, [gl.FLOAT_MAT3]: 3, [gl.FLOAT_MAT2]: 2 }[type] || 1) * size;
+      if (uses(corners, bare)) count.corners += rows;
+      if (uses(dots, bare)) count.dots += rows;
+    }
+    const part = corners.match(/uniform \w+ (u[A-Z]\w+)/)?.[1] ?? 'a plain one';
+    const handed = [...corners.matchAll(/^\s*(?:flat\s+)?(?:out|varying)\s+(?:\w+p\s+)?(\w+)\s+\w+(?:\[(\d+)\])?/gm)].reduce((sum, [, kind, many]) => sum + ({ mat4: 4, mat3: 3 }[kind] || 1) * Number(many || 1), 0);
+    for (const [what, n] of Object.entries({ ...count, handed, inputs: gl.getProgramParameter(program, gl.ACTIVE_ATTRIBUTES) })) note(what, n, part);
+  }
+  return { most, programs: renderer.info.programs.length };
+}
+
+async function checkHomeOnPhone(baseUrl) {
+  const browser = await launchTestBrowser('scene');
+  try {
+    for (const [i, { name, width, height }] of PHONES.entries()) {
+      const context = await browser.createBrowserContext();
+      try {
+        const page = await context.newPage();
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(String(error.message || error).slice(0, 160)));
+        await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+        await openPage(page, `${baseUrl}/?scene-debug`);
+        const missing = await whyNoHouse(page);
+        if (missing) { failures.push(`On ${name} (${width}x${height}) the home page never brought up its house (${missing}).`); continue; }
+        for (const what of await page.evaluate(walkDownPhone, PHONE_STEP, PHONE_FLOWS)) failures.push(`On ${name} (${width}x${height}) the home page ${what}. Its layout there is the last part of assets/css/home-house.css.`);
+
+        if (i === 1) {
+          const { most, programs } = await page.evaluate(askedOfTheCard);
+          if (programs < 10) failures.push(`The house on the home page has ${programs} shaders, so whether a phone has room for them was not measured.`);
+          for (const [what, limit] of Object.entries(EVERY_CARD)) if (most[what]?.count > limit) failures.push(`A shader of the house on the home page (with ${most[what].part}) asks for ${most[what].count} ${what}, and a phone need not have more than ${limit}: that part is missing there.`);
+          await tryFinger(page, name);
+        }
+        if (errors.length) failures.push(`On ${name} the home page throws ${errors.length} error${errors.length === 1 ? '' : 's'}, first "${errors[0]}".`);
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+// A finger on a room, on the browser's way back, and on the cat.
+async function tryFinger(page, name) {
+  const goTo = (stop, share) => page.evaluate(async ([id, k]) => {
+    const { from, to } = window.homeHouse.stops().find((other) => other.name === id);
+    window.scrollTo(0, from + (to - from) * k);
+    const house = window.homeHouse;
+    for (let i = 0; i < 200 && (house.flying || house.w.here.name !== id || house.w.going); i++) await new Promise((done) => requestAnimationFrame(done));
+  }, [stop, share]);
+  const where = () => page.evaluate(async () => {
+    const house = window.homeHouse;
+    for (let i = 0, calm = 0; i < 300 && calm < 6; i++) { await new Promise((done) => requestAnimationFrame(done)); calm = house.flying || house.w.going ? 0 : calm + 1; }
+    return house.w.here.name;
+  });
+  await goTo('house', 0.4);
+  const room = await page.evaluate(async () => {
+    const link = document.querySelector('[data-room="workshop"]');
+    for (let i = 0; i < 400 && !(getComputedStyle(link).visibility === 'visible' && Number(getComputedStyle(link).opacity) > 0.95); i++) await new Promise((done) => requestAnimationFrame(done));
+    const box = link.getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  });
+  await page.touchscreen.tap(...room);
+  const went = await where();
+  if (went !== 'workshop') failures.push(`On ${name} a finger on the room "Projects" of the home page ends at "${went}".`);
+  else {
+    await page.goBack({ waitUntil: 'load', timeout: PAGE_PATIENCE_MS });
+    const back = await where();
+    if (back !== 'house') failures.push(`On ${name} the browser's way back from a room of the home page ends at "${back}".`);
+  }
+
+  await goTo('kitchen', 0.8);
+  const cat = await page.evaluate(async () => {
+    const { cat, camera } = window.homeHouse;
+    for (let i = 0; i < 1500 && !(cat.me.seat === 'kitchen' && cat.me.seated === 1); i++) await new Promise((done) => requestAnimationFrame(done));
+    if (cat.me.seat !== 'kitchen') return null;
+    const head = cat.mesh.position.clone().setFromMatrixPosition(cat.coat.bones.world[cat.coat.bones.at.head]).applyMatrix4(cat.mesh.matrixWorld).project(camera);
+    const box = document.querySelector('.home-canvas').getBoundingClientRect();
+    window.answered = cat.saying.t;
+    return [((head.x + 1) / 2) * box.width, ((1 - head.y) / 2) * box.height];
+  });
+  if (!cat) { failures.push(`On ${name} the cat of the home page never sat down in the kitchen, so whether she answers a finger was not measured.`); return; }
+  await page.touchscreen.tap(...cat);
+  const answers = await page.evaluate(async () => {
+    const { saying } = window.homeHouse.cat;
+    for (let i = 0; i < 20; i++) { if (saying.t < window.answered && saying.t < 1) return true; await new Promise((done) => requestAnimationFrame(done)); }
+    return false;
+  });
+  if (!answers) failures.push(`On ${name} the cat of the home page does not answer a finger. An iPhone tells of no click where there is no link; see the pointer in assets/js/scene/home/tour.js.`);
 }
 
 // With motion off, by the operating system's setting or by the site's own menu, the house stands still. The default is the control: a house
@@ -9325,7 +9517,13 @@ async function checkHomeWordsRead(baseUrl) {
     await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
     await page.evaluate(() => document.querySelectorAll('.reveal').forEach((el) => el.classList.add('is-visible')));
     const stops = await page.evaluate(() => window.homeHouse.stops().map(({ name }) => name));
-    for (const theme of themes) {
+    const windows = [
+      { where: '', spots: stops.flatMap((stop) => HOUSE_READ_AT.map((share) => [stop, share])), least: 60 },
+      // On a phone the first words stand on the picture and the rooms have their names on it. All other words are under it.
+      { where: ' on a phone', size: { width: 393, height: 664, deviceScaleFactor: 1 }, spots: [['sky', 0], ['house', 0.4]], least: 8 }
+    ];
+    for (const { where, size, spots, least } of windows) for (const theme of themes) {
+      if (size) await page.setViewport(size);
       await page.evaluate((value) => {
         const select = document.querySelector('[data-theme-select]');
         select.value = value;
@@ -9333,7 +9531,7 @@ async function checkHomeWordsRead(baseUrl) {
       }, theme);
       await new Promise((done) => setTimeout(done, 300));
       let read = 0;
-      for (const stop of stops) for (const share of HOUSE_READ_AT) {
+      for (const [stop, share] of spots) {
         const lines = await page.evaluate(linesOfStop, stop, share);
         if (lines.length === 0) continue;
         // One painting of the house for both pictures.
@@ -9348,10 +9546,10 @@ async function checkHomeWordsRead(baseUrl) {
           if (ratios[i] === null) return;
           read++;
           const need = large ? 3 : 4.5;
-          if (ratios[i] < need) failures.push(`In the ${theme} theme, "${text}" on the home page's stop "${stop}" reads at ${ratios[i].toFixed(2)}:1 where the house behind it is worst; it needs ${need}:1. How dark the page is behind the words is .home-shade in assets/css/home-house.css and shade in assets/js/scene/home/plan.js.`);
+          if (ratios[i] < need) failures.push(`In the ${theme} theme, "${text}" on the home page's stop "${stop}"${where} reads at ${ratios[i].toFixed(2)}:1 where the house behind it is worst; it needs ${need}:1. How dark the page is behind the words is .home-shade in assets/css/home-house.css and shade in assets/js/scene/home/plan.js.`);
         });
       }
-      if (read < 60) failures.push(`The check that the words on the home page can be read found only ${read} lines in the ${theme} theme, so it cannot vouch for that theme.`);
+      if (read < least) failures.push(`The check that the words on the home page can be read found only ${read} lines in the ${theme} theme${where}, so it cannot vouch for that theme.`);
     }
   } finally {
     await browser.close();
@@ -9614,11 +9812,12 @@ const CHECKS = [
       { breaks: 'the page glides to a room and the camera with it', file: 'assets/css/home-house.css', find: 'html:has(body.home) { scroll-behavior: auto; }', replace: '', says: 'other rooms on the way' },
       { breaks: 'the hall cannot be opened from the picture of the house', file: 'index.html', find: '<a data-room="hall" href="#hall"><span>Guest book</span></a>', replace: '', says: 'has 6 rooms to open' }
     ] },
-  { run: checkHomeWithoutHouse, served: true, guarantees: "In a narrow or a tall window, without a script, without WebGL, without a graphics card, on one that is too slow or when its files do not arrive, the home page shows every word, fits the window and fetches none of the house it does not draw.",
+  { run: checkHomeWithoutHouse, served: true, guarantees: "In a window with no room for it, without a script, without WebGL, without a graphics card, on one that is too slow, on a phone that saves data or when its files do not arrive, the home page shows every word, fits the window and fetches none of the house it does not draw.",
     fault: [
-      { breaks: 'every window is laid out around the house', file: 'index.html', find: 'media="(min-width: 901px) and (min-aspect-ratio: 1/1) and (scripting: enabled)"', replace: 'media="all"', says: 'is laid out around a house that is not there' },
+      { breaks: 'every window is laid out around the house', file: 'index.html', find: 'media="(min-width: 901px) and (min-aspect-ratio: 1/1) and (scripting: enabled), (max-aspect-ratio: 999/1000) and (scripting: enabled)"', replace: 'media="all"', says: 'is laid out around a house that is not there' },
       { breaks: 'a program that draws in place of a graphics card is not told by its name', file: 'assets/js/scene/home.js', find: '/swiftshader|llvmpipe|softpipe|software|basic render/i', replace: '/nothing is called that/', says: 'without a graphics card is laid out around a house' },
-      { breaks: 'whoever reads half way down is sent somewhere else when the house is given up', file: 'assets/js/scene/home.js', find: 'if (reading) reading.scrollIntoView({ behavior: "instant" });', replace: '', says: 'those words when it gives the house up' }
+      { breaks: "the cat's last step draws on a page that has given the house up", file: 'assets/js/scene/home/tour.js', find: 'if (!resting) draw(performance.now());', replace: 'draw(performance.now());', says: 'first "My CV"' },
+      { breaks: 'whoever reads half way down is sent somewhere else when the house is given up', file: 'assets/js/scene/home.js', find: 'laid = layout(); stop?.scrollIntoView({ behavior: "instant" });', replace: 'laid = layout();', says: 'those words when it gives the house up' }
     ] },
   { run: checkCassieWays, guarantees: "The cat on the home page gets from every seat to every other one, and wherever a visitor can see her she goes at a cat's speed and is never suddenly somewhere else.",
     fault: [
@@ -9636,10 +9835,22 @@ const CHECKS = [
     ] },
   { run: checkSharePicture, served: true, guarantees: "The picture that goes with a shared link is as large as the page says, and the square a chat shows of it cuts through nothing.",
     fault: { breaks: 'the picture is one with something at the edge of its square', file: 'index.html', find: '/assets/images/optimized/share-home.jpg', replace: '/assets/images/optimized/home-house.webp', says: 'edge of the square a chat shows' } },
+  { run: checkHomeOnPhone, served: true, guarantees: "On a phone and on a tablet held upright every word of the home page can be read under the picture, the camera is where the words are, a finger does what a mouse does, and no part of the house asks for more than every phone has.",
+    fault: [
+      { breaks: 'the words rest behind the picture', file: 'assets/css/home-house.css', find: '--under: calc(var(--picture) + 20px);', replace: '--under: calc(var(--picture) - 60px);', says: 'behind the picture' },
+      { breaks: 'the picture leaves no room for the words', file: 'assets/css/home-house.css', find: 'clamp(46svh, calc(100svh - 230px), 72svh)', replace: '80svh', says: "under the window's lower edge" },
+      { breaks: 'the first words go over his face', file: 'assets/css/home-house.css', find: 'opacity: var(--door, 1);', replace: '', says: 'where they go over his face' },
+      { breaks: 'names of rooms hang out of the window', file: 'assets/js/scene/home/tour.js', find: 'begins = clamp(from + (part - wide) / 2, 0, vw - wide);', replace: 'begins = (x0 - left) * across;', says: "off at the window's edge" },
+      { breaks: 'only a click counts', file: 'assets/js/scene/home/tour.js', find: '< 12) poke(e); lifted(); });', replace: '< 12) lifted(); });', says: 'does not answer a finger' },
+      { breaks: 'her body asks for more numbers than a phone has room for', file: 'assets/js/scene/home/coat.js', find: 'uniform vec4 uTo[BONES * 3];', replace: 'uniform vec4 uTo[BONES * 3]; uniform vec4 uMore[60];', also: [{ file: 'assets/js/scene/home/coat.js', find: 'r0 = r1 = r2 = vec4(0.0);', replace: 'r0 = r1 = r2 = uMore[b.x % 60] * 0.0;' }], says: 'a phone need not have more than 256' }
+    ] },
   { run: checkHomeMotionOff, served: true, guarantees: "The home page's house moves by default and stands still under OS reduced motion or Motion Off.",
     fault: { breaks: 'the house does not hear the Motion menu', file: 'assets/js/scene/home/tour.js', find: 'document.body.dataset.motion !== "off"', replace: 'true', says: 'keeps moving' } },
-  { run: checkHomeWordsRead, served: true, guarantees: "In every theme, every line of the home page's words meets WCAG AA contrast against the house behind it, as each stop is reached and as it is left.",
-    fault: { breaks: 'nothing darkens the page behind the words on the left', file: 'assets/css/home-house.css', find: '.home-shade::before { opacity: calc(var(--left, 0) * var(--thick, 1));', replace: '.home-shade::before { opacity: 0;', says: 'where the house behind it is worst' } },
+  { run: checkHomeWordsRead, served: true, guarantees: "In every theme, every line of the home page's words meets WCAG AA contrast against the house behind it, as each stop is reached and as it is left, and on a phone's first screen.",
+    fault: [
+      { breaks: 'nothing darkens the page behind the words on the left', file: 'assets/css/home-house.css', find: '.home-shade::before { opacity: calc(var(--left, 0) * var(--thick, 1));', replace: '.home-shade::before { opacity: 0;', says: 'where the house behind it is worst' },
+      { breaks: "nothing darkens the picture's foot on a phone", file: 'assets/css/home-house.css', find: '.home-shade::before { opacity: 1; background: linear-gradient(0deg,', replace: '.home-shade::before { opacity: 0; background: linear-gradient(0deg,', says: 'on a phone reads at' }
+    ] },
   { run: checkThemeContrast, served: true, guarantees: "In every theme, text on the four main pages meets WCAG AA contrast against the pixels actually behind it.",
     fault: { breaks: 'Light mode writes its paragraphs in pale grey', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="light"] {', replace: 'body[data-theme="light"] main p { color: #cccccc !important; }\nbody[data-theme="light"] {', says: 'In the light theme, ' } },
   { run: checkKeyboardAndAssistive, served: true, guarantees: "Visitors get a visible focus ring in every theme, spoken labels, reduced motion without script, and comment errors saying what to do.",

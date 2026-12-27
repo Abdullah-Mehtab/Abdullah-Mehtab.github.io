@@ -5,15 +5,16 @@ import { clamp } from "./way.js";
 const TAKES = ["meow-1.mp3", "meow-2.mp3", "meow-3.mp3"];
 const LOUD = 0.65, SOFT = 0.42;         // the files are at -20 LUFS (meow/make.py); this brings a meow to about -24, as loud as somebody talking on television, and the purr to about -28
 const ROUND = [0.1, 6.8689];            // from where to where the purr goes round and round, in seconds; there is a little more of the same before and after it, so it may lie a hair later in one browser than in another
-const SIGNS = ["pointerdown", "keydown"];
+// A mouse or a key counts when it goes down, a finger when it is lifted.
+const SIGNS = ["pointerdown", "pointerup", "touchend", "click", "keydown"];
 
 export async function findVoice(folder) {
   const reader = new OfflineAudioContext(1, 1, 44100), load = async (name) => { const answer = await fetch(folder + name); if (!answer.ok) throw new Error(`${name}: ${answer.status}`); return reader.decodeAudioData(await answer.arrayBuffer()); }, takes = await Promise.all(TAKES.map(load));
   let speaker = null, hush = 0, turn = 0, asked = false, throat = null, purring = null;
   // The loudspeaker is open only around a meow: a page that holds it open keeps the whole computer from going to sleep.
-  const open = () => { speaker.resume(); clearTimeout(hush); hush = setTimeout(() => { if (!purring) speaker.suspend(); }, 3000); };
-  // Asked for any earlier, a loudspeaker brings nothing but a warning in the console.
-  const allowed = () => { if (navigator.userActivation?.hasBeenActive === false) return; for (const sign of SIGNS) window.removeEventListener(sign, allowed); speaker = new AudioContext(); open(); };
+  const open = () => { const opened = speaker.resume(); clearTimeout(hush); hush = setTimeout(() => { if (!purring) speaker.suspend(); }, 3000); return opened; };
+  // Asked for any earlier, a loudspeaker brings nothing but a warning in the console. It is asked again with every sign until it is open once, because browsers do not agree on which of them counts.
+  const allowed = () => { if (navigator.userActivation?.hasBeenActive === false) return; speaker ??= new AudioContext(); open().then(() => { for (const sign of SIGNS) window.removeEventListener(sign, allowed); }); };
   for (const sign of SIGNS) window.addEventListener(sign, allowed); if (navigator.userActivation?.hasBeenActive) allowed();
   return {
     // She is about to say something: a loudspeaker takes a moment to open.

@@ -41,3 +41,19 @@ export const STOPS = {
   hall: room(HALL, { ...ARRIVING, near: { x: 0.02, y: 1.42, w: 2.7, h: 1.9, z: -1.4 }, wide: 1.4 }, "right", [0.85, 1]),
   street: { x: 4.75, w: 37.3, h: 15, ground: 0.155, words: "right", lamps: all(1) }
 };
+
+// The same stops in a window taller than it is wide, a phone held upright: the picture is its upper part and the words lie under it, so nothing stands beside it and less of the house fits across. Along the house the camera goes from its
+// right half to its left, where the first room is.
+const upright = (number, view, near) => { const [x, y] = PLACE[number], put = (v) => ({ ...v, x: x + v.x, y: y + v.y }); return { ...put({ ...ARRIVING, w: 5, ...view }), near: put(near) }; };
+export const UPRIGHT = {
+  sky: { x: 0, y: 12.35, w: 7.4, h: 10.2 },
+  house: { x: 6.8, w: 14.6, h: 11.6, ground: 0.17, near: { x: -6.8, w: 14.6, h: 11.6, ground: 0.17, z: 0 } },
+  study: upright(STUDY, {}, { x: 0.5, y: 1.30, w: 3.2, h: 2.3, z: -2.4 }),
+  bedroom: upright(BEDROOM, {}, { x: -0.92, y: 1.28, w: 2.1, h: 1.62, z: -3.1 }),
+  stairs: { x: 0, y: 3.25, w: 6.6, h: 6.1, near: { x: 0.25, y: 2.35, w: 4.0, h: 2.9, z: -5 } },
+  workshop: upright(WORKSHOP, {}, { x: -0.6, y: 1.0, w: 3.2, h: 2.5, z: -3.2 }),
+  kitchen: upright(KITCHEN, {}, { x: 1.12, y: 0.86, w: 2.7, h: 2.3, z: -1.6 }),
+  garage: upright(GARAGE, {}, { x: 0.1, y: 1.05, w: 3.9, h: 2.4, z: 0.4 }),
+  hall: upright(HALL, {}, { x: -0.1, y: 1.42, w: 2.7, h: 1.9, z: -1.4 }),
+  street: { x: 13.6, w: 17.4, h: 11, ground: 0.2 }
+};

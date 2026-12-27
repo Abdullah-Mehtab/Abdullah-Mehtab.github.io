@@ -1,5 +1,5 @@
 // ABOUTME: The camera's way through the house as plain sums. Nothing here draws or touches the page, so it can be checked by itself.
-import { EDGE, FOV, FRONTS, PLACE, STOPS, TOP, WORKSHOP, YARD } from "./plan.js";
+import { EDGE, FOV, FRONTS, PLACE, STOPS, TOP, UPRIGHT, WORKSHOP, YARD } from "./plan.js";
 
 export const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 export const mix = (a, b, t) => a + (b - a) * t;
@@ -12,21 +12,22 @@ const [HEADER, FOOT] = [64, 24];
 // How far the road reaches towards the visitor from the front of the house, in metres.
 const ROAD = 17.6;
 
-// Where the camera has to stand so that w by h metres round (x, y), z deep, fit into the part of the window that the words leave free.
-function fit(view, words, share, vw, vh) {
-  const usable = (vh - HEADER - FOOT) / vh, high = Math.max(view.h / usable, view.w / (share * (vw / vh))), sy = (HEADER - FOOT) / 2 / vh;
+// Where the camera has to stand so that w by h metres round (x, y), z deep, fit into the part of the window that the words leave free. cut: how much of the picture's foot they take as well, in dots of the window.
+function fit(view, words, share, vw, vh, cut = 0) {
+  const foot = FOOT + cut, usable = (vh - HEADER - foot) / vh, high = Math.max(view.h / usable, view.w / (share * (vw / vh))), sy = (HEADER - foot) / 2 / vh;
   // Where the words stand in the sky the house does not hang in the middle: its ground lies as far up the window as asked, whatever shape that has,
   // but in a nearly square one never so far that the window shows what is before the road.
   const y = view.ground === undefined ? view.y : high * (0.5 - sy - Math.min(view.ground, (ROAD * 2 * TAN * (0.5 - sy)) / high)), eye = view.eye ?? y;
   return { x: view.x, y: eye, z: view.z + high / (2 * TAN), plane: view.z, sx: ((words === "left" ? 1 : -1) * (1 - share)) / 2, sy: sy + (y - eye) / high };
 }
 
-// The page's sections as stops: from which scroll to which the camera stays with each (its words are pinned there), and its two views.
-export function layOut(sections, vw, vh) {
-  return sections.map(({ name, top, height, share }) => {
-    const plan = STOPS[name]; if (!plan) throw new Error(`the page has a stop that the house does not: ${name}`);
-    const wide = fit({ z: 0, ...plan }, plan.words, share, vw, vh);
-    return { name, plan, from: top, to: top + Math.max(0, height - vh), wide, near: plan.near ? fit(plan.near, plan.words, share, vw, vh) : wide };
+// The page's sections as stops: from which scroll to which the camera stays with each, and its two views. Beside the picture the words are pinned from the section's top on until its foot comes in. upright: the words lie under the picture, which
+// is all there is of vw by vh then; from where to where they are there, and how much of its foot they take (cut), the page says itself.
+export function layOut(sections, vw, vh, upright = false) {
+  return sections.map(({ name, top, height, share, from = top, to = top + Math.max(0, height - vh), cut = 0 }) => {
+    if (!STOPS[name]) throw new Error(`the page has a stop that the house does not: ${name}`);
+    const plan = upright ? { ...STOPS[name], ...UPRIGHT[name] } : STOPS[name], free = upright ? 1 : share, wide = fit({ z: 0, ...plan }, plan.words, free, vw, vh, cut);
+    return { name, plan, from, to, cut, wide, near: plan.near ? fit(plan.near, plan.words, free, vw, vh, cut) : wide };
   });
 }
 

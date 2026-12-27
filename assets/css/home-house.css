@@ -1,5 +1,5 @@
 /* ABOUTME: The home page with its house, which assets/js/scene/home/ draws: every stop is a section whose words stay put while the camera looks. */
-/* ABOUTME: index.html applies this only where a house has room beside the words and there is a script to run it; assets/js/scene/home.js switches it off where the house cannot be drawn. */
+/* ABOUTME: index.html applies this only where a house has room beside the words or, in an upright window, over them, and there is a script to run it; assets/js/scene/home.js switches it off where the house cannot be drawn. */
 /* A link to a room, and the browser's way back, take the page there at once and the camera flies after it (tour.js). Gliding, the page would take it past every room in between. */
 html:has(body.home) { scroll-behavior: auto; }
 body.home main { z-index: 2; }
@@ -16,7 +16,7 @@ body.home .site-header, body.home .site-header.is-scrolled { z-index: 30; border
 body.home .site-header .nav-links a { color: var(--muted); }
 body.home .site-header .nav-links a:hover, body.home .site-header .nav-links a.active { color: var(--text); background: rgba(var(--veil-rgb), 0.08); }
 body.home .site-header .nav-links a[href="play/"] { color: var(--muted); }
-body.home .style-toggle { border-color: var(--line); color: var(--text); background: rgba(var(--veil-rgb), 0.06); }
+body.home :is(.style-toggle, .nav-toggle) { border-color: var(--line); color: var(--text); background: rgba(var(--veil-rgb), 0.06); font-family: inherit; }
 
 .home-shade { display: block; position: fixed; inset: 0; z-index: 1; pointer-events: none; --dusk: var(--bg-deep); }
 .home-shade::before, .home-shade::after { content: ""; position: absolute; inset: 0; }
@@ -76,3 +76,55 @@ body[data-theme="paper"].home .home-words :is(h1, h2, h3, p) { translate: none !
 body.home .loop-wrapper, body.home .site-footer { position: relative; z-index: 2; }
 body.home .loop-wrapper, body.home .site-footer { background: var(--bg-deep); }
 body[data-theme="light"].home :is(.loop-wrapper, .site-footer), body[data-theme="paper"].home :is(.loop-wrapper, .site-footer) { background: var(--bg); }
+
+/* ---- a window taller than it is wide: a phone held upright ---- */
+/* The picture is the upper part of the window. The words come up from below, stay under it for a while and go away behind its lower edge. Heights are in svh, the window as it is with the browser's own bars, so nothing jumps when those come and go. */
+@media (max-aspect-ratio: 999/1000) {
+  /* The words need 230px. --under: where words stand that have arrived; a link to a stop lands there, and tour.js reads the camera's stops from that. */
+  body.home { --picture: clamp(46svh, calc(100svh - 230px), 72svh); --under: calc(var(--picture) + 20px); --dusk: var(--bg-deep); touch-action: pan-y pinch-zoom; }
+  body[data-theme="light"].home, body[data-theme="paper"].home { --dusk: var(--bg); }
+  .home-canvas { --layout: upright; bottom: auto; height: var(--picture); z-index: 3; clip-path: inset(0 0 var(--lid, 0px) 0); }
+  /* The picture ends in the page's own colour, and a little further down so do the words that go away under it. */
+  .home-shade { bottom: auto; height: var(--picture); z-index: 3; transform: translateY(calc(var(--lid, 0px) * -1)); }
+  .home-shade::before { opacity: 1; background: linear-gradient(0deg, var(--dusk) 0, color-mix(in srgb, var(--dusk) 62%, transparent) 34px, transparent 104px); }
+  .home-shade::after { inset: 100% 0 auto; height: 20px; opacity: 1; background: linear-gradient(180deg, var(--dusk), transparent); }
+  body.home main { z-index: auto; background: var(--dusk); }
+
+  /* A stop is as long as its words, the time they stay, and the way to the next one. */
+  .home-stop { min-height: 0; padding-bottom: 38svh; scroll-margin-top: calc(var(--under) - var(--cut, 0px) - 82px); }
+  .home-stop .home-pin { display: block; position: static; min-height: 0; padding: 0 22px; }
+  .home-stop .home-pin::after { content: ""; display: block; height: 58svh; }
+  .home-map .home-pin::after { height: 92svh; }
+  .home-stop .home-words { position: sticky; top: var(--under); width: auto; max-width: 40rem; }
+  /* What is longer than the room under the picture goes by at the finger's own pace, and takes a piece of the picture's foot as well (--cut). */
+  .home-stairs { --cut: clamp(0px, calc(var(--picture) - 290px), 84px); }
+  .home-hall { --cut: clamp(0px, calc(var(--picture) - 270px), 104px); }
+  :is(.home-stairs, .home-hall) .home-words { position: static; }
+  :is(.home-stairs, .home-hall) .home-pin::after { display: none; }
+  .home-street { padding-bottom: 14svh; }
+  /* There are more words on the first screen. They stand over the dark foot of the picture and are gone before they get to the face: tour.js says how much of them is left. */
+  .home-door .home-pin { display: flex; align-items: flex-end; min-height: 100svh; padding-bottom: 16px; }
+  .home-door .home-pin::after { display: none; }
+  .home-door .home-words { position: relative; top: 0; z-index: 4; opacity: var(--door, 1); pointer-events: var(--door-taps, auto); }
+  .home-live .home-door .home-words { transition: none; }
+
+  /* On a phone the first of each pair counts, on a tablet the letters grow with the window. */
+  .home h1 { font-size: min(10.6vw, 4.6rem); letter-spacing: -0.03em; }
+  .home-stop .home-line { margin: 0 0 0.45em; font-size: clamp(1.5rem, 3.6vw, 2.1rem); }
+  .home-door .home-line { font-size: clamp(1.2rem, 3vw, 1.75rem); }
+  .home-stop .home-facts { max-width: none; margin-bottom: 1em; font-size: clamp(1rem, 2.3vw, 1.3rem); line-height: 1.42; }
+  .home-door .home-facts { font-size: clamp(0.95rem, 2.1vw, 1.2rem); }
+  .home-doors { flex-wrap: nowrap; gap: 8px; margin-bottom: 0.9em; }
+  .home-doors .button { flex: 1 1 auto; padding-inline: 6px; font-size: clamp(0.78rem, 3.6vw, 0.95rem); white-space: nowrap; }
+  .home-hint { font-size: 0.92rem; }
+  #kitchen .home-line { margin-right: 0; }
+  .home-stairs .home-marks { font-size: clamp(0.86rem, 2vw, 1.05rem); }
+  .home-stairs .home-marks li { grid-template-columns: 9.9em 1fr; gap: 0.6em; padding: 5px 0; }
+  .home-marks time { white-space: nowrap; }
+  .home .comment-list { max-height: none; overflow: visible; }
+
+  /* The rooms as links lie over the picture, wherever the page has got to. */
+  .home-rooms { position: fixed; z-index: 4; }
+  .home-rooms span { padding: 3px 7px 4px; font-size: clamp(0.66rem, 3vw, 1rem); }
+  body.home .loop-wrapper, body.home .site-footer { z-index: 5; }
+}
