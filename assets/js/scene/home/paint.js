@@ -1,11 +1,14 @@
 // ABOUTME: What is written and drawn on things in the house: the plan with the way in, the letter, posters, screens, the endless list, the guest book.
 // ABOUTME: Whatever is also on a page is read from that page, so changing the page changes the house.
 import * as THREE from "../../../vendor/three/three.module.min.js";
+import { breather } from "./warm.js";
 
 const HAND = '"Gloria Hallelujah", "Segoe Print", cursive';
 const MONO = '"IBM Plex Mono", Consolas, monospace';
 const SANS = 'Archivo, "Segoe UI", sans-serif';
 const [INK, PAPER, RED, BLUE, TEAL] = ["#22262d", "#efe8d8", "#b8392c", "#2f5486", "#3f7d82"];
+// Drawn by the processor. On the graphics card each time one of these small pictures changes it would be copied there and back, which cost ten times as much as drawing the whole house (measured 2026-12-27).
+const ON_PAPER = { willReadFrequently: true };
 const text = (pen, words, x, y, font, colour = INK, align = "left") => { pen.font = font; pen.fillStyle = colour; pen.textAlign = align; pen.fillText(words, x, y); };
 const line = (pen, points, colour, wide, dash = []) => { pen.strokeStyle = colour; pen.lineWidth = wide; pen.setLineDash(dash); pen.lineJoin = pen.lineCap = "round"; pen.beginPath(); points.forEach(([x, y], i) => (i ? pen.lineTo(x, y) : pen.moveTo(x, y))); pen.stroke(); pen.setLineDash([]); };
 const fill = (pen, colour, w, h) => { pen.fillStyle = colour; pen.fillRect(0, 0, w, h); };
@@ -98,12 +101,14 @@ function certificate(pen, w, h, title) {
 // prompt, { typed } or { out }. typed: what stands at the prompt.
 const START = ["Memory test: 262144K OK", "Primary disk: found", "", "Starting ..."];
 const [GLASS, LINE, WIDEST] = ["#0b1420", 38, 30];
-function run(pen, pieces, x, y, font) { for (const [words, colour] of pieces) { text(pen, words, x, y, font, colour); x += pen.measureText(words).width; } return x; }
+// The K in a ring between a user and a machine in Kali's prompt. It is drawn, because no font of the page has it and the browser would search all of the system's for it: a sixth of a second of standstill on a slow machine.
+const RING = "\u327f"; function ring(pen, x, y, colour) { pen.strokeStyle = colour; pen.lineWidth = 2; pen.beginPath(); pen.arc(x + 13, y - 9, 10.5, 0, 7); pen.stroke(); text(pen, "K", x + 13, y - 3.2, `700 16px ${SANS}`, colour, "center"); return 26; }
+function run(pen, pieces, x, y, font) { for (const [words, colour] of pieces) for (const part of words.split(RING).flatMap((w, i) => (i ? [RING, w] : [w]))) if (part === RING) x += ring(pen, x, y, colour); else { text(pen, part, x, y, font, colour); x += pen.measureText(part).width; } return x; }
 function oldScreen(pen, w, h, { on = 0, said = [], typed = "", blink = true }) {
   fill(pen, on > 0 ? GLASS : "#0a0d11", w, h); if (on <= 0) return; const mono = `600 27px ${MONO}`; pen.textBaseline = "alphabetic";
   if (on < 0.55) START.slice(0, 1 + Math.floor((on / 0.55) * START.length)).forEach((row, i) => text(pen, row, 24, 54 + i * LINE, mono, "#c9d6e2"));
   else {
-    const [green, blue, white] = ["#4fbf9f", "#6fa4ff", "#eef3f8"], ask = (words) => { const rows = []; let left = words; do { rows.push(left.slice(0, WIDEST - 4)); left = left.slice(WIDEST - 4); } while (left); return [[["┌──(", green], ["kali㉿kali", blue], [")-[", green], ["~", white], ["]", green]], ...rows.map((row, i) => [[i ? "    " : "└─", green], [i ? "" : "$ ", blue], [row, white]])]; };
+    const [green, blue, white] = ["#4fbf9f", "#6fa4ff", "#eef3f8"], ask = (words) => { const rows = []; let left = words; do { rows.push(left.slice(0, WIDEST - 4)); left = left.slice(WIDEST - 4); } while (left); return [[["┌──(", green], [`kali${RING}kali`, blue], [")-[", green], ["~", white], ["]", green]], ...rows.map((row, i) => [[i ? "    " : "└─", green], [i ? "" : "$ ", blue], [row, white]])]; };
     const rows = [...said.flatMap((l) => (l.typed === undefined ? (l.out.match(new RegExp(`.{1,${WIDEST - 1}}(?= |$)|.{1,${WIDEST - 1}}`, "g")) || [""]).map((row) => [[row.trimStart(), "#c9d6e2"]]) : ask(l.typed))), ...ask(typed)].slice(-9); let end = 0; rows.forEach((row, i) => { end = run(pen, row, 24, 54 + i * LINE, mono); });
     if (blink) { pen.fillStyle = white; pen.fillRect(end + 3, 32 + (rows.length - 1) * LINE, 15, 27); }
   }
@@ -117,10 +122,12 @@ export async function readList() {
   const open = items.filter((i) => !i.done), done = items.filter((i) => i.done), mixed = []; while (open.length || done.length) { mixed.push(...open.splice(0, 3)); if (done.length) mixed.push(done.shift()); }
   return mixed;
 }
-export function paintList(items, long, wide = 0.5) {
-  const w = 352, h = Math.round((w * long) / wide); const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; const pen = canvas.getContext("2d");
+export async function paintList(items, long, wide = 0.5) {
+  const breathe = breather();
+  const w = 352, h = Math.round((w * long) / wide); const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; const pen = canvas.getContext("2d", ON_PAPER);
   fill(pen, "#f2ecdd", w, h); text(pen, "Never-Ending", w / 2, 58, `38px ${HAND}`, RED, "center"); text(pen, "List", w / 2, 102, `38px ${HAND}`, RED, "center");
-  pen.font = `22px ${HAND}`; let y = 156; for (let n = 0; y < h - 30; n++) {
+  let y = 156; for (let n = 0; y < h - 30; n++) {
+    await breathe(); pen.font = `22px ${HAND}`;
     const item = items[n % items.length], rows = []; let row = ""; for (const word of item.words.split(" ")) { if (pen.measureText(row + word).width > w - 82 && row) { rows.push(row.trim()); row = ""; } row += word + " "; } rows.push(row.trim());
     pen.strokeStyle = INK; pen.lineWidth = 2; pen.strokeRect(22, y - 17, 17, 17); if (item.done) line(pen, [[24, y - 9], [31, y - 2], [44, y - 24]], RED, 3.4);
     for (const r of rows) { text(pen, r, 54, y, `22px ${HAND}`, item.done ? "#8b8577" : INK); if (item.done) line(pen, [[52, y - 7], [58 + pen.measureText(r).width, y - 9]], "#8b8577", 2.4); y += 30; } y += 13;
@@ -128,14 +135,14 @@ export function paintList(items, long, wide = 0.5) {
   return canvas;
 }
 
-export function pictures(parts, renderer) {
-  const made = {}; const finest = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+export async function pictures(parts, renderer) {
+  const made = {}, breathe = breather(); const finest = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const hang = (mesh, canvas) => { const map = new THREE.CanvasTexture(canvas); Object.assign(map, { colorSpace: THREE.SRGBColorSpace, anisotropy: finest, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); mesh.material.uniforms.uPicture.value = map; return map; };
   const shared = {};
   for (const mesh of Object.values(parts)) {
     const name = mesh.userData.paint; if (!name || !PICTURES[name]) continue;
-    if (shared[name]) { mesh.material.uniforms.uPicture.value = shared[name].map; continue; }
-    const [w, h, draw] = PICTURES[name]; const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; const pen = canvas.getContext("2d"); draw(pen, w, h, {});
+    if (shared[name]) { mesh.material.uniforms.uPicture.value = shared[name].map; continue; } await breathe();
+    const [w, h, draw] = PICTURES[name]; const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; const pen = canvas.getContext("2d", ON_PAPER); draw(pen, w, h, {});
     const map = hang(mesh, canvas); shared[name] = made[name] = { map, again(state) { pen.setTransform(1, 0, 0, 1, 0, 0); draw(pen, w, h, state); map.needsUpdate = true; } };
   }
   return { ...made, hang };

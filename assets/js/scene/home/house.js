@@ -4,6 +4,7 @@ import * as THREE from "../../../vendor/three/three.module.min.js";
 import { PATTERNS, SKY, SURFACE, UNDER_CASSIE } from "./shading.js";
 import { ALONG, BETWEEN, EDGE, FACE, GARAGE, KITCHEN, PLACE, ROOMS, STREET, WORKSHOP } from "./plan.js";
 import { leavesOf } from "./leaves.js";
+import { breather, nextFrame } from "./warm.js";
 
 const VERTEX = /* glsl */`
 attribute vec2 aLight; attribute vec2 aPicture; attribute vec4 aWhat; attribute vec4 aFacing;
@@ -103,26 +104,42 @@ export async function unpacked(url) {
 // Decoded away from the page's own thread: the picture of the light is 16 million dots.
 const picture = async (url) => createImageBitmap(await (await fetched(url)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
 
+// The light of the whole house, one picture. It goes to the graphics card in strips, one a frame, because in one piece it holds the page up for a tenth of a second on a slow machine; after that the memory it took here is given back.
+// A graphics card that was taken away for a moment, as when a laptop wakes up, gets it again.
+const STRIP = 512;
+async function sheetOfLight(url, renderer) {
+  const light = new THREE.ExternalTexture();
+  async function send() {
+    const sheet = await picture(url), gl = renderer.getContext(), { width, height } = sheet, made = gl.createTexture(), kind = gl.TEXTURE_2D, soft = gl.getExtension("EXT_texture_filter_anisotropic"), bind = () => renderer.state.bindTexture(kind, made); if (Math.max(width, height) > renderer.capabilities.maxTextureSize) throw new Error("the picture of the light is too large for this graphics card");
+    bind(); gl.texStorage2D(kind, Math.floor(Math.log2(Math.max(width, height))) + 1, gl.R8, width, height); for (const [name, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(kind, name, value); if (soft) gl.texParameterf(kind, soft.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, renderer.capabilities.getMaxAnisotropy()));
+    for (let y = 0; y < height; y += STRIP) {
+      await nextFrame(); bind(); for (const [name, value] of [[gl.UNPACK_FLIP_Y_WEBGL, false], [gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false], [gl.UNPACK_ALIGNMENT, 1], [gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE], [gl.UNPACK_SKIP_ROWS, y]]) gl.pixelStorei(name, value);
+      gl.texSubImage2D(kind, 0, 0, y, width, Math.min(STRIP, height - y), gl.RED, gl.UNSIGNED_BYTE, sheet); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    }
+    await nextFrame(); bind(); gl.generateMipmap(kind); sheet.close(); light.sourceTexture = made;
+  }
+  renderer.domElement.addEventListener("webglcontextrestored", () => { light.sourceTexture = null; send().catch((problem) => { console.error("The light of the house could not be loaded again:", problem); }); });
+  await send(); return light;
+}
+
 // Undoes pack.py. A column holds the steps from one corner to the next, low bytes and high bytes apart; a triangle's corner says how far back it was first used.
-export function unpack(blob, corners, triangles) {
+export async function unpack(blob, corners, triangles, breathe = async () => {}) {
   const bytes = new Uint8Array(blob), n = corners; let at = 0;
-  const wide = (size) => { const list = new Uint16Array(n * size); for (let k = 0; k < size; k += 1) { let v = 0; for (let i = 0; i < n; i += 1) { v = (v + bytes[at + i] + (bytes[at + n + i] << 8)) & 65535; list[i * size + k] = v; } at += 2 * n; } return list; };
-  const narrow = (Type, columns, size) => { const list = new Type(n * size); for (let k = 0; k < columns; k += 1) { let v = 0; for (let i = 0; i < n; i += 1) { v = (v + bytes[at + i]) & 255; list[i * size + k] = v; } at += n; } return list; };
-  const place = wide(3), light = wide(2), picture_ = wide(2), what = narrow(Uint8Array, 4, 4), facing = narrow(Int8Array, 3, 4), ids = new Uint32Array(triangles * 3), t = ids.length; let high = 0;
-  for (let i = 0; i < t; i += 1) { const back = bytes[at + i] | (bytes[at + t + i] << 8) | (bytes[at + 2 * t + i] << 16); ids[i] = high - back; if (!back) high += 1; }
+  const wide = async (size) => { const list = new Uint16Array(n * size); for (let k = 0; k < size; k += 1) { await breathe(); let v = 0; for (let i = 0; i < n; i += 1) { v = (v + bytes[at + i] + (bytes[at + n + i] << 8)) & 65535; list[i * size + k] = v; } at += 2 * n; } return list; };
+  const narrow = async (Type, columns, size) => { const list = new Type(n * size); for (let k = 0; k < columns; k += 1) { await breathe(); let v = 0; for (let i = 0; i < n; i += 1) { v = (v + bytes[at + i]) & 255; list[i * size + k] = v; } at += n; } return list; };
+  const place = await wide(3), light = await wide(2), picture_ = await wide(2), what = await narrow(Uint8Array, 4, 4), facing = await narrow(Int8Array, 3, 4), ids = new Uint32Array(triangles * 3), t = ids.length; let high = 0;
+  for (let i = 0; i < t; i += 1) { if (!(i & 32767)) await breathe(); const back = bytes[at + i] | (bytes[at + t + i] << 8) | (bytes[at + 2 * t + i] << 16); ids[i] = high - back; if (!back) high += 1; }
   if (at + 3 * t !== bytes.length || high !== n) throw new Error("the house's file does not fit its table");
   return { place, light, picture: picture_, what, facing, ids };
 }
 
 export async function loadHouse(folder, shared, renderer) {
-  const [table, blob, sheet, foliage] = await Promise.all([fetched(`${folder}house.json`).then((r) => r.json()), unpacked(`${folder}house.bin.gz`), picture(`${folder}light.webp`), unpacked(`${folder}house-leaves.bin.gz`)]);
-  const lists = unpack(blob, table.corners, table.triangles), attributes = {
+  const [table, blob, light, foliage] = await Promise.all([fetched(`${folder}house.json`).then((r) => r.json()), unpacked(`${folder}house.bin.gz`), sheetOfLight(`${folder}light.webp`, renderer), unpacked(`${folder}house-leaves.bin.gz`)]);
+  const breathe = breather(), lists = await unpack(blob, table.corners, table.triangles, breathe), attributes = {
     position: new THREE.BufferAttribute(lists.place, 3, true), aLight: new THREE.BufferAttribute(lists.light, 2, true), aPicture: new THREE.BufferAttribute(lists.picture, 2, true),
     aWhat: new THREE.BufferAttribute(lists.what, 4, true), aFacing: new THREE.BufferAttribute(lists.facing, 4, true)
   }, triangles = new THREE.BufferAttribute(lists.ids, 1);
 
-  const light = new THREE.Texture(sheet);
-  Object.assign(light, { format: THREE.RedFormat, type: THREE.UnsignedByteType, flipY: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, anisotropy: Math.min(4, renderer.capabilities.getMaxAnisotropy()), colorSpace: THREE.NoColorSpace, needsUpdate: true });
   const kinds = table.palette.map(([, , kind]) => PATTERNS.indexOf(kind)); if (kinds.includes(-1)) throw new Error("a colour of the house names a pattern that the page does not have");
   Object.assign(shared, { uLight: { value: light }, uMost: { value: new THREE.Vector4(...table.light) }, uSpan: { value: table.span }, uPress: { value: new Float32Array(80) }, uPalette: { value: table.palette.map(([, colour]) => new THREE.Color(colour)) }, uKind: { value: kinds } });
 
@@ -136,6 +153,6 @@ export async function loadHouse(folder, shared, renderer) {
     if (entry.at) { mesh.matrix.fromArray(entry.at); mesh.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale); }
     mesh.userData = { ...entry, home: mesh.position.clone(), rest: mesh.quaternion.clone(), off: false }; parts[entry.name] = mesh;
   }
-  for (const entry of table.parts) (parts[entry.inside] || group).add(parts[entry.name]);
+  for (const entry of table.parts) (parts[entry.inside] || group).add(parts[entry.name]); await breathe();
   return { group, parts, table, attributes, triangles, low, leaves: leavesOf(foliage, table, shared) };
 }

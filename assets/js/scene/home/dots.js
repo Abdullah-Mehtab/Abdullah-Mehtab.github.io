@@ -1,5 +1,6 @@
 // ABOUTME: His face out of dots. They gather when the page opens, lean away from the pointer, and on the scroll they fall and land in the house.
 import * as THREE from "../../../vendor/three/three.module.min.js";
+import { breather } from "./warm.js";
 
 const VERTEX = /* glsl */`
 attribute vec3 aLand; attribute vec4 aSeed; attribute float aTone;
@@ -54,13 +55,15 @@ const spread = (i, k) => (0.5 + i * [0.7548776662466927, 0.5698402909980532, 0.6
 const MIDDLE = 0.531;
 
 // Points on the house's own triangles that the visitor can see, more on what is bigger.
-function landings(house, count) {
+async function landings(house, count) {
+  const breathe = breather();
   const { attributes, triangles, low, table } = house;
   const place = attributes.position.array, facing = attributes.aFacing.array, what = attributes.aWhat.array;
   const still = table.parts.find((p) => p.name === "house"); const list = [], areas = []; let sum = 0;
   const [a, b, c, e, f] = Array.from({ length: 5 }, () => new THREE.Vector3());
   const at = (v, i) => v.set(place[i * 3], place[i * 3 + 1], place[i * 3 + 2]).multiplyScalar(table.span / 65535).add(low);
   for (let t = still.start; t < still.start + still.count; t += 3) {
+    if (!((t / 3) & 2047)) await breathe();
     const [i, j, k] = [triangles.array[t], triangles.array[t + 1], triangles.array[t + 2]]; const room = what[i * 4 + 1];
     if (room === 9 || room === 0 || facing[i * 4 + 2] < -20) continue;
     at(a, i); at(b, j); at(c, k); const area = Math.min(e.subVectors(b, a).cross(f.subVectors(c, a)).length() / 2, 1.2) ** 0.75;
@@ -68,6 +71,7 @@ function landings(house, count) {
   }
   const out = new Float32Array(count * 3);
   for (let n = 0; n < count; n++) {
+    if (!(n & 1023)) await breathe();
     const want = spread(n, 0) * sum; let [lo, hi] = [0, areas.length - 1]; while (lo < hi) { const m = (lo + hi) >> 1; if (areas[m] < want) lo = m + 1; else hi = m; }
     let [u, v] = [spread(n, 1), spread(n, 2)]; if (u + v > 1) [u, v] = [1 - u, 1 - v];
     at(a, triangles.array[list[lo]]); at(b, triangles.array[list[lo] + 1]); at(c, triangles.array[list[lo] + 2]);
@@ -93,5 +97,5 @@ export function faceOfDots(image, { x, y, z, high, deep, eye }, shared) {
   const uniforms = { uFall: { value: 0 }, uGather: { value: 0 }, uTime: shared.uTime, uHighAtOne: { value: 1000 }, uPointer: { value: new THREE.Vector3(99, 99, 0) }, uPush: { value: 0 }, uTurn: { value: new THREE.Vector4(x, y, z + deep * 0.3, 0) }, uDay: { value: 0 }, uCell: { value: cell }, uInk: { value: new THREE.Color() }, uSpark: { value: new THREE.Color() }, uLoud: { value: 1 } };
   const material = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms, transparent: true, depthWrite: false, toneMapped: false });
   const points = new THREE.Points(geometry, material); points.frustumCulled = false; points.renderOrder = 5;
-  return { points, uniforms, count, land(house) { geometry.setAttribute("aLand", new THREE.BufferAttribute(landings(house, count), 3)); } };
+  return { points, uniforms, count, async land(house) { geometry.setAttribute("aLand", new THREE.BufferAttribute(await landings(house, count), 3)); } };
 }

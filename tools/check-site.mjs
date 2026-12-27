@@ -8616,18 +8616,23 @@ async function checkHomeStory() {
 // Then it is opened again part of the way down, where a reload puts a visitor, and once the house stands every frame is held up for a tenth of
 // a second. Where the processor draws, a frame holds up the page's own thread like that. The cat is built in pieces with a frame after each, and
 // while a piece was 8 ms long whatever a frame took, she took 195 frames. In the hall, whose frames are the slow ones, GitHub's machine waited
-// for her for two minutes and gave up (2026-12-27). A computer with a graphics card did not notice, so the frames are counted.
+// for her for two minutes and gave up (2026-12-27). A computer with a graphics card did not notice, so the frames are counted. Since then the
+// coat grows on a thread of its own; that opening has none, because a browser without such threads still builds her on the page's own.
+//
+// A room is picked from the picture of the house, and the camera has to go to that room and to no other on the way: the owner found that a
+// click led to another page (2026-12-27), and the first version of the ride there went past every room in between.
 const HOUSE_SEEN_AT = [0.15, 0.95]; // of the time the camera stays with a stop
-const HOUSE_FRAMES = 90; // at most, for the camera to arrive: it glides after the scroll
+const HOUSE_FRAMES = 150; // at most, for the camera to arrive: it glides after the scroll, and flies for up to two seconds after a jump
 const HOUSE_COLOURS_LEAST = 12; // with 32 steps to a channel, in a picture 144 by 90
 const HOUSE_FRAME_HELD_MS = 100;
 const HOUSE_FRAMES_TO_CAT = 80; // at most, from the house standing to the cat being in it: 29 with a graphics card, 40 on four slow threads, and 123 and 176 with pieces of 8 ms
+const HOUSE_PICKED = ['study', 'garage']; // the rooms that are picked with the mouse: one close to the picture of the house on the page, one far down it
 
 // Given to the page: goes to a place on it, waits for the camera, and says which stop that is and how many colours the picture has.
 async function seeHouse(place, stop, most) {
   window.scrollTo(0, place);
   const house = window.homeHouse;
-  for (let i = 0; i < most && !(i > 2 && house.w?.here.name === stop && !house.w.going); i++) await new Promise((done) => requestAnimationFrame(done));
+  for (let i = 0; i < most && !(i > 2 && house.w?.here.name === stop && !house.w.going && !house.flying); i++) await new Promise((done) => requestAnimationFrame(done));
   const copy = document.createElement('canvas');
   [copy.width, copy.height] = [144, 90];
   const pen = copy.getContext('2d', { willReadFrequently: true });
@@ -8649,9 +8654,32 @@ function readRooms() {
       name: link.textContent.trim(),
       shown: style.visibility === 'visible' && Number(style.opacity) > 0.9 && name.left >= 0 && name.top >= 0 && name.right <= innerWidth && name.bottom <= innerHeight,
       opens: document.elementFromPoint(room.x + room.width / 2, room.y + room.height / 2)?.closest('[data-room]') === link,
+      leads: document.querySelector(`[data-stop="${link.dataset.room}"]`)?.id === link.getAttribute('href').slice(1) && link.getAttribute('href').startsWith('#') ? '' : link.getAttribute('href'),
+      room: link.dataset.room,
+      middle: [room.x + room.width / 2, room.y + room.height / 2],
       at: [name.left, name.top, name.right, name.bottom]
     };
   });
+}
+
+// Given to the page: writes down at which stops the camera is from now on, frame by frame; and waits until it has come to rest at one. Meanwhile the
+// page scrolls the way its own stylesheets say: whyNoHouse has it jump everywhere, which would hide a page that glides past every room.
+function watchCamera() {
+  document.documentElement.style.scrollBehavior = '';
+  window.cameraPast = [];
+  requestAnimationFrame(function look() {
+    window.cameraWatch = requestAnimationFrame(look);
+    const { here, next, going } = window.homeHouse.w;
+    window.cameraPast.push(going > 0.5 ? next.name : here.name);
+  });
+}
+async function whereCamera(goal, most) {
+  const house = window.homeHouse;
+  for (let i = 0; i < most && !(i > 3 && house.w.here.name === goal && !house.w.going && !house.flying); i++) await new Promise((done) => requestAnimationFrame(done));
+  cancelAnimationFrame(window.cameraWatch);
+  document.documentElement.style.scrollBehavior = 'auto';
+  const ends = [window.cameraPast[0], goal];
+  return { here: house.w.here.name, address: `${location.pathname}${location.hash}`, past: [...new Set(window.cameraPast)].filter((name) => !ends.includes(name)) };
 }
 
 async function checkHomeRunsClean(baseUrl) {
@@ -8693,13 +8721,24 @@ async function checkHomeRunsClean(baseUrl) {
     for (const room of rooms) {
       if (!room.shown) failures.push(`On the picture of the whole house on the home page, the name "${room.name}" is not there to be read.`);
       else if (!room.opens) failures.push(`On the picture of the whole house on the home page, a click in the middle of the room "${room.name}" does not open it.`);
+      if (room.leads) failures.push(`On the picture of the whole house on the home page, the room "${room.name}" leads to ${room.leads} and not to that room in the house.`);
     }
     rooms.forEach((one, i) => rooms.slice(i + 1).forEach((other) => {
       if (one.at[0] < other.at[2] && other.at[0] < one.at[2] && one.at[1] < other.at[3] && other.at[1] < one.at[3]) failures.push(`On the picture of the whole house on the home page, the names "${one.name}" and "${other.name}" lie over each other.`);
     }));
+    for (const { name, room, middle } of rooms.filter(({ room, leads }) => HOUSE_PICKED.includes(room) && !leads)) {
+      for (const [how, goal, go] of [[`a click on "${name}"`, room, () => page.mouse.click(...middle)], ["the browser's way back", 'house', () => page.goBack({ waitUntil: 'load', timeout: PAGE_PATIENCE_MS })]]) {
+        await page.evaluate(watchCamera);
+        await go();
+        const went = await page.evaluate(whereCamera, goal, HOUSE_FRAMES);
+        if (went.here !== goal) failures.push(`On the home page ${how} ends at "${went.here}" (${went.address}) and not at "${goal}".`);
+        else if (went.past.length) failures.push(`On the home page ${how} rushes past ${went.past.length} other rooms on the way, first "${went.past[0]}".`);
+      }
+    }
     if (asked.some((path) => path.endsWith('/home-house.webp'))) failures.push('The home page with its house also fetches home-house.webp, the still picture for windows without room for the house, which nobody sees there.');
 
     await page.evaluateOnNewDocument((held) => {
+      delete window.Worker;
       window.addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.scrollBehavior = 'auto';
         window.scrollTo(0, Number(sessionStorage.getItem('opened-at')));
@@ -8721,11 +8760,187 @@ async function checkHomeRunsClean(baseUrl) {
     if (missingThere) failures.push(`The home page opened part of the way down never brought up its house with the cat in it (${missingThere}).`);
     else {
       const frames = await page.evaluate(() => window.framesToCat);
-      if (frames > HOUSE_FRAMES_TO_CAT) failures.push(`On the home page the cat takes ${frames} frames to be built where a frame takes ${HOUSE_FRAME_HELD_MS} ms, ceiling ${HOUSE_FRAMES_TO_CAT}: a slow computer waits minutes for her. See buildCoat in assets/js/scene/home/coat.js.`);
+      if (frames > HOUSE_FRAMES_TO_CAT) failures.push(`On the home page the cat takes ${frames} frames to be built where a frame takes ${HOUSE_FRAME_HELD_MS} ms, ceiling ${HOUSE_FRAMES_TO_CAT}: a slow computer waits minutes for her. See breather in assets/js/scene/home/warm.js.`);
       await look(hall, 0.5, 'opened');
     }
 
     if (errors.length) failures.push(`The home page throws while it runs: ${errors.length} error${errors.length === 1 ? '' : 's'}, first "${errors[0]}".`);
+  } finally {
+    await browser.close();
+  }
+}
+
+// The plain sums of the home page's house (its ways, its camera, its pace), run here without a browser. A planted fault is in them as it is in
+// every file read here, which is why they are not simply imported from the disk.
+async function importHouseSums(name) {
+  const addresses = new Map();
+  const address = async (file) => {
+    if (addresses.has(file)) return addresses.get(file);
+    let code = await readFile(resolve(repoRoot, 'assets/js/scene/home', file), 'utf8');
+    for (const other of new Set([...code.matchAll(/from "\.\/([\w-]+\.js)"/g)].map(([, found]) => found))) code = code.replaceAll(`"./${other}"`, JSON.stringify(await address(other)));
+    addresses.set(file, `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+    return addresses.get(file);
+  };
+  return import(await address(name));
+}
+
+// The cat goes from every seat to every other one, and the page is scrolled down and up at three speeds with her in it: what can be seen of her
+// has to be what a cat does.
+//
+// The owner called her way from room to room janky on 2026-12-27. She ran at up to 15 m/s, stairs included, round corners that turned faster
+// than she did, and took off and landed from one frame to the next. She is quick enough at a third of that because she needs no time where nobody
+// can see her, so this also makes sure that nobody ever sees her do that.
+const CAT_TOP_SPEED = 5; // m/s over the ground, a cat's easy run
+const CAT_FALLS = 9.5; // m/s, down the hole in the roof
+const CAT_TURNS = 700; // degrees a second: 630 when she changes her mind on the run
+const CAT_SLOWEST = 20; // seconds for the longest way in the house, all of it seen: 18.8 from the bedroom to the hall
+const CAT_LATE = 9.5; // seconds after the visitor until she sits where they are: 8.9 on the way down the stairs of the whole house, 2 to 5 in the rooms
+const CAT_SCROLLS = [400, 1400, 6000]; // px a second: an unhurried wheel, a quick one, and somebody racing through
+const CAT_FRAME = 1 / 60;
+const HOUSE_WINDOW = [1440, 900];
+const HOUSE_SHARES = { sky: 0.52, house: 1, stairs: 0.5, street: 1 }; // data-share in index.html, 0.62 for the others
+const HOUSE_TALL = { sky: 1.12, house: 1.9, stairs: 2 }; // heights in home-house.css, in windows, 1.75 for the others
+
+async function checkCassieWays() {
+  const [{ walkway }, { traveller }, way] = [await importHouseSums('walk.js'), await importHouseSums('travel.js'), await importHouseSums('way.js')];
+  const ways = walkway();
+  const names = Object.keys(ways.seats);
+  const found = new Set();
+  const say = (what) => { if (found.size < 8) found.add(what); };
+  const apart = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+  const angle = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
+  const watched = (me) => ({ at: [...me.at], turn: me.turn });
+  const judge = (before, me, where) => {
+    const [fast, high, turns] = [apart(me.at, before.at) / CAT_FRAME, Math.abs(me.at[1] - before.at[1]) / CAT_FRAME, angle(me.turn, before.turn) / CAT_FRAME];
+    if (fast > 40) say(`is somewhere else from one moment to the next, in full sight, ${where}`);
+    else if (fast > CAT_TOP_SPEED) say(`runs at ${fast.toFixed(1)} m/s ${where}, ceiling ${CAT_TOP_SPEED}`);
+    if (high > CAT_FALLS) say(`goes up or down at ${high.toFixed(1)} m/s ${where}, ceiling ${CAT_FALLS}`);
+    if (turns > CAT_TURNS) say(`turns at ${turns.toFixed(0)} degrees a second ${where}, ceiling ${CAT_TURNS}`);
+  };
+
+  for (const from of names) for (const to of names.filter((name) => name !== from)) {
+    const { me, move, settle } = traveller(ways);
+    settle(from);
+    let time = 0;
+    while (time < CAT_SLOWEST && !(me.seat === to && me.seated === 1)) {
+      const before = watched(me);
+      move(CAT_FRAME, to);
+      judge(before, me, `from "${from}" to "${to}"`);
+      time += CAT_FRAME;
+    }
+    const seat = ways.seats[to];
+    if (me.seat !== to || me.seated !== 1) say(`does not get from "${from}" to "${to}" within ${CAT_SLOWEST} s`);
+    else if (Math.hypot(...me.at.map((v, i) => v - seat.p[i])) > 0.001 || angle(me.turn, seat.turn) > 6) say(`does not sit on her seat at "${to}" when she comes from "${from}"`);
+  }
+
+  const [vw, vh] = HOUSE_WINDOW;
+  let top = 0;
+  const stops = way.layOut(names.map((name) => { const one = { name, top, height: (HOUSE_TALL[name] ?? 1.75) * vh, share: HOUSE_SHARES[name] ?? 0.62 }; top += one.height; return one; }), vw, vh);
+  for (const speed of CAT_SCROLLS) {
+    const { me, move, settle } = traveller(ways);
+    settle(names[0]);
+    let [scroll, target] = [0, 0];
+    for (const stop of [...stops.slice(1), ...stops.slice(0, -1).reverse()]) {
+      const goal = stop.from + (stop.to - stop.from) * 0.35;
+      for (let since = 0, time = 0; since <= CAT_LATE && time < 60; time += CAT_FRAME) {
+        target += Math.sign(goal - target) * Math.min(Math.abs(goal - target), speed * CAT_FRAME);
+        scroll += (target - scroll) * (1 - Math.exp(-CAT_FRAME * 9));
+        const w = way.where(stops, scroll);
+        const camera = way.stand(way.lookFrom(w), 0, 0, vw, vh);
+        const sees = ([x, y, z], round) => way.sees(camera, [x, y + 0.3, z], round, vw, vh);
+        const before = watched(me);
+        move(CAT_FRAME, w.going > 0.12 ? w.next.name : w.here.name, { hidden: ([x, y, z]) => way.hides(camera, [x, y + 0.3, z], 0.3, vw, vh) });
+        // Wherever she can be seen she has come from right beside it, whether she could be seen there or not.
+        if (sees(me.at, 0.1)) judge(before, me, `near "${stop.name}" when the page is scrolled at ${speed} px a second`);
+        if (w.here !== stop || w.going) continue;
+        if (me.seat === stop.name && me.seated === 1) break;
+        since += CAT_FRAME;
+        if (since > CAT_LATE) say(`still does not sit at "${stop.name}" ${CAT_LATE} s after a visitor who scrolls at ${speed} px a second`);
+      }
+    }
+  }
+  for (const what of found) failures.push(`On the home page the cat ${what}. See assets/js/scene/home/walk.js and travel.js.`);
+
+  // The light she stands in was worked out along her ways, a step every so many metres. After a change of her ways it belongs to other places.
+  const light = JSON.parse(await readFile(resolve(repoRoot, 'assets/models/home/cat-light.json'), 'utf8'));
+  const steps = Math.ceil(ways.long / light.every) + 1;
+  if (light.steps !== steps) failures.push(`The light the cat walks through (assets/models/home/cat-light.json) has ${light.steps} steps, and her ways in assets/js/scene/home/walk.js need ${steps}. Bake it again: assets/models/_source/home/tools/cat-light.sh.`);
+}
+
+// Machines that do not exist, from how long the best picture takes on them (full, ms) to what their screen allows (cap, ms). The share of that time
+// the lighter pictures take was measured on a graphics card on 2026-12-27.
+const PACE_SHARES = [1, 0.72, 0.52, 0.42, 0.36, 0.29, 0.22, 0.16];
+const PACE_MACHINES = [
+  { name: 'a strong computer', full: 4, best: true, least: 58 },
+  { name: 'a strong computer on a screen with 144 pictures a second', full: 4, cap: 1000 / 144, best: true, least: 140 },
+  { name: 'a strong computer whose battery saver allows 30 pictures a second', full: 4, cap: 1000 / 30, best: true, least: 29 },
+  { name: 'a strong computer that is busy for its first four seconds', full: 5, busy: (t) => (t < 4000 ? 12 : 1), best: true, least: 58 },
+  { name: 'an ordinary office laptop', full: 45, least: 58 },
+  { name: 'an old laptop', full: 130, least: 29 },
+  { name: 'a computer on which nothing helps', full: 900, gives: 12 }
+];
+
+function runPace(keepPace, { full, cap = 1000 / 60, busy = () => 1 }, seconds) {
+  let [level, given, time, last, ready] = [0, null, 0, 0, 0];
+  const frames = [];
+  const pace = keepPace((next) => { level = next; }, () => { given = time / 1000; });
+  while (time < seconds * 1000 && given === null) {
+    time += cap;
+    if (time < ready || !pace.due(time - last)) continue;
+    pace.frame(time - last);
+    frames.push([time, time - last]);
+    last = time;
+    ready = time + full * PACE_SHARES[level] * busy(time) - 0.5;
+  }
+  const end = frames.filter(([at]) => at > (seconds - 8) * 1000).map(([, took]) => took);
+  return { level, given, rate: 1000 / (end.reduce((sum, took) => sum + took, 0) / end.length) };
+}
+
+async function checkHousePace() {
+  const { LEVELS, keepPace, levelFor } = await importHouseSums('pace.js');
+  if (LEVELS.length !== PACE_SHARES.length) failures.push(`assets/js/scene/home/pace.js has ${LEVELS.length} levels, and this check knows what ${PACE_SHARES.length} of them cost.`);
+  for (const machine of PACE_MACHINES) {
+    const { level, given, rate } = runPace(keepPace, machine, 40);
+    const on = `On ${machine.name} the house on the home page`;
+    if (machine.gives) {
+      if (given === null) failures.push(`${on} stutters on for ever, where the page without it would be better.`);
+      else if (given > machine.gives) failures.push(`${on} only gives up after ${given.toFixed(0)} s, ceiling ${machine.gives}.`);
+    } else if (given !== null) failures.push(`${on} gives up after ${given.toFixed(0)} s, and nothing is wrong.`);
+    else if (rate < machine.least) failures.push(`${on} runs at ${rate.toFixed(0)} pictures a second in the end, floor ${machine.least}.`);
+    else if (machine.best && level !== 0) failures.push(`${on} ends with picture ${level} of ${LEVELS.length - 1} instead of the best one.`);
+  }
+  // What the sample of her coat says has to matter: a card that is slower never begins with a better picture, a quick one with the best, a hopeless one with the lightest.
+  const begins = [6, 12, 25, 40, 100, 600].map((took) => levelFor(took, 1920, 1080, 1));
+  if (begins[0] !== 0 || begins.at(-1) !== LEVELS.length - 1 || begins.some((level, i) => i > 0 && level < begins[i - 1])) failures.push(`The home page begins with pictures ${begins.join(', ')} on graphics cards from quick to hopeless, and has to begin with the best on the first, the lightest on the last and never a better one on a slower card.`);
+}
+
+// The picture that goes with a shared link. A chat shows only the square in its middle: on 2026-12-27 that cut through the owner's name on one
+// side and his face on the other.
+const SHARE_CUT_DOTS = 4; // bright dots at an edge of the square, from the sky down to the roofs: stars. The cut name had 43
+async function checkSharePicture(baseUrl) {
+  const html = await readFile(resolve(repoRoot, 'index.html'), 'utf8');
+  const picture = html.match(/<meta property="og:image" content="https:\/\/abdullah-mehtab\.github\.io(\/[^"]+)">/)?.[1];
+  const size = ['width', 'height'].map((side) => Number(html.match(new RegExp(`<meta property="og:image:${side}" content="(\\d+)">`))?.[1]));
+  if (!picture) { failures.push('The home page names no picture for a shared link (og:image).'); return; }
+  const browser = await launchTestBrowser('scene');
+  try {
+    const page = await browser.newPage();
+    await openPage(page, `${baseUrl}/robots.txt`);
+    const seen = await page.evaluate(async (address) => {
+      const image = new Image();
+      image.src = address;
+      await image.decode();
+      const { naturalWidth: w, naturalHeight: h } = image;
+      const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      const pen = canvas.getContext('2d', { willReadFrequently: true });
+      pen.drawImage(image, 0, 0);
+      const bright = (x, wide) => { const { data } = pen.getImageData(Math.round(x), 0, wide, Math.round(h * 0.68)); let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] * 0.2126 + data[i + 1] * 0.7152 + data[i + 2] * 0.0722 > 110) n++; return n; };
+      const left = (w - h) / 2;
+      return { w, h, cut: [bright(left, 1), bright(left + h - 1, 1)], inside: bright(left, h) };
+    }, picture);
+    if (seen.w !== size[0] || seen.h !== size[1]) failures.push(`${picture} is ${seen.w}x${seen.h}, and index.html says ${size.join('x')}.`);
+    seen.cut.forEach((dots, i) => { if (dots > SHARE_CUT_DOTS) failures.push(`${picture} is cut through by the ${i ? 'right' : 'left'} edge of the square a chat shows of it: ${dots} bright dots there, ceiling ${SHARE_CUT_DOTS}.`); });
+    if (seen.inside < 5000) failures.push(`${picture} has next to nothing in the square a chat shows of it: ${seen.inside} bright dots.`);
   } finally {
     await browser.close();
   }
@@ -8736,10 +8951,17 @@ async function checkHomeRunsClean(baseUrl) {
 //
 // On 2026-12-26 the page that was about to be published drew its house in a phone's window too, with the words in a column 120px wide and the
 // timeline cut off at the edge.
+//
+// A browser without a graphics card has a program draw the house, a few pictures a second. It is told by the name of what draws, so here every
+// page is told the same name, whatever this machine draws with. On a card that is too slow for any picture of the house the page gives it up
+// after a while, and whoever was reading half way down has to be reading the same words afterwards.
+const HOUSE_CARD = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0)';
+const HOUSE_PROGRAM = 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)';
+const HOUSE_HOPELESS_MS = 130; // a frame
 const HOUSE_FILES = /\/assets\/(?:js\/scene\/home\/|models\/home\/|vendor\/three\/)/;
-// What is left out of its words: those that are only for a page with the house, a heading that is there for screen readers, and what the
-// comments say about themselves, which changes while they load.
-const NOT_ITS_WORDS = '.home-moving, .comment-shell h3, .comment-note, .comment-list';
+// What is left out of its words: those that are only for a page with the house, a heading and labels that are there for screen readers, and what
+// the comments say about themselves, which changes while they load.
+const NOT_ITS_WORDS = '.home-moving, .sr-only, .comment-shell h3, .comment-note, .comment-list';
 
 async function checkHomeWithoutHouse(baseUrl) {
   const cases = [
@@ -8747,6 +8969,8 @@ async function checkHomeWithoutHouse(baseUrl) {
     { name: 'in a window taller than it is wide', width: 1000, height: 1300 },
     { name: 'without a script', script: false },
     { name: 'in a browser without WebGL', webgl: false },
+    { name: 'in a browser without a graphics card', painter: HOUSE_PROGRAM },
+    { name: 'on a graphics card too slow for it', slow: 'workshop' },
     { name: 'when the scripts of the house do not arrive', refuse: '/assets/js/scene/home/tour.js' },
     { name: 'when the house itself does not arrive', refuse: '/assets/models/home/house.bin.gz' }
   ];
@@ -8768,11 +8992,30 @@ async function checkHomeWithoutHouse(baseUrl) {
         const original = HTMLCanvasElement.prototype.getContext;
         HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/i.test(String(type)) ? null : original.call(this, type, ...rest); };
       });
+      await page.evaluateOnNewDocument((name) => {
+        const own = WebGL2RenderingContext.prototype.getParameter;
+        WebGL2RenderingContext.prototype.getParameter = function (what) { return what === 0x9246 ? name : own.call(this, what); };
+      }, one.painter ?? HOUSE_CARD);
+      if (one.slow) await page.evaluateOnNewDocument((held) => requestAnimationFrame(function hold() {
+        requestAnimationFrame(hold);
+        if (!document.body?.classList.contains('home-built') || document.getElementById('with-the-house').disabled) return;
+        const over = performance.now() + held;
+        while (performance.now() < over) { /* the frame is held up */ }
+      }), HOUSE_HOPELESS_MS);
       await openPage(page, `${baseUrl}/`);
-      if (one.refuse) await page.waitForFunction(() => document.getElementById('with-the-house').disabled, { timeout: PAGE_PATIENCE_MS });
+      if (one.slow) {
+        await page.waitForFunction(() => document.body.classList.contains('home-built'), { timeout: PAGE_PATIENCE_MS });
+        await page.evaluate((id) => document.getElementById(id).scrollIntoView({ behavior: 'instant' }), one.slow);
+      }
+      if (one.refuse || one.slow) await page.waitForFunction(() => document.getElementById('with-the-house').disabled, { timeout: PAGE_PATIENCE_MS });
       else await new Promise((done) => setTimeout(done, 800));
 
       const problems = [];
+      if (one.slow) {
+        const off = await page.evaluate((id) => Math.round(document.getElementById(id).getBoundingClientRect().top - parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)), one.slow);
+        if (Math.abs(off) > 4) problems.push(`leaves whoever read "${one.slow}" ${Math.abs(off)}px ${off > 0 ? 'above' : 'below'} those words when it gives the house up`);
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      }
       const seen = await page.evaluate(() => ({
         canvas: getComputedStyle(document.querySelector('.home-canvas')).display !== 'none',
         still: getComputedStyle(document.querySelector('.home-still')).display !== 'none',
@@ -8787,7 +9030,7 @@ async function checkHomeWithoutHouse(baseUrl) {
       if (unread.length) problems.push(`shows no readable copy for ${unread.length} pieces, first "${unread[0]}"`);
       if (one.script !== false && !await page.evaluate(() => document.querySelector('.home-still').naturalWidth > 0)) problems.push('does not show the picture of the house');
       // Where one of its files is refused the page has asked for the house, and only finds out then.
-      if (!one.refuse && fetched.length) problems.push(`fetches ${fetched.length} files of the house that nobody will see, first ${fetched[0]}`);
+      if (!one.refuse && !one.slow && fetched.length) problems.push(`fetches ${fetched.length} files of the house that nobody will see, first ${fetched[0]}`);
       if (thrown.length) problems.push(`throws ${thrown.length} uncaught error${thrown.length === 1 ? '' : 's'}, first "${thrown[0]}"`);
       if (problems.length) failures.push(`The home page ${one.name} ${problems.join(', and ')}. Who gets the house is said once, in the media attribute of home-house.css in index.html.`);
     } finally {
@@ -9215,15 +9458,35 @@ const CHECKS = [
     fault: { breaks: 'the Forest theme respaces every film heading', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="forest"] {', replace: 'body[data-theme="forest"] h1 { letter-spacing: 0.3em !important; }\nbody[data-theme="forest"] {', says: 'sets its type differently under forest' } },
   { run: checkNoPageOpensBlank, served: true, guarantees: "On the four main pages, in windows from 1440x900 down to a zoomed small laptop's, nothing with words in it is still invisible once it has a quarter of the window, from the moment the page opens to its end.",
     fault: { breaks: 'a block is only ever asked for a share of itself, so the CV page opens with a title over nothing', file: 'assets/js/portfolio-v2.js', find: 'block.height > window.innerHeight ? seen.height >= window.innerHeight * 0.16 : share >= 0.16', replace: 'share >= 0.16', says: '/cv.html leaves a hole in a 1440x900 window: as it opens' } },
-  { run: checkHomeRunsClean, served: true, guarantees: "The home page brings up its house with the cat in it, shows every stop's own room on the way down and after a reload, opens every room from the picture of the house, and throws nothing.",
+  { run: checkHomeRunsClean, served: true, guarantees: "The home page brings up its house with the cat in it, shows every stop's own room on the way down and after a reload, goes straight to a room picked from the picture of the house and straight back, and throws nothing.",
     fault: [
       { breaks: 'something in the garage throws on every frame', file: 'assets/js/scene/home/life.js', find: 'rooms[GARAGE].lamp *= since', replace: 'rooms.garage.lamp *= since', says: 'The home page throws while it runs' },
       { breaks: 'the cat does not arrive', missing: 'assets/models/home/cat.json', says: 'never brought up its house with the cat in it' },
-      { breaks: 'the cat is built 8 ms at a time however long a frame takes', file: 'assets/js/scene/home/coat.js', find: 'piece = Math.min(100, Math.max(8, since - now));', replace: '', says: 'frames to be built where a frame takes' },
+      { breaks: 'the cat is built 8 ms at a time however long a frame takes', file: 'assets/js/scene/home/warm.js', find: 'piece = Math.min(100, Math.max(8, since - now));', replace: '', says: 'frames to be built where a frame takes' },
+      { breaks: 'a room leads to another page', file: 'index.html', find: 'data-room="study" href="#study"', replace: 'data-room="study" href="cv.html"', says: 'leads to cv.html and not to that room' },
+      { breaks: 'the page glides to a room and the camera with it', file: 'assets/css/home-house.css', find: 'html:has(body.home) { scroll-behavior: auto; }', replace: '', says: 'other rooms on the way' },
       { breaks: 'the hall cannot be opened from the picture of the house', file: 'index.html', find: '<a data-room="hall" href="#hall"><span>Guest book</span></a>', replace: '', says: 'has 6 rooms to open' }
     ] },
-  { run: checkHomeWithoutHouse, served: true, guarantees: "In a narrow or a tall window, without a script, without WebGL or when its files do not arrive, the home page shows every word, fits the window and fetches none of the house.",
-    fault: { breaks: 'every window is laid out around the house', file: 'index.html', find: 'media="(min-width: 901px) and (min-aspect-ratio: 1/1) and (scripting: enabled)"', replace: 'media="all"', says: 'is laid out around a house that is not there' } },
+  { run: checkHomeWithoutHouse, served: true, guarantees: "In a narrow or a tall window, without a script, without WebGL, without a graphics card, on one that is too slow or when its files do not arrive, the home page shows every word, fits the window and fetches none of the house it does not draw.",
+    fault: [
+      { breaks: 'every window is laid out around the house', file: 'index.html', find: 'media="(min-width: 901px) and (min-aspect-ratio: 1/1) and (scripting: enabled)"', replace: 'media="all"', says: 'is laid out around a house that is not there' },
+      { breaks: 'a program that draws in place of a graphics card is not told by its name', file: 'assets/js/scene/home.js', find: '/swiftshader|llvmpipe|softpipe|software|basic render/i', replace: '/nothing is called that/', says: 'without a graphics card is laid out around a house' },
+      { breaks: 'whoever reads half way down is sent somewhere else when the house is given up', file: 'assets/js/scene/home.js', find: 'if (reading) reading.scrollIntoView({ behavior: "instant" });', replace: '', says: 'those words when it gives the house up' }
+    ] },
+  { run: checkCassieWays, guarantees: "The cat on the home page gets from every seat to every other one, and wherever a visitor can see her she goes at a cat's speed and is never suddenly somewhere else.",
+    fault: [
+      { breaks: 'she runs at 15 m/s again', file: 'assets/js/scene/home/walk.js', find: '= [4.6, 2.5, 7.5, 4.6];', replace: '= [15, 2.5, 60, 40];', also: [{ file: 'assets/js/scene/home/travel.js', find: '= [3.4, 7, 5.2, 2.2];', replace: '= [40, 40, 5.2, 2.2];' }], says: 'ceiling 5' },
+      { breaks: 'she takes no time where a visitor sees her either', file: 'assets/js/scene/home/travel.js', find: 'if (!how) break;', replace: '', says: 'is somewhere else from one moment to the next' },
+      { breaks: 'her light was not baked again after her ways had changed', file: 'assets/models/home/cat-light.json', find: '"steps":', replace: '"steps":9', says: 'Bake it again' }
+    ] },
+  { run: checkHousePace, guarantees: "The house on the home page draws the best picture on a strong computer, a lighter and even one on a weak one, and is given up where nothing helps.",
+    fault: [
+      { breaks: 'no picture is ever lighter than the best', file: 'assets/js/scene/home/pace.js', find: 'level = Math.max(0, Math.min(last, next));', replace: 'level = 0;', says: 'an ordinary office laptop' },
+      { breaks: 'it never gives up', file: 'assets/js/scene/home/pace.js', find: 'over = true; giveUp();', replace: '', says: 'stutters on for ever' },
+      { breaks: 'a battery saver is taken for a slow computer for good', file: 'assets/js/scene/home/pace.js', find: 'if (level > 0 && well >', replace: 'if (false && well >', says: 'instead of the best one' }
+    ] },
+  { run: checkSharePicture, served: true, guarantees: "The picture that goes with a shared link is as large as the page says, and the square a chat shows of it cuts through nothing.",
+    fault: { breaks: 'the picture is one with something at the edge of its square', file: 'index.html', find: '/assets/images/optimized/share-home.jpg', replace: '/assets/images/optimized/home-house.webp', says: 'edge of the square a chat shows' } },
   { run: checkHomeMotionOff, served: true, guarantees: "The home page's house moves by default and stands still under OS reduced motion or Motion Off.",
     fault: { breaks: 'the house does not hear the Motion menu', file: 'assets/js/scene/home/tour.js', find: 'document.body.dataset.motion !== "off"', replace: 'true', says: 'keeps moving' } },
   { run: checkHomeWordsRead, served: true, guarantees: "In every theme, every line of the home page's words meets WCAG AA contrast against the house behind it, as each stop is reached and as it is left.",

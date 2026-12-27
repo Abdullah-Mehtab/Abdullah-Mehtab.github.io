@@ -14,4 +14,6 @@ what the existing optimized files use.
 
 Two of the optimized files have no original here, because they are pictures of the home page itself in the default
 theme: `home-house.webp` is the whole house in a 1920x1080 window, without the words over it, and `share-home.jpg`, which
-goes with a shared link, is the first screen in a 1200x630 window, without the menu and the buttons.
+goes with a shared link, is the first screen in a 1200x630 window without any words, moved so that the face stands in the
+middle. A chat shows only the square in the middle of that picture, often no larger than a thumbnail, and prints the title
+beside it.

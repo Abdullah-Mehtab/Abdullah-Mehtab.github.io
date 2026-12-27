@@ -1,5 +1,7 @@
 /* ABOUTME: The home page with its house, which assets/js/scene/home/ draws: every stop is a section whose words stay put while the camera looks. */
 /* ABOUTME: index.html applies this only where a house has room beside the words and there is a script to run it; assets/js/scene/home.js switches it off where the house cannot be drawn. */
+/* A link to a room, and the browser's way back, take the page there at once and the camera flies after it (tour.js). Gliding, the page would take it past every room in between. */
+html:has(body.home) { scroll-behavior: auto; }
 body.home main { z-index: 2; }
 .home-still { display: none; }
 .home-canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; opacity: 0; transition: opacity 700ms ease; pointer-events: none; }
@@ -35,6 +37,9 @@ body[data-theme="light"] .home-shade, body[data-theme="paper"] .home-shade { --d
 .home-words { max-width: none; width: min(31vw, 520px); position: relative; }
 .home-door .home-words { width: min(44vw, 680px); }
 .home-moving { display: inline; }
+/* While the camera flies to another room the words of that room wait. */
+.home-live .home-words { transition: opacity 450ms ease; }
+.home-flying .home-words { opacity: 0; transition: none; }
 
 /* The list's name stays on one line where a theme's letters are wide: it may reach a little past its column. */
 #kitchen .home-line { margin-right: -2.5vw; }

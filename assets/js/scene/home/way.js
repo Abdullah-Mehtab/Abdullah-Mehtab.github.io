@@ -1,5 +1,5 @@
 // ABOUTME: The camera's way through the house as plain sums. Nothing here draws or touches the page, so it can be checked by itself.
-import { FOV, PLACE, STOPS, WORKSHOP } from "./plan.js";
+import { EDGE, FOV, FRONTS, PLACE, STOPS, TOP, WORKSHOP, YARD } from "./plan.js";
 
 export const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 export const mix = (a, b, t) => a + (b - a) * t;
@@ -32,7 +32,7 @@ export function layOut(sections, vw, vh) {
 
 // What a scroll says: which stop, how far through the time with it (hold), and how far on the way to the next one (going). Both 0 to 1.
 export function where(stops, s) {
-  let i = 0; while (i < stops.length - 1 && s >= stops[i + 1].from) i += 1;
+  let i = 0; while (i < stops.length - 1 && s >= stops[i + 1].from - 1) i += 1;          // a link to a stop may land a part of a dot before it
   const here = stops[i], next = stops[i + 1];
   return { i, here, next, hold: here.to > here.from ? clamp((s - here.from) / (here.to - here.from)) : 1, going: next && s > here.to ? clamp((s - here.to) / Math.max(1, next.from - here.to)) : 0 };
 }
@@ -40,12 +40,13 @@ export function where(stops, s) {
 // The camera goes up to what a stop is about in the last two thirds of its time there.
 export const closeness = (hold) => soft((hold - 0.3) / 0.7);
 const between = (a, b, t) => ({ x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), z: mix(a.z, b.z, t), plane: mix(a.plane, b.plane, t), sx: mix(a.sx, b.sx, t), sy: mix(a.sy, b.sy, t) });
-export function lookFrom({ here, next, hold, going }) {
-  const at = between(here.wide, here.near, closeness(hold)); if (!going) return at;
-  const view = between(at, next.wide, smoother(going));
+// The view so far on the way (0 to 1) from one to the other.
+export function onTheWay(from, to, t) {
+  const view = between(from, to, smoother(t));
   // Out of the room before it passes a wall: a step back on the way, and further back the further the next room is, so that the house does not rush by.
-  view.z += Math.sin(Math.PI * going) ** 2 * (Math.max(0, 9 - Math.min(at.z, next.wide.z)) * 0.55 + Math.max(0, Math.abs(next.wide.x - at.x) - 6) * 0.85 * (at.z < 20 && next.wide.z < 20)); return view;
+  view.z += Math.sin(Math.PI * t) ** 2 * (Math.max(0, 9 - Math.min(from.z, to.z)) * 0.55 + Math.max(0, Math.abs(to.x - from.x) - 6) * 0.85 * (from.z < 20 && to.z < 20)); return view;
 }
+export function lookFrom({ here, next, hold, going }) { const at = between(here.wide, here.near, closeness(hold)); return going ? onTheWay(at, next.wide, going) : at; }
 
 // The camera looks straight ahead and steps aside with the pointer (px, py: -1 to 1), like somebody in front of a stage. The plane it looks at keeps
 // its place in the window, so what stands beside the words does not swim. left and up move the picture, in parts of the window.
@@ -58,6 +59,20 @@ export function shows(at, z, vw, vh) {
   const high = 2 * TAN * (at.z - z), wide = high * (vw / vh);
   return [at.x + (-0.5 - at.right) * wide, at.x + (0.5 - at.right) * wide, at.y - (0.5 - at.down) * high, at.y + (0.5 + at.down) * high];
 }
+
+// Whether somebody who stands there sees a place in the house, or anything within `round` metres of it. The rooms and the courtyard are open to the front and to nothing else, so from outside a room is seen through its own front only.
+// Whoever walks on a roof walks behind its battlements, and the visitor's eye is never high enough to look over them.
+const [ROOM_DEEP, YARD_DEEP, BATTLEMENTS] = [3.8, 9, 0.7];
+const framed = (at, x, y, z, round, vw, vh) => { if (z > at.z - 0.5) return false; const [left, right, bottom, top] = shows(at, z, vw, vh); return x > left - round && x < right + round && y > bottom - round && y < top + round; };
+export function sees(at, [x, y, z], round, vw, vh) {
+  if (!framed(at, x, y, z, round, vw, vh)) return false;
+  if (y > TOP - 0.2) return y > TOP + BATTLEMENTS || z > -0.4 || Math.abs(x) > EDGE; if (z > -0.4 || Math.abs(x) > EDGE) return true; if (z < -(Math.abs(x) < YARD ? YARD_DEEP : ROOM_DEEP) - 0.1) return false;
+  // Through which front: that of the room it is in, of both when it is in the door between them.
+  const k = -z / (at.z - z), across = x + (at.x - x) * k, high = y + (at.y - y) * k, more = round * (1 - k); return Object.values(FRONTS).some(([x0, x1, y0, y1]) => x > x0 - round && x < x1 + round && y > y0 - 0.2 && y < y1 + 0.2 && across > x0 - more && across < x1 + more && high > y0 - more && high < y1 + more);
+}
+
+// How well hidden a place is: 0 somebody sees it, 1 the house is in front of it, 2 it is outside the window.
+export const hides = (at, [x, y, z], round, vw, vh) => (sees(at, [x, y, z], round, vw, vh) ? 0 : framed(at, x, y, z, round, vw, vh) ? 1 : 2);
 
 // The robot's line on the workshop's floor. workshop.py lays the same one.
 export function robotLine(t) {

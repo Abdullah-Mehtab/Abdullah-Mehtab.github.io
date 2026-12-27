@@ -33,12 +33,12 @@ lights for those: lamps, sky, sun and screens. They are kept apart, so the page 
 it day in the light themes. With `HOUSE_GPU=1` it takes about three minutes on a graphics card, and a quarter of an hour without.
 A smaller light picture than 2048 is quicker and good for a look at a shape, but narrow edges turn black in it.
 
-These have to agree, and nothing but a look at the page says so when they do not:
+These have to agree, and for the first two nothing but a look at the page says so when they do not:
 
 - `blender/plan.py` and `assets/js/scene/home/plan.js`: where the rooms are.
 - A part's name in a script, and the scripts of the page that move or paint the part of that name (`life.js`, `paint.js`).
-- The cat's way in `walk.js` and `cat-light.json`: her light is stored by how far along her way she is. After a change of her
-  way, or of a lamp, run `tools/cat-light.sh`.
+- The cat's ways in `walk.js` and `cat-light.json`: her light is stored by how far along the line of all her ways she is. After a
+  change of her ways, or of a lamp, run `tools/cat-light.sh`. `npm test` notices when the line has got longer or shorter.
 
 ## The cat
 

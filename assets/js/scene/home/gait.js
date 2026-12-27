@@ -1,4 +1,4 @@
-// ABOUTME: How Cassie moves: every paw is set down and stays where it is while her body goes over it, her back bends when she runs, her tail sways,
+// ABOUTME: How Cassie moves: every paw is set down and stays where it is while her body goes over it, also when she turns on the spot or lands; her back bends when she runs, her tail sways,
 // ABOUTME: her head and eyes follow something, and she sits or lies down out of a standing cat. Plain sums on her bones; coat.js draws the result.
 import * as THREE from "../../../vendor/three/three.module.min.js";
 import { clamp, mix, soft } from "./way.js";
@@ -9,6 +9,14 @@ const LEGS = [
   { bones: ["thighL", "shankL", "footL", "padL"], hind: true, when: [0, 0, 0] }, { bones: ["armL", "foreL", "handL", "toesL"], hind: false, when: [0.25, 0.5, 0.52] },
   { bones: ["thighR", "shankR", "footR", "padR"], hind: true, when: [0.5, 0.5, 0.12] }, { bones: ["armR", "foreR", "handR", "toesR"], hind: false, when: [0.75, 1, 0.64] }
 ];
+// Where her paws are in the air, from where they stand under her: share of the jump, ahead, up, how far the wrist and the toes are bent. Up: her hind legs trail behind her and are drawn up over the edge, her forelegs reach for it.
+// Down: she reaches for the ground with her forelegs, and her hind legs come after.
+const JUMPS = {
+  up: { fore: [[0, 0.10, 0.16, -0.6, -0.2], [0.2, 0.14, 0.40, -1.15, -0.3], [0.5, 0.30, 0.44, -0.6, -0.1], [0.8, 0.34, 0.18, 0.05, 0], [1, 0.16, 0, 0.1, 0]], hind: [[0, -0.34, 0, -0.9, -0.2], [0.18, -0.52, 0.30, -1.25, -0.4], [0.42, -0.42, 0.40, -1.2, -0.4], [0.72, 0.10, 0.36, -0.7, -0.2], [1, 0.24, 0.10, -0.2, 0]] },
+  down: { fore: [[0, 0.20, 0.03, -0.3, 0], [0.3, 0.30, 0.12, -0.45, -0.1], [0.7, 0.30, 0.06, 0, 0], [1, 0.14, 0, 0.1, 0]], hind: [[0, -0.34, 0, -0.8, -0.2], [0.3, -0.40, 0.12, -0.9, -0.3], [0.7, -0.08, 0.28, -0.8, -0.2], [1, 0.16, 0.16, -0.3, 0]] }
+};
+// Standing, she takes a step when a paw is so far from where it belongs (metres); one step takes so many seconds and goes so high.
+const [ASTRAY, UNTIDY, A_STEP, HIGH] = [0.085, 0.035, 0.17, 0.045], WIDEST = 0.28;          // and so far to the side a leg goes at most, in her own measure
 // How far her middle is ahead of the point a pose is drawn around, so that she sits and lies where she stood.
 const MIDDLE = { stand: 0.12, sit: -0.02, lie: 0.47, flop: 0.40 };
 // What has to be added to each pose so that its soles are on the ground (measured on her body).
@@ -30,17 +38,51 @@ export function mover(coat) {
   // Her tail, hanging: found once, bone by bone, from the way each joint should point.
   const hanging = HANGING.map((way, i) => { const id = at[`tail${i + 1}`], next = i < 5 ? at[`tail${i + 2}`] : id, rest = i < 5 ? bones.joints[next].clone().sub(bones.joints[id]) : bones.joints[id].clone().sub(bones.joints[at.tail5]); return new THREE.Quaternion().setFromUnitVectors(rest.normalize(), new THREE.Vector3(...way).normalize()); });
 
-  function step(leg, s, hip) {
-    const run = s.run, trot = s.trot, phase = leg.when[0] * (1 - trot) * (1 - run) + leg.when[1] * trot * (1 - run) + leg.when[2] * run, p = (((s.beat + phase) % 1) + 1) % 1, down = s.duty, sweep = s.sweep * s.go; let x = leg.foot.x + (s.ahead || 0), y = leg.foot.y, bend = 0, toe = 0;
-    if (p < down) { const t = p / down; x += sweep * (0.5 - t); const off = soft((t - 0.68) / 0.32); bend = (-0.62 * off + 0.22 * (1 - soft(t / 0.22))) * s.go; } else {
-      const t = (p - down) / (1 - down), lift = Math.sin(Math.PI * Math.min(1, t * 1.08)); x += sweep * (soft(t) - 0.5); y += s.lift * s.go * Math.max(0, lift) * (leg.hind ? 0.85 : 1); bend = (-0.62 * (1 - soft(t / 0.35)) - (leg.hind ? 0.55 : 1.05) * Math.max(0, lift) + 0.22 * soft((t - 0.7) / 0.3)) * s.go; toe = -0.45 * Math.max(0, lift) * s.go; }
-    if (s.air > 0.001) { const [ax, ay, ab] = leg.hind ? [leg.foot.x - 0.10 - 0.34 * s.rise, leg.foot.y + 0.20 + 0.14 * (1 - Math.abs(s.rise)), -0.75] : [leg.foot.x + 0.30 + 0.10 * s.rise, leg.foot.y + 0.26 + 0.20 * s.rise, 0.10 - 0.75 * Math.max(0, s.rise)]; x = mix(x, ax, s.air); y = mix(y, ay, s.air); bend = mix(bend, ab, s.air); toe = mix(toe, -0.2, s.air); }
-    if (s.ground && s.air < 0.5) y += s.ground(x, leg.foot.z) * (1 - 2 * s.air);
-    // From the paw up: where the wrist is, then the one way two bones reach it, elbows back and knees ahead.
-    const c = Math.cos(leg.paw.way + bend), d = Math.sin(leg.paw.way + bend); let vx = x - c * leg.paw.long - hip.x, vy = y - d * leg.paw.long - hip.y; const reach = (leg.upper.long + leg.lower.long) * 0.997; let far = Math.hypot(vx, vy); if (far > reach) { vx *= reach / far; vy *= reach / far; far = reach; }
+  // Puts a paw to a place, from the paw up: where the wrist is, then the one way two bones reach it, elbows back and knees ahead. A place further out than the paw stands takes the whole leg out to the side.
+  function put(leg, hip, { x, y, z, bend, toe }) {
+    const c = Math.cos(leg.paw.way + bend), d = Math.sin(leg.paw.way + bend), aside = clamp(z - leg.foot.z, -WIDEST, WIDEST); let vx = x - c * leg.paw.long - hip.x, vy = y - d * leg.paw.long - hip.y; const out = Math.abs(aside) < 1e-4 ? 0 : -Math.atan2(aside, Math.max(-vy, 0.2)); if (out) vy = -Math.hypot(vy, aside);
+    const reach = (leg.upper.long + leg.lower.long) * 0.997; let far = Math.hypot(vx, vy); if (far > reach) { vx *= reach / far; vy *= reach / far; far = reach; }
     const open = Math.acos(clamp((leg.upper.long ** 2 + far * far - leg.lower.long ** 2) / (2 * leg.upper.long * Math.max(far, 1e-4)), -1, 1)), first = Math.atan2(vy, vx) + (leg.hind ? open : -open), kx = Math.cos(first) * leg.upper.long, ky = Math.sin(first) * leg.upper.long, second = Math.atan2(vy - ky, vx - kx);
-    const [ia, ib, ic, id] = leg.ids; turnOf(bones.world[leg.from], parent); roll(wrap(first - leg.upper.way), qa).multiply(still[ia]); roll(wrap(second - leg.lower.way), qb).multiply(still[ib]); roll(bend, qc).multiply(still[ic]); roll(toe, qd).multiply(still[id]);
+    const [ia, ib, ic, id] = leg.ids; turnOf(bones.world[leg.from], parent); roll(wrap(first - leg.upper.way), qa).multiply(still[ia]); roll(wrap(second - leg.lower.way), qb).multiply(still[ib]); roll(bend, qc).multiply(still[ic]); roll(toe, qd).multiply(still[id]); if (out) { q2.setFromAxisAngle(AHEAD, out); for (const one of [qa, qb, qc, qd]) one.premultiply(q2); }
     turns[ia].copy(parent).invert().multiply(qa); turns[ib].copy(qa).invert().multiply(qb); turns[ic].copy(qb).invert().multiply(qc); turns[id].copy(qc).invert().multiply(qd);
+  }
+  const keyed = (keys, k, out, leg, ahead) => { let i = 1; while (i < keys.length - 1 && keys[i][0] < k) i += 1; const [a, b] = [keys[i - 1], keys[i]], t = soft((k - a[0]) / (b[0] - a[0])); out.x = leg.foot.x + ahead + mix(a[1], b[1], t); out.y = leg.foot.y + mix(a[2], b[2], t); out.z = leg.foot.z; out.bend = mix(a[3], b[3], t); out.toe = mix(a[4], b[4], t); return out; };
+  // The four paws. at: the spot in the house each stands on. While she goes, her stride says when a paw is lifted and it comes down where her body will be by then; while she stands or turns, a paw steps when it has got too far from
+  // where it belongs. Either way it stays exactly on its spot in between, so nothing slides. step: how far through the air it is, 1 when it stands. left: seconds until it is down. rise: how much higher its next spot lies. aims: it has just been lifted and has no next spot yet.
+  const paws = legs.map(() => ({ at: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), step: 1, left: 0, rise: 0, lifted: false, aims: false, target: { x: 0, y: 0, z: 0, bend: 0, toe: 0 } })), into = new THREE.Matrix4(), body = new THREE.Matrix4(), spot = new THREE.Vector3(), flying = { x: 0, y: 0, z: 0, bend: 0, toe: 0 }; let placed = false, calm = 0;
+  // The spot in the house where a paw belongs `later` seconds from now, `ahead` of where it is when she stands still. On the stairs that is the middle of a step rather than its edge.
+  function belongs(leg, s, out, later = 0, ahead = 0) {
+    if (s.onto) return out.set(leg.foot.x + s.ahead, leg.foot.y, leg.foot.z).applyMatrix4(s.onto); const turn = s.turn + s.turning * later, way = s.turn + s.turning * later * 0.5, far = s.speed * later; body.makeRotationY(turn).scale(spot.set(s.size, s.size, s.size * s.side)).setPosition(s.place.x + far * Math.cos(way), 0, s.place.z - far * Math.sin(way));
+    out.set(leg.foot.x + s.ahead + ahead, 0, leg.foot.z).applyMatrix4(body); const [x, y] = s.floorAt(out.x, out.z); return out.set(x, y + leg.foot.y * s.size, out.z);
+  }
+  // Turned over, her left paws are her right ones.
+  const swap = () => { for (const [l, r] of [[0, 2], [1, 3]]) { const keep = paws[l]; paws[l] = paws[r]; paws[r] = keep; } };
+  function walkOn(s, hips) {
+    if (s.turnedOver) swap(); if (!placed || s.fresh) { legs.forEach((leg, i) => { belongs(leg, s, paws[i].at); paws[i].step = 1; }); placed = true; } into.copy(s.world).invert(); const goes = s.pace > 0.35, swings = (1 - s.duty) / Math.max(s.often, 0.2);
+    // Standing: two paws that lie across from each other step at a time, and only when they have to.
+    if (!goes && s.airFore + s.airHind < 0.01 && !paws.some((p) => p.step < 1)) { calm = Math.abs(s.turning) < 0.3 ? calm + s.dt : 0; const need = [[0, 3], [2, 1]].map((pair) => [Math.max(...pair.map((i) => { belongs(legs[i], s, spot); return Math.hypot(spot.x - paws[i].at.x, spot.z - paws[i].at.z); })), pair]).sort((a, b) => b[0] - a[0])[0]; if (need[0] > (calm > 0.12 ? UNTIDY : ASTRAY)) for (const i of need[1]) { paws[i].from.copy(paws[i].at); paws[i].step = 0; paws[i].aims = true; } }
+    legs.forEach((leg, i) => {
+      const p = paws[i], { target } = p, back = leg.hind ? 0.07 : 0.03; let bend = 0, toe = 0, lift = HIGH / s.size;
+      if (goes) {
+        const phase = mix(mix(leg.when[0], leg.when[1], s.trot), leg.when[2], s.run), q = (((s.beat + phase) % 1) + 1) % 1, t = (q - s.duty) / (1 - s.duty);
+        // Lifted, a paw goes through the air to its next spot whatever her stride does meanwhile, so as to be there when her stride wants it on the ground.
+        // In a tight turn it may get too far out to her side before that, and is lifted early.
+        spot.copy(p.at).applyMatrix4(into); const out = p.step >= 1 && s.airFore + s.airHind < 0.01 && (Math.abs(spot.z - leg.foot.z) > WIDEST * 0.62 || Math.abs(spot.x - leg.foot.x - s.ahead) > 0.78) && paws.filter((q) => q.step < 1).length < 3;
+        if (p.step >= 1 && ((t > 0 && t < 0.5 && !p.lifted) || out)) { p.from.copy(p.at); p.step = 0; p.aims = true; p.lifted = t > 0; } if (t < 0) p.lifted = false; p.left = Math.max(t > 0 ? (1 - t) * swings : 0, (1 - p.step) * 0.12);
+        if (p.step < 1) { p.step += (s.dt * (1 - p.step)) / Math.max(p.left, s.dt); if (p.step > 0.985) { p.step = 1; p.at.copy(p.to); } } else { const down = clamp(q / s.duty); bend = (-0.66 * soft((down - 0.66) / 0.34) + 0.20 * (1 - soft(down / 0.22))) * s.go; } lift = mix(lift, s.lift * (leg.hind ? 0.85 : 1), s.go);
+      } else if (p.step < 1) { p.step = Math.min(1, p.step + s.dt / A_STEP); p.left = (1 - p.step) * A_STEP; p.lifted = false; if (p.step === 1) p.at.copy(p.to); }
+      if (p.step < 1) {
+        // Which stair it will be is settled as it is lifted, and what is left to correct gets less and less.
+        const k = p.step; if (goes) belongs(leg, s, spot, p.left, back * s.go + s.sweep * s.go * 0.5); else belongs(leg, s, spot, p.left + 0.05);
+        if (p.aims) { p.to.copy(spot); p.rise = spot.y - p.from.y; p.aims = false; } else if (Math.abs(spot.y - p.to.y) < 0.02 && Math.abs(p.rise) < 0.03) p.to.lerp(spot, 1 - Math.exp(-s.dt * 26 * (1 - k)));
+        // Up a step the paw is lifted first and put down after, down a step the other way round, so that it never goes through the edge.
+        const high = Math.sin(Math.PI * Math.min(1, k * 1.04)), { rise } = p; p.at.lerpVectors(p.from, p.to, soft(k)); p.at.y = p.from.y + rise * soft(rise > 0 ? k * 1.7 : k * 1.7 - 0.7); spot.copy(p.at).applyMatrix4(into); if (Math.abs(rise) > 0.03) lift += 0.10; const work = goes ? Math.max(0.5, s.go) : 0.5; bend = (-0.66 * (1 - soft(k / 0.35)) - (leg.hind ? 0.55 : 1.05) * high + 0.20 * soft((k - 0.7) / 0.3)) * work; toe = -0.45 * high * work; Object.assign(target, { x: spot.x, y: spot.y + lift * Math.max(0, high), z: spot.z });
+      } else { spot.copy(p.at).applyMatrix4(into); Object.assign(target, { x: spot.x, y: spot.y, z: spot.z }); }
+      // Flat on the floor, however her body leans.
+      target.bend = bend - s.lean; target.toe = toe;
+      const air = leg.hind ? s.airHind : s.airFore; if (air > 0) { keyed(JUMPS[s.leap > 0 ? "up" : "down"][leg.hind ? "hind" : "fore"], s.through, flying, leg, s.ahead); for (const n of ["x", "y", "z", "bend", "toe"]) target[n] = mix(target[n], flying[n], air); if (air > 0.5) { belongs(leg, s, p.at); p.step = 1; } }
+      put(leg, hips[i], target);
+    });
   }
   // Moves the wrist of a foreleg to a place, from however the leg lies now: both bones turn by as much as that takes, and the whole leg leans out to the side as far as the place lies there.
   // Nothing jumps when it starts, because nothing has to move when the wrist is where it is. hand: how the paw is turned then; twist: how far the forearm turns about itself, inwards; under: the
@@ -73,7 +115,7 @@ export function mover(coat) {
     if (p.press > 0) { const world = bones.world[at.head], j = bones.joints[at.head]; turnOf(world, hand); facing(p.on.way, p.on.back, side, q1); q1.premultiply(hand); other.set(p.on.at[0] - j.x, p.on.at[1] - j.y, side * p.on.at[2] - j.z).applyMatrix4(world); other.addScaledVector(a.set(1, 0, 0).applyQuaternion(q1), -long); goal.lerp(other, p.press); const swing = (p.round || 0) * Math.sin(Math.PI * p.press); goal.z += side * swing; goal.x += 0.5 * swing; qe.slerp(q1, p.press); }
     goal.lerpVectors(from, goal, w); goal.y += 0.10 * Math.sin(Math.PI * w); hand.copy(qg).slerp(qe.multiply(qf).multiply(qg), w); reach(leg, side, goal, hand, p.toe * w, (p.twist || 0) * w, p.out !== undefined);
   }
-  const stands = [new THREE.Vector3(), new THREE.Vector3()]; let lungs = 0, depth = 1;
+  const stands = [new THREE.Vector3(), new THREE.Vector3()], hipsAt = legs.map(() => new THREE.Vector3()); let lungs = 0, depth = 1;
   const before = SETTLED.map(() => new THREE.Quaternion()), held = new THREE.Vector3();
   // Her tail is not the same on both sides. When she changes sides it goes on from where it was, and over into its other shape in a third of a second.
   const TAIL = [1, 2, 3, 4, 5, 6].map((n) => at[`tail${n}`]), shown = TAIL.map(() => new THREE.Quaternion()), other_ = TAIL.map(() => new THREE.Quaternion()); let over = 0;
@@ -89,20 +131,20 @@ export function mover(coat) {
   // Turns a joint about the cat's own upright line and across it, whatever way the bones before it point.
   function face(id, yaw, pitch) { turnOf(bones.world[id], q1); q2.copy(q1).invert(); a.copy(UP).applyQuaternion(q2); b.copy(SIDE).applyQuaternion(q2); turns[id].multiply(q.setFromAxisAngle(a, yaw)).multiply(q.setFromAxisAngle(b, pitch)); }
 
-  // s: time and dt; beat, how far through a stride she is; pace, how fast the floor goes by in her own measure; seated 0 to 1 and in which pose; air and rise in a jump; head: yaw, pitch and tilt; ears, fold: how far
-  // they are turned back and laid down; raise: how far her tail stands up; aside: how far it comes down along her side; ground: how much higher the floor is at a place under her; paw: which foreleg acts, 0 or 1; play: the scene she is in (acts.js); hang: her tail hangs down, from its hangs-th joint on.
-  return function move(s) {
-    const down = poses[s.pose], up = poses.stand, k = soft(s.seated), life = s.moves ? 1 : 0, t = s.time; const v = s.pace; s.go = clamp(v / 1.1) * (1 - s.air); s.trot = soft((v - 2.6) / 1.6); s.run = soft((v - 7) / 5);
-    s.duty = mix(mix(0.63, 0.46, s.trot), 0.30, s.run); s.sweep = mix(mix(0.52, 0.66, s.trot), 0.92, s.run); s.lift = mix(mix(0.12, 0.17, s.trot), 0.26, s.run);
-    // Her paws keep the pace of the floor. Flat out nobody can see them, so they never go round more than four and a half times a second.
-    s.beat = (s.beat + Math.min(4.5, (v * s.duty) / Math.max(s.sweep * clamp(v / 1.1), 0.05)) * s.dt * (v > 0.02 ? 1 : 0)) % 1;
+  // s: time and dt; beat, how far through a stride she is; pace, how fast the floor goes by in her own measure; seated 0 to 1 and in which pose; airFore, airHind: how far those legs are off the ground in a jump, through: how far through it she is, leap: how many metres up it takes her, onto: how she will stand when she lands; head: yaw, pitch and tilt; ears, fold: how far
+  // they are turned back and laid down; raise: how far her tail stands up; aside: how far it comes down along her side; place, turn, speed, turning, lean: how she stands and goes in the house; floorAt: where a paw is put that comes down about there, and how high the floor is; paw: which foreleg acts, 0 or 1; play: the scene she is in (acts.js); hang: her tail hangs down, from its hangs-th joint on.
+  move.paws = paws; return move; function move(s) {
+    const down = poses[s.pose], up = poses.stand, k = soft(s.seated), life = s.moves ? 1 : 0, t = s.time; const v = s.pace; s.go = clamp(v / 1.1) * (1 - s.air); const slow = s.fresh ? 1 : 1 - Math.exp(-s.dt * 5); s.trot = mix(s.trot ?? 0, soft((v - 3.2) / 1.6), slow); s.run = mix(s.run ?? 0, soft((v - 7.4) / 2.6), slow);
+    // Strides as long as a real cat's of her size: 0.5 m at a walk, 0.8 m at a trot, 1.4 m at a run. At a walk a paw is on the ground for six tenths of its stride (Mille et al. 2026), flat out for a quarter.
+    s.duty = mix(mix(0.62, 0.44, s.trot), 0.27, s.run); s.sweep = mix(mix(Math.min(0.84, 0.46 + 0.16 * v), 0.90, s.trot), 1.02, s.run); s.lift = mix(mix(0.12, 0.17, s.trot), 0.26, s.run);
+    s.often = v > 0.02 ? (v * s.duty) / Math.max(s.sweep * clamp(v / 1.1), 0.05) : 0; s.beat = (s.beat + s.often * s.dt) % 1;
     const f = Math.sin(2 * Math.PI * (s.beat + 0.12)) * s.run * s.go, bob = Math.cos(4 * Math.PI * s.beat);
     for (let i = 0; i < count; i += 1) { turns[i].copy(up.turns[i]); sizes[i] = up.sizes[i]; }
     // Standing and going: the trunk first, then the legs under it.
-    root.copy(up.root); root.x -= MIDDLE.stand; root.y += SOLES.stand - 0.035 * s.go - 0.05 * s.run * s.go + 0.012 * bob * s.go * (1 - s.run) + 0.05 * f - 0.04 * s.air - 0.14 * s.crouch; s.ahead = -MIDDLE.stand;
-    turns[at.root].multiply(roll(-0.15 * f + 0.10 * s.air * s.rise - 0.05 * s.crouch)); turns[at.spine].multiply(roll(0.24 * f + 0.05 * s.air)); turns[at.chest].multiply(roll(0.06 * f)); turns[at.neck].multiply(roll(-0.16 * f - 0.10 * s.go * s.run)); bones.solve(turns, sizes, root);
+    const bent = Math.max(0, s.crouch); root.copy(up.root); root.x -= MIDDLE.stand; root.y += SOLES.stand - (0.055 + 0.02 * s.trot + 0.03 * s.run) * s.go + 0.012 * bob * s.go * (1 - s.run) + 0.05 * f - 0.14 * s.crouch; s.ahead = -MIDDLE.stand;
+    turns[at.root].multiply(roll(-0.20 * f + 0.05 * bent)); turns[at.spine].multiply(roll(0.32 * f - 0.05 * bent + 0.05 * s.air)); turns[at.chest].multiply(roll(0.09 * f)); turns[at.neck].multiply(roll(-0.21 * f - 0.10 * s.go * s.run)); bones.solve(turns, sizes, root);
     if (Math.abs(s.bend) > 0.001) { for (const [n, share] of [["spine", 0.42], ["chest", 0.42], ["neck", 0.3]]) { face(at[n], s.bend * share, 0); bones.solve(turns, sizes, root); } face(at.tail1, s.bend * 0.6, 0); bones.solve(turns, sizes, root); }
-    for (const leg of legs) step(leg, s, place(bones.world[leg.ids[0]], a.clone()));
+    walkOn(s, legs.map((leg, i) => place(bones.world[leg.ids[0]], hipsAt[i])));
     // Her tail: carried high when she strolls, straight out behind when she runs. It sways faster when she goes; how far it has got adds up over time, or it would whip about whenever her pace changes.
     s.wag = (s.wag + s.dt * (1.3 + 2.2 * s.go)) % (2 * Math.PI); const carried = mix((0.62 - 0.55 * s.trot) * s.go - 0.12 * s.air, 1.48, s.raise); s.high += (carried - s.high) * (s.moves ? 1 - Math.exp(-s.dt * 9) : 1);
     for (let i = 1; i <= 6; i += 1) { const id = at[`tail${i}`], sway = life * Math.sin(s.wag - i * 0.62) * (0.05 + 0.022 * i); turns[id].multiply(q.setFromAxisAngle(UP, sway)).multiply(roll(-s.high * (i === 1 ? 0.95 : i < 4 ? 0.24 : -0.12))); }
@@ -134,5 +176,5 @@ export function mover(coat) {
     if (seated && p.paw && p.paw.share > 0.001) { bones.solve(turns, sizes, root); act(legs[s.paw ? 3 : 1], s.paw ? -1 : 1, p.paw, stands[s.paw]); }
     tailOver(s);
     if (k <= 0.0005) coat.pose("stand", "stand", 0, turns, sizes, root); else if (k >= 0.9995) coat.pose(s.pose, s.pose, 0, turns, sizes, root); else coat.pose("stand", s.pose, k, turns, sizes, root);
-  };
+  }
 }

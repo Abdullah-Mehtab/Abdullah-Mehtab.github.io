@@ -38,7 +38,9 @@ Every word on it is in `index.html`.
 - **A new job** is an edit of three places: the first screen, the last line of the timeline, and `cv.html`. `npm test` fails while they disagree.
 - **The list on the fridge** is read from `todo.html`, so nothing has to be done here when that list changes.
 - **The house** beside the words is drawn by `assets/js/scene/home/` from the files in `assets/models/home/`. The scripts that make those are in `assets/models/_source/home/`, with a README.
-- **Who gets the house** is said once, in the `media` attribute of `home-house.css` in `index.html`. In a narrow window, without a script or without WebGL the page is only its words, laid out by `home.css`, and downloads none of the house.
+- **Who gets the house** is said once, in the `media` attribute of `home-house.css` in `index.html`. In a narrow window, without a script, without WebGL or without a graphics card the page is only its words, laid out by `home.css`, and downloads none of the house.
+- **On a weak computer** the picture of the house gets lighter by itself until it moves evenly: fewer hairs on the cat, then fewer dots. Where nothing helps the page gives the house up and stays at the words that were being read. All of that is decided in `assets/js/scene/home/pace.js`.
+- **A room picked** from the picture of the house is a link to that part of the page (`#study`, `#garage`), and the camera flies there. The button beside the room opens the page that belongs to it.
 - **Two pictures show the page itself**: `home-house.webp` stands in for the house where it is not drawn, and `share-home.jpg` goes with a shared link. Both are in `assets/images/optimized/`. Take them again after a change that shows in them; `assets/images/source/README.md` says how.
 
 ## Checks Before Updating
