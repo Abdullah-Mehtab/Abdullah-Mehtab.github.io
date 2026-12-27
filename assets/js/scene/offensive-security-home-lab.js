@@ -15,10 +15,9 @@ if (canvas && canvas.getContext("webgl2", { antialias: true, powerPreference: "h
     import("./offensive-security-home-lab/04-detection.js"),
     import("../../vendor/three/addons/loaders/GLTFLoader.js"),
     import("../../vendor/three/addons/libs/meshopt_decoder.module.js"),
-    // What is written on the houses is painted into pictures once, so its letters have to be here first.
-    document.fonts.load("400 16px 'IBM Plex Mono'"),
-    document.fonts.load("600 16px 'IBM Plex Mono'"),
-    document.fonts.load("600 46px Archivo")
+    // What is written on the houses is painted into pictures once, so its letters have to be here first. A face that does not arrive,
+    // because a visitor's blocker stops web fonts for one, stops nothing.
+    ...["400 16px 'IBM Plex Mono'", "600 16px 'IBM Plex Mono'", "600 46px Archivo"].map((face) => document.fonts.load(face).catch(() => []))
   ]).then(async ([{ mountFilm }, { buildStage }, { buildOverview }, { buildNetwork }, { buildMethod }, { buildDetection }, { GLTFLoader }, { MeshoptDecoder }]) => {
     // The desk's models are loaded once, before the engine starts, because it builds every act at once and again on a theme change; the
     // stage clones them each time. If one fails to load, the scene does not start and the page stays as it is, which can be read.

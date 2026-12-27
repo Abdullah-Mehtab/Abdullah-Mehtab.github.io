@@ -17,11 +17,9 @@ if (canvas && canvas.getContext("webgl2", { antialias: true, powerPreference: "h
     import("./expression-parser/03-siding.js"),
     import("./expression-parser/04-departure.js"),
     // The sets paint characters into canvases once, when they are built, so the faces have to be loaded first or the paint falls
-    // back to a system font for good.
-    document.fonts.load("600 46px 'IBM Plex Mono'"),
-    // The plates' second lines are this weight.
-    document.fonts.load("400 30px 'IBM Plex Mono'"),
-    document.fonts.load("600 46px Archivo")
+    // back to a system font for good. The plates' second lines are the lighter one. A face that does not arrive, because a visitor's
+    // blocker stops web fonts for one, stops nothing.
+    ...["600 46px 'IBM Plex Mono'", "400 30px 'IBM Plex Mono'", "600 46px Archivo"].map((face) => document.fonts.load(face).catch(() => []))
   ]).then(([{ mountFilm }, { lineBetweenYards }, { buildArrival }, { buildJunction }, { buildSiding }, { buildDeparture }]) => {
     const film = mountFilm({
       canvas,

@@ -5384,10 +5384,12 @@ function routeToFile(pathname) {
 }
 
 // swaps: site paths answered with another file of the repository, for a check that needs the site with one file exchanged.
-function startStaticServer(swaps = {}) {
+// swaps: files that are handed out in place of others. late: how many milliseconds everything under a path is held back, as on a slow connection.
+function startStaticServer(swaps = {}, late = {}) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url || '/', 'http://127.0.0.1');
     const filePath = routeToFile(swaps[url.pathname] || url.pathname);
+    for (const [folder, held] of Object.entries(late)) if (url.pathname.startsWith(folder)) await new Promise((go) => setTimeout(go, held));
     if (!filePath) {
       response.writeHead(400);
       response.end('Bad request');
@@ -8310,6 +8312,75 @@ async function checkFilmWithoutWebGL(baseUrl) {
   }
 }
 
+// The words on a film's labels are painted into pictures once, when its sets are built. Painted before their letters have arrived they keep a
+// substitute for as long as the page is open. And a film that waits for its letters must not wait for ever: a visitor whose blocker stops web
+// fonts never gets them.
+//
+// Both were live until 2026-12-27. Cyber Sentinel painted 344 words in a substitute on a slow connection, which came out when it lost that race in
+// one of the two loads that checkFilmEngineMatchesReference compares. The other three films had no scene at all where fonts are blocked.
+const FILM_LETTERS = '/assets/fonts/';
+const FILM_LETTERS_LATE = ['archivo', 'ibm-plex-mono']; // each late by itself: with both late a film that waits for one of them has the other by then too
+const FILM_LETTERS_LATE_MS = 2500;
+
+// Runs in the page before its own scripts: counts the words painted on canvases, and those whose letters had not arrived. A film that could not
+// start says why in the console, or in a promise nobody caught.
+function watchFilmLetters() {
+  const seen = window.filmLetters = { painted: 0, early: [], stopped: '' };
+  const paint = CanvasRenderingContext2D.prototype.fillText;
+  CanvasRenderingContext2D.prototype.fillText = function noteLetters(words, ...given) {
+    seen.painted++;
+    if (!document.fonts.check(this.font, words)) seen.early.push(words);
+    return paint.call(this, words, ...given);
+  };
+  const tell = console.error;
+  console.error = (...given) => {
+    if (/could not start/.test(String(given[0]))) seen.stopped = given.map(String).join(' ');
+    tell(...given);
+  };
+  window.addEventListener('unhandledrejection', ({ reason }) => { seen.stopped = String(reason); });
+}
+
+async function checkFilmLetters(baseUrl) {
+  const routes = await filmRoutes();
+  if (routes.length === 0) {
+    failures.push('The film letters check found no page carrying the film body class, so it measured nothing.');
+    return;
+  }
+  const files = await readdir(resolve(repoRoot, FILM_LETTERS.slice(1)));
+  const unknown = FILM_LETTERS_LATE.filter((family) => !files.some((name) => name.startsWith(family)));
+  if (unknown.length) {
+    failures.push(`${FILM_LETTERS} has no file that begins with ${unknown.join(' or ')}, so whether the films wait for their letters was not measured.`);
+    return;
+  }
+  const slow = await Promise.all(FILM_LETTERS_LATE.map((family) => startStaticServer({}, { [FILM_LETTERS + family]: FILM_LETTERS_LATE_MS })));
+  const browser = await launchTestBrowser('scene');
+  try {
+    for (const route of routes) for (const site of [...slow, null]) {
+      const blocked = !site;
+      const page = await browser.newPage();
+      try {
+        await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+        if (blocked) {
+          await page.setRequestInterception(true);
+          page.on('request', (request) => { if (!request.isInterceptResolutionHandled() && new URL(request.url()).pathname.startsWith(FILM_LETTERS)) request.abort('blockedbyclient'); });
+        }
+        await page.evaluateOnNewDocument(watchFilmLetters);
+        await openPage(page, `${blocked ? baseUrl : site.baseUrl}${route}?scene-debug`);
+        await page.waitForFunction(() => window.chapterFilm || window.filmLetters.stopped, { timeout: PAGE_PATIENCE_MS }).catch((error) => { if (error?.name !== 'TimeoutError') throw error; });
+        const { film, painted, early, stopped } = await page.evaluate(() => ({ film: Boolean(window.chapterFilm), ...window.filmLetters }));
+        if (!film) failures.push(`${route} has no scene where ${blocked ? "a visitor's browser blocks web fonts" : 'the web fonts arrive late'}${stopped ? `: ${stopped.slice(0, 160)}` : ''}. A face that does not arrive has to stop nothing; see how its file in assets/js/scene/ loads them.`);
+        else if (painted === 0) failures.push(`${route} painted no words on its labels, so whether it waits for their letters was not measured.`);
+        else if (!blocked && early.length) failures.push(`${route} paints ${early.length} of ${painted} words on its labels before their letters have arrived, first "${early[0]}": on a slow connection they keep a substitute. Its file in assets/js/scene/ has to load every face before the sets are built.`);
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+    await Promise.all(slow.map(({ server }) => new Promise((closed) => server.close(closed))));
+  }
+}
+
 // A browser can take a page's graphics context away and give it back: a GPU reset, memory pressure,
 // a tab left idle. three.js registers its own handlers, and the scene was measured on 2026-10-06 to
 // come back whole: while lost 100% of the canvas differed from before, once restored 0%.
@@ -9512,6 +9583,11 @@ const CHECKS = [
     fault: [
       { breaks: 'the page says its scene is live whether or not it is', file: 'assets/js/film.js', find: 'body.classList.add("is-choreographed");', replace: 'body.classList.add("is-choreographed", "scene-live");', says: 'claims its scene is live when the browser has no WebGL' },
       { breaks: "the words on the cards of a film's first screen are never seen", file: 'assets/css/film.css', find: '\nbody.film {', replace: '\nbody.film .stat-card span { opacity: 0 !important; }\nbody.film {', says: 'shows no readable copy for 4 pieces' }
+    ] },
+  { run: checkFilmLetters, served: true, guarantees: "Every film paints the words on its labels with the site's own letters however late they arrive, and has its scene where web fonts are blocked.",
+    fault: [
+      { breaks: 'a film paints its labels before one of their faces has arrived', file: 'assets/js/scene/cyber-sentinel.js', find: '...["600 46px Archivo", ', replace: '...[', says: 'before their letters have arrived' },
+      { breaks: 'a film waits for a face that never comes', file: 'assets/js/scene/expression-parser.js', find: 'document.fonts.load(face).catch(() => [])', replace: 'document.fonts.load(face)', says: "has no scene where a visitor's browser blocks web fonts" }
     ] },
   { run: checkFilmContextRecovery, served: true, guarantees: "On every film, the scene redraws identically after the browser takes its WebGL context away and gives it back.",
     fault: { breaks: 'the scene is hidden once its graphics context comes back', file: 'assets/js/scene/engine.js', find: 'const osReducedMotion = window.matchMedia(', replace: 'canvas.addEventListener("webglcontextrestored", () => { canvas.style.display = "none"; });\n  const osReducedMotion = window.matchMedia(', says: 'does not come back after the context is restored' } },

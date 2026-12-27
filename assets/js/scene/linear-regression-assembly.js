@@ -22,10 +22,8 @@ if (canvas && canvas.getContext("webgl2", { antialias: true, powerPreference: "h
       return response.text();
     }),
     // The scenes paint words into canvases once, when they are built, so the faces have to be loaded first or the paint falls back
-    // to a system font for good.
-    document.fonts.load("400 16px 'IBM Plex Mono'"),
-    document.fonts.load("600 16px 'IBM Plex Mono'"),
-    document.fonts.load("600 46px Archivo")
+    // to a system font for good. A face that does not arrive, because a visitor's blocker stops web fonts for one, stops nothing.
+    ...["400 16px 'IBM Plex Mono'", "600 16px 'IBM Plex Mono'", "600 46px Archivo"].map((face) => document.fonts.load(face).catch(() => []))
   ]).then(([{ mountFilm }, { buildStage }, { buildProgram }, { buildReading }, { buildFitting }, { buildTesting }, program]) => {
     const stage = buildStage(program);
     const film = mountFilm({

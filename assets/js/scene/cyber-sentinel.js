@@ -27,7 +27,10 @@ if (canvas && canvas.getContext("webgl2", { antialias: true, powerPreference: "h
     import("./cyber-sentinel/01-board.js"),
     import("./cyber-sentinel/02-lan.js"),
     import("./cyber-sentinel/03-pipeline.js"),
-    import("./cyber-sentinel/04-outputs.js")
+    import("./cyber-sentinel/04-outputs.js"),
+    // The sets paint words into canvases once, when they are built, so the faces have to be loaded first or the paint falls back to a
+    // system font for good. A face that does not arrive, because a visitor's blocker stops web fonts for one, stops nothing.
+    ...["600 46px Archivo", "400 16px 'IBM Plex Mono'"].map((face) => document.fonts.load(face).catch(() => []))
   ]).then(([{ mountFilm }, { buildBoard }, { buildLan }, { buildPipeline }, { buildOutputs }]) => {
     const film = mountFilm({
       canvas,
