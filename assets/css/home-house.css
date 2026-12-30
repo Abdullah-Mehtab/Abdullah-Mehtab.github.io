@@ -64,7 +64,9 @@ body[data-theme="paper"].home .home-words :is(h1, h2, h3, p) { translate: none !
 /* That of the garage hangs a little lower than the others, or it would hide the car's lamps. */
 .home-rooms [data-room="garage"] span { transform: translateY(88%); }
 /* In a low or a narrow window the house is small and its names with it, or they would lie on each other. */
-@media (min-aspect-ratio: 1000/1000) and (max-height: 599px), (min-aspect-ratio: 1000/1000) and (max-width: 1149px) { .home-rooms span { padding: 0.25em 0.5em 0.32em; font-size: clamp(0.66rem, min(1.42vw, 2.65vh), 0.9rem); } }
+@media (min-aspect-ratio: 1000/1000) and (max-height: 619px), (min-aspect-ratio: 1000/1000) and (max-width: 1149px) { .home-rooms span { padding: 0.25em 0.5em 0.32em; font-size: clamp(0.62rem, min(1.42vw, 2.4vh), 0.9rem); } }
+/* In the lowest the garage's hangs a whole line under the kitchen's: there the two have no room beside each other in every computer's letters. */
+@media (min-aspect-ratio: 1000/1000) and (max-height: 479px) { .home-rooms [data-room="garage"] span { transform: translateY(160%); } }
 
 .home-stairs .home-words { width: min(42vw, 640px); }
 /* The heading and all the lines have to stand in a short laptop window too. */

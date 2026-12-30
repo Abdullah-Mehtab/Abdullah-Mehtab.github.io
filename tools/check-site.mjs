@@ -9075,7 +9075,7 @@ const PLAYED_ASKS = [{ what: 'her paw', at: [-6.2, 0.755, -1.42, 3.14], code: 'K
 const PLAYED_WIDE = { width: 1400, height: 700 }; // the drawn cat of the theme Cassie only sits in the corner of a window as wide as this
 // How far down words reach depends on the letters, and most themes take those the computer has. Cyber brings its own, wider than those of any system, so every machine that runs this sees the same. What the button lay on in these windows: the first screen's last line, one of its own buttons, the last dates of the timeline, the name of a room.
 const PLAYED_LETTERS = 'cyber';
-const PLAYED_SMALL = [{ width: 960, height: 600, stop: 'sky' }, { width: 932, height: 430, stop: 'sky' }, { width: 960, height: 740, stop: 'stairs' }, { width: 1093, height: 500, stop: 'house' }, { width: 932, height: 430, stop: 'house' }];
+const PLAYED_SMALL = [{ width: 960, height: 600, stop: 'sky' }, { width: 932, height: 430, stop: 'sky' }, { width: 960, height: 740, stop: 'stairs' }, { width: 1093, height: 500, stop: 'house' }, { width: 932, height: 430, stop: 'house' }, { width: 915, height: 340, stop: 'house' }];
 
 // Given to the page: what the game changes and has to give back.
 function readPlayedPage() {
@@ -9118,10 +9118,12 @@ async function findButtonOnWords(only) {
   return covered;
 }
 
-// Given to the page while the camera is at the whole house: which of the rooms' names lie on each other.
+// Given to the page while the camera is at the whole house: which of the rooms' names lie on each other, and by how much.
 function findNamesOnNames() {
   const names = [...document.querySelectorAll('.home-rooms span')].filter((el) => el.checkVisibility({ visibilityProperty: true })).map((el) => ({ says: el.textContent.trim(), box: el.getBoundingClientRect() }));
-  return names.length < 2 ? null : names.flatMap((a, i) => names.slice(i + 1).filter((b) => Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left) > 1 && Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top) > 1).map((b) => `"${a.says}" and "${b.says}"`));
+  const across = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const down = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return names.length < 2 ? null : names.flatMap((a, i) => names.slice(i + 1).filter((b) => across(a.box, b.box) > 0 && down(a.box, b.box) > 0).map((b) => `"${a.says}" and "${b.says}" (${across(a.box, b.box).toFixed(1)} px across, ${down(a.box, b.box).toFixed(1)} px down)`));
 }
 
 // Given to the page: in how many frames she does what she was asked for while somebody still pressed the key for walking.
@@ -10987,7 +10989,9 @@ const CHECKS = [
       { breaks: 'in a low window the button does not make way for the first words', file: 'assets/css/home-house.css', find: '.play-as[data-at="sky"] { translate: calc(50% + 1.6vw); }', replace: '', says: 'at the stop "sky" in the letters of the theme cyber' },
       { breaks: 'in a narrow window the button stays in the middle, on the last dates of the timeline', file: 'assets/css/home-house.css', find: '.play-as[data-at="stairs"] { translate: calc(1.6vw - 50%); }', replace: '', says: 'at the stop "stairs" in the letters of the theme cyber' },
       { breaks: 'the button does not come back into the middle over the whole house', file: 'assets/css/home-house.css', find: '.play-as[data-at="stairs"] { translate', replace: '.play-as:not([data-at="sky"]) { translate', says: 'at the stop "house" in the letters of the theme cyber' },
-      { breaks: 'the names of the rooms keep their size over a small house', file: 'assets/css/home-house.css', find: ' .home-rooms span { padding: 0.25em 0.5em 0.32em; font-size: clamp(0.66rem, min(1.42vw, 2.65vh), 0.9rem); }', replace: '', says: 'lie on each other' },
+      { breaks: 'the names of the rooms keep their size over a small house', file: 'assets/css/home-house.css', find: ' .home-rooms span { padding: 0.25em 0.5em 0.32em; font-size: clamp(0.62rem, min(1.42vw, 2.4vh), 0.9rem); }', replace: '', says: 'lie on each other in a window of 1093 x 500' },
+      { breaks: "in the lowest windows the garage's name hangs beside the kitchen's", file: 'assets/css/home-house.css', find: ' .home-rooms [data-room="garage"] span { transform: translateY(160%); }', replace: '', says: 'lie on each other in a window of 915 x 340' },
+      { breaks: 'in the lowest windows the button takes the place the names need', file: 'assets/css/home-house.css', find: '.play-as[data-at="house"] { opacity: 0; pointer-events: none; }', replace: '', says: 'in a window of 915 x 340 lies on the words' },
       { breaks: 'the game begins on a page that rests', file: 'assets/js/scene/home/handover.js', find: 'return over || button.hidden;', replace: 'return over;', says: 'begins although the phone was turned' },
       { breaks: 'a second finger takes the stick away from the first', file: 'assets/js/scene/home/play/play.js', find: 'if (!stick.on) Object.assign(stick,', replace: 'Object.assign(stick,', says: 'and she does not go' },
       { breaks: 'the letters go by their place alone', file: 'assets/js/scene/home/play/play.js', find: 'SAYS[key?.toLowerCase()] ?? code', replace: 'code', says: 'on a French keyboard' },
