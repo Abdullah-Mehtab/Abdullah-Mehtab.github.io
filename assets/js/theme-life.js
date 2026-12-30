@@ -270,13 +270,16 @@
       // Everything that is placed by measuring is placed again when the page changes size:
       // fonts arriving, comments loading, the window resized.
       let pending = 0;
+      let stopped = false;
       const layout = () => {
         pending = 0;
         snap();
         placeDoodles();
       };
+      // The handwriting may arrive after the visitor has gone on to another theme, whose text is
+      // not to be moved any more.
       const relayout = () => {
-        if (!pending) pending = window.requestAnimationFrame(layout);
+        if (!pending && !stopped) pending = window.requestAnimationFrame(layout);
       };
       const resized = new ResizeObserver(relayout);
       resized.observe(document.querySelector("main") || body);
@@ -284,6 +287,7 @@
       document.fonts.ready.then(relayout);
       layout();
       undo.push(() => {
+        stopped = true;
         resized.disconnect();
         window.removeEventListener("resize", relayout);
         if (pending) window.cancelAnimationFrame(pending);
@@ -639,10 +643,10 @@
         backdrop.appendChild(leaf);
         leaves.add(leaf);
       };
-      const leafTimer = window.setInterval(dropLeaf, 700);
-      for (let i = 0; i < 8; i += 1) window.setTimeout(dropLeaf, 150 + i * 250);
+      const timers = [window.setInterval(dropLeaf, 700)];
+      for (let i = 0; i < 8; i += 1) timers.push(window.setTimeout(dropLeaf, 150 + i * 250));
       undo.push(() => {
-        window.clearInterval(leafTimer);
+        timers.forEach((timer) => { window.clearInterval(timer); window.clearTimeout(timer); });
         leaves.forEach((leaf) => leaf.remove());
       });
 

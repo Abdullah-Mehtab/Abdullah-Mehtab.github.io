@@ -1198,7 +1198,8 @@ async function checkVisitorTableOneDoor() {
 // exactly as it found it when the visitor picks another theme, or every theme after it inherits stray classes,
 // styles and elements. Every theme has a life now, Professional included, so the page as written is read with
 // theme-life.js blocked; then each theme is picked on the real page and its life stopped again, and the page must
-// come back to that byte for byte.
+// come back to that byte for byte. Once slowly, and once as somebody in a hurry does it, who has gone on before a
+// theme's letters have arrived.
 async function checkThemeLife(baseUrl) {
   const js = await readFile(resolve(repoRoot, 'assets/js/portfolio-v2.js'), 'utf8');
   const life = await readFile(resolve(repoRoot, 'assets/js/theme-life.js'), 'utf8');
@@ -1219,8 +1220,14 @@ async function checkThemeLife(baseUrl) {
 
   const browser = await launchTestBrowser('plain');
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-  async function open(path, theme, { blockLife = false } = {}) {
+  async function open(path, theme, { blockLife = false, lettersLate = false } = {}) {
     const page = await browser.newPage();
+    if (lettersLate) {
+      await page.evaluateOnNewDocument(() => {
+        const late = new Promise((arrive) => { window.lettersArrive = arrive; });
+        Object.defineProperty(document.fonts, 'ready', { get: () => late });
+      });
+    }
     if (blockLife) {
       // Registered before guardPage, whose listener lets every same-site request through at once.
       await page.setRequestInterception(true);
@@ -1283,6 +1290,19 @@ async function checkThemeLife(baseUrl) {
         }
       } finally {
         await page.close();
+      }
+      const { page: hurried } = await open(path, 'professional', { lettersLate: true });
+      try {
+        for (const theme of withLife) {
+          await pick(hurried, theme);
+          await hurried.evaluate(async () => { for (let i = 0; i < 3; i += 1) await new Promise((done) => requestAnimationFrame(done)); document.body.dataset.theme = 'no-life'; });
+        }
+        await hurried.evaluate(() => window.lettersArrive());
+        await sleep(2500);
+        const after = await snapshot(hurried);
+        if (after !== before) failures.push(`/${path} is not as it was after somebody went through all themes before their letters had arrived: ${firstDifference(before, after)}`);
+      } finally {
+        await hurried.close();
       }
     }
     for (const route of await filmRoutes()) {
@@ -10851,6 +10871,8 @@ const CHECKS = [
       { breaks: 'the cat does not arrive', missing: 'assets/models/home/cat.json', says: 'never brought up its house with the cat in it' },
       { breaks: 'the cat is built 8 ms at a time however long a frame takes', file: 'assets/js/scene/home/warm.js', find: 'purse = Math.min(MOST, Math.max(LEAST, (now - last) * SHARE));', replace: 'purse = LEAST / 2;', says: 'frames to be built where a frame takes' },
       { breaks: 'a room leads to another page', file: 'index.html', find: 'data-room="study" href="#study"', replace: 'data-room="study" href="cv.html"', says: 'leads to cv.html and not to that room' },
+      { breaks: 'Paper still moves the text when its letters arrive after it was left', file: 'assets/js/theme-life.js', find: 'if (!pending && !stopped) pending', replace: 'if (!pending) pending', says: 'before their letters had arrived' },
+      { breaks: 'Forest drops its first leaves after it was left', file: 'assets/js/theme-life.js', find: 'timers.push(window.setTimeout(dropLeaf, 150 + i * 250));', replace: 'window.setTimeout(dropLeaf, 150 + i * 250);', says: 'forest-leaf' },
       { breaks: 'the canvas is made anew after it was drawn on', file: 'assets/js/scene/home/tour.js', find: '[sharpest, hairs] = LEVELS[level]; }', replace: '[sharpest, hairs] = LEVELS[level]; sharpen(); }', says: 'leaves the canvas empty' },
       { breaks: 'the page glides to a room and the camera with it', file: 'assets/css/home-house.css', find: 'html:has(body.home) { scroll-behavior: auto; }', replace: '', says: 'other rooms on the way' },
       { breaks: 'whoever comes back from another tab has everything drawn once more', file: 'assets/js/scene/home/tour.js', find: 'cancelAnimationFrame(asked); ', replace: '', says: 'heavier with every change of tab' },
