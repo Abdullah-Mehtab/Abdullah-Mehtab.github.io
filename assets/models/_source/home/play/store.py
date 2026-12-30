@@ -248,19 +248,31 @@ def jars():
             many([(r - 0.0042, 0.172), (r + 0.005, 0.172), (r + 0.005, 0.215), (0.060, 0.243), (0.060, 0.254)], [(0, 0, 0)], 'pipe', 14, top=False); many([(r + 0.005, 0), (r + 0.005, 0.011), (r - 0.0042, 0.011)], [(0, 0, 0)], 'pipe', 14, top=False); many([(0.065, 0.250), (0.065, 0.283)], [(0, 0, 0)], lid, 14)
 
 
-def balance():
-    """The balance of the bazaar: an iron post bent over like a walking stick, the beam hung from it, two brass pans on chains. One pan stands on the counter, the other hangs."""
-    with at(1.45, TOP_OF_COUNTER, -1.00), numbered(SLICK):
-        box(0.17, 0.012, 0.13, 0, 0, 0, 'metalDark', c=0.003); tube([(0, 0.010, 0), (0, 0.475, 0)] + [(0, 0.475 + 0.045 * math.sin(a), 0.045 - 0.045 * math.cos(a)) for a in [math.pi * k / 6 for k in range(1, 7)]], 0.009, 'steelBlue', 7)
-        with at(0, 0.40, 0.09):
-            for s in (-1, 1): box(0.012, 0.085, 0.003, 0, -0.012, s * 0.008, 'metalDark')
-            tube([(0, 0.070, -0.012), (0, 0.070, 0.012)], 0.004, 'metalDark', 6); tilt = 4
-            with at(rz=tilt): prism([(-0.20, 0.012), (-0.193, -0.004), (-0.10, -0.012), (0, -0.020), (0.10, -0.012), (0.193, -0.004), (0.20, 0.012), (0.186, 0.006), (0.10, 0.008), (0.010, 0.022), (0.002, 0.060), (-0.002, 0.060), (-0.010, 0.022), (-0.10, 0.008), (-0.186, 0.006)], 0.006, 0, 0, 0.003, 'metalDark')
-            for s in (-1, 1):
-                x, y = s * 0.197 * math.cos(math.radians(tilt)), s * 0.197 * math.sin(math.radians(tilt)); low = -0.40 if s < 0 else -0.372
-                many([(0, 0), (0.068, 0.003), (0.095, 0.024), (0.092, 0.025), (0.066, 0.006), (0, 0.004)], [(x, low + 0.0005, 0)], 'brass', 16)
-                for k in range(3): a = 2 * math.pi * k / 3 + 0.5; tube([(x, y, 0), (x + 0.092 * math.cos(a), low + 0.024, 0.092 * math.sin(a))], 0.0018, 'metalDark', 4)
-    for x, wide, narrow, high in ((1.31, 0.021, 0.017, 0.026), (1.40, 0.028, 0.022, 0.035), (1.505, 0.0355, 0.0275, 0.044), (1.635, 0.0445, 0.0345, 0.055)): lathe([(wide, 0), (narrow * 1.03, high - 0.004), (narrow * 0.90, high)], x, TOP_OF_COUNTER, -0.70, 'charcoal', 6, ry=170 * x, smooth=False, caps='t')
+# The balance of the bazaar: how high its beam hangs over the counter, how far its two ends are from the middle, how long the chains of the pans are.
+BALANCE, PIN, ARM, CHAIN = (1.45, TOP_OF_COUNTER, -1.00), 0.53, 0.197, 0.385
+
+
+def balance_post():
+    """What of it stands still: the foot, and an iron post bent over like a walking stick."""
+    with at(*BALANCE), numbered(SLICK):
+        box(0.17, 0.012, 0.13, 0, 0, 0, 'metalDark', c=0.003); tube([(0, 0.010, 0), (0, PIN + 0.005, 0)] + [(0, PIN + 0.005 + 0.045 * math.sin(a), 0.045 - 0.045 * math.cos(a)) for a in [math.pi * k / 6 for k in range(1, 7)]], 0.009, 'steelBlue', 7)
+        with at(0, PIN, 0.09): [box(0.012, 0.085, 0.003, 0, -0.082, s * 0.008, 'metalDark') for s in (-1, 1)]; tube([(0, 0, -0.012), (0, 0, 0.012)], 0.004, 'metalDark', 6)
+
+
+def balance_moves():
+    """What moves when a paw touches it (swings.js): the beam about its pin, and from its ends two brass pans on chains, level with each other because there is nothing in them. Each is drawn round the point it hangs on."""
+    with at(*BALANCE):
+        with part('hungBeam', 0, PIN, 0.09), at(0, -0.066, 0): prism([(-0.20, 0.012), (-0.193, -0.004), (-0.10, -0.012), (0, -0.020), (0.10, -0.012), (0.193, -0.004), (0.20, 0.012), (0.186, 0.006), (0.10, 0.008), (0.010, 0.022), (0.002, 0.060), (-0.002, 0.060), (-0.010, 0.022), (-0.10, 0.008), (-0.186, 0.006)], 0.006, 0, 0, 0.003, 'metalDark')
+        for s, name in ((-1, 'hungPanOne'), (1, 'hungPanTwo')):
+            with part(name, s * ARM, PIN - 0.066, 0.09):
+                many([(0, 0), (0.068, 0.003), (0.095, 0.024), (0.092, 0.025), (0.066, 0.006), (0, 0.004)], [(0, -CHAIN, 0)], 'brass', 16)
+                for k in range(3): a = 2 * math.pi * k / 3 + 0.5; tube([(0, 0, 0), (0.092 * math.cos(a), 0.024 - CHAIN, 0.092 * math.sin(a))], 0.0018, 'metalDark', 4)
+
+
+def iron_weights():
+    """Its four weights, from a small one to a large one, a hand's breadth from the edge of the counter."""
+    for x, wide, narrow, high in ((1.31, 0.021, 0.017, 0.026), (1.40, 0.028, 0.022, 0.035), (1.505, 0.0355, 0.0275, 0.044), (1.635, 0.0445, 0.0345, 0.055)):
+        with loose('iron', x, TOP_OF_COUNTER, -0.70, high, wide, ry=170 * x): lathe([(wide, 0), (narrow * 1.03, high - 0.004), (narrow * 0.90, high)], col='charcoal', seg=6, smooth=False, caps='bt')
 
 
 def loose_tin():
@@ -370,6 +382,22 @@ def onion_net(x, y, q):
                 tube(line, 0.0016, 'boardRed', 3, ends=False)
 
 
+def hanging_net():
+    """The same onions in a net that hangs on a long string from the hook at the ceiling, so low that she reaches it on her hind legs. Drawn round the hook, because it swings (swings.js): 15 onions, a net that lies round them, a tuft where it is tied. Round, because one stands right before it."""
+    q, neck, foot = random.Random(77), -1.815, -2.200; spots = []
+    for y, n, far in ((-2.150, 3, 0.046), (-2.080, 4, 0.064), (-2.008, 4, 0.062), (-1.940, 3, 0.046), (-1.880, 1, 0.0)):
+        for k in range(n): a = 2 * math.pi * (k / n) + y * 9 + q.uniform(-0.12, 0.12); spots.append((far * math.cos(a), y - 0.040, far * math.sin(a), q.uniform(0.041, 0.047), q.uniform(0, 360), (1, 0.92, 1), q.uniform(-35, 35)))
+    line = [(0, -0.86), (0.50, -0.76), (0.88, -0.42), (1.0, 0.0), (0.90, 0.42), (0.60, 0.74), (0.24, 0.94), (0.09, 1.10), (0, 1.36)]
+    for spot in spots: many(line, [spot], ['onion'] * 6 + ['rope'] * 2, 12)
+    # How wide the net is, from its foot to its neck.
+    shape = ((0, 0.012), (0.05, 0.060), (0.14, 0.096), (0.30, 0.116), (0.50, 0.114), (0.68, 0.096), (0.82, 0.062), (0.92, 0.026), (1, 0.010))
+    with numbered(AIRY):
+        for s in (-1, 1):
+            for k in range(8): tube([(wide * math.cos(a), foot + (neck - foot) * t, wide * math.sin(a)) for t, wide in shape for a in [s * 1.6 * t + 2 * math.pi * (k + 0.5 * (s > 0)) / 8]], 0.0014, 'boardRed', 3, ends=False)
+        for k in range(7): a = 2 * math.pi * k / 7; tube([(0.008 * math.cos(a), neck, 0.008 * math.sin(a)), (0.030 * math.cos(a), neck + 0.045, 0.030 * math.sin(a)), (0.042 * math.cos(a), neck + 0.066, 0.042 * math.sin(a))], 0.0016, 'boardRed', 3, ends=False)
+        tube([(0, neck - 0.005, 0), (0, -0.004, 0)], 0.0022, 'rope', 4); lathe([(0.011, neck - 0.008), (0.0145, neck), (0.011, neck + 0.008)], col='rope', seg=8)
+
+
 def egg_trays(x, y, q):
     """Trays of grey pulp, one in the other, the upper one full but for three eggs."""
     w = 0.292; z = ROW - 0.006; pile(w, w, 0.047, 2, 'greyPlaster', x, y, z, q, out=0.003, cut=0.008); top = y + 0.094
@@ -435,9 +463,10 @@ def build():
             shelves()
             with weight(SOME_LIGHT): goods()
             radio()
-        with part('acrossStoreCounter', moves=False): counter(); jars(); balance(); stool(); [square_tin(2.20, y, z, turn, coat, (0, -90)) for y, z, turn, coat in ((0, -2.52, 4, 'metal'), (0.325, -2.52, -3, 'boardGreen'))]
+        with part('acrossStoreCounter', moves=False): counter(); jars(); balance_post(); stool(); [square_tin(2.20, y, z, turn, coat, (0, -90)) for y, z, turn, coat in ((0, -2.52, 4, 'metal'), (0.325, -2.52, -3, 'boardGreen'))]
         with part('acrossStoreSacks', moves=False): open_sacks(); bed_of_sacks()
-        loose_tin()
+        loose_tin(); iron_weights(); balance_moves()
+        with part('hungNet', -0.600 + 0.014, CEILING - 0.082, -0.50): hanging_net()
     with part('acrossStoreCrates', moves=False):
         with seat('crateOne'): full_crate('potato', 'rope', 'soil', [(0, -0.90), (0.96, -0.22), (0.95, 0.30), (0.62, 0.78), (0, 1)], 0.047, (0.98, 1.13, 0.97), 80, 41)
         with seat('crateTwo'): full_crate(SKIN, ['farBrick'] * 4 + ['rope'], 'wine', ONION, 0.048, (1, 0.90, 1), 0, 42)

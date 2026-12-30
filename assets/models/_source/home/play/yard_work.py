@@ -119,7 +119,7 @@ def tap():
 # ---- the plants in their tins ------------------------------------------------------------------------------------------------
 
 def tin(col, drip, handle=False):
-    """An old tin that paint or oil came in: rust where water stands at its foot, ribs pressed into its sides, a rolled rim, earth. The run of paint looks to the yard, which is to -z of these seats."""
+    """An old tin that paint or oil came in: rust where water stands at its foot, ribs pressed into its sides, a rolled rim, earth. The run of paint looks to the yard, which is to -z of these seats. Its bottom is seen once she has knocked it over."""
     w, high, n = 0.23, 0.30, 12; ring_ = lambda q: rounded(2 * q, 2 * q, 0.014); rust = [0.036, 0.044, 0.030, 0.052, 0.061, 0.040, 0.034, 0.026, 0.047, 0.058, 0.050, 0.031]
     def wall(rows, col_, inside=False):
         """A sheet that goes round the tin. rows: how far from its middle, how high; a height may be a list, one for each corner."""
@@ -127,6 +127,7 @@ def tin(col, drip, handle=False):
         add(v, [f if inside else f[::-1] for j in range(len(rows) - 1) for k in range(n) for f in ((j * n + k, j * n + (k + 1) % n, (j + 1) * n + (k + 1) % n, (j + 1) * n + k),)], col_, smooth=True, keep=True)
     with at(ry=180):
         wall([(w / 2 - 0.005, 0), (w / 2, 0.005), (w / 2, rust)], 'rust'); wall([(w / 2, rust), (w / 2, high - 0.004)], col); wall([(w / 2 - 0.0045, high - 0.03), (w / 2 - 0.0045, high - 0.004)], col, True)
+        add([(a, 0.002, b) for a, b in ring_(w / 2 - 0.004)], [tuple(range(n))], 'rust', keep=True)
         tube([(a, high, b) for a, b in ring_(w / 2 - 0.0022)], 0.0055, col, 5, closed=True); box(w - 0.010, 0.014, w - 0.010, 0, high - 0.036, 0, 'soil', c=0.004, skip='b')
         for y in (0.105, 0.195): box(0.165, 0.011, 0.005, 0, y, w / 2 + 0.0015, col, skip='k'); [box(0.005, 0.011, 0.165, s * (w / 2 + 0.0015), y, 0, col, skip='r' if s < 0 else 'l') for s in (-1, 1)]
         with numbered(THIN): flat([(-0.020, high - 0.005), (-0.012, 0.150), (-0.004, 0.143), (0.003, 0.150), (0.007, 0.236), (0.020, 0.244), (0.026, 0.212), (0.036, 0.208), (0.042, 0.222), (0.046, high - 0.005)], w / 2 + 0.0082, drip)
@@ -264,14 +265,15 @@ def garden_chair():
 
 
 def broom():
-    """A broom of straw: a bundle bound tight to hold it by, and below the last string the stalks go apart. It leans on the wall, whose stone foot stands before it."""
+    """A broom of straw: a bundle bound tight to hold it by, and below the last string the stalks go apart. It leans on the wall, whose stone foot stands before it, until a paw makes it slide down."""
     r = random.Random(640); wall = WING[1] - SEATS['broom'][0]; top = 1.05
     turn = math.atan((0.052 - wall - 0.019) / top); down = lambda x, up: (up - x * math.sin(turn)) / math.cos(turn)          # how low a stalk has to go to end so high over the ground
-    with at(0.052, 0, 0, rz=math.degrees(turn)):
+    with loose('broom', 0.052, 0, 0, top, 0.099, rz=math.degrees(turn)):
         with numbered(LINE):
             skirt = [(0.016, 0.62), (0.024, 0.46), (0.047, 0.24), (0.064, 0.055)]; n = 16; v = []
             for q, y in skirt: v += [(q * (1.45 if y < 0.5 else 1.1) * math.cos(a) * (1 - 0.07 * (k % 2)), (down(q * 1.45 * math.cos(a), r.uniform(0.030, 0.075)) if y < 0.1 else y), q * 0.80 * math.sin(a) * (1 - 0.07 * (k % 2))) for k, a in enumerate([2 * math.pi * k / n for k in range(n)])]
             for col, odd in (('jute', 0), ('bamboo', 1)): add(v, [(j * n + k, (j + 1) * n + k, (j + 1) * n + (k + 1) % n, j * n + (k + 1) % n) for j in range(3) for k in range(n) if k // 2 % 2 == odd], col, keep=True, flip=True)
+            add([(q * 1.45 * math.cos(a) * 0.93, 0.085, q * 0.80 * math.sin(a) * 0.93) for q, _ in skirt[-1:] for a in [2 * math.pi * k / n for k in range(n)]], [tuple(range(n))], 'jute', keep=True)          # what one looks into when it lies there
             for k in range(30): a = 2 * math.pi * k / 30 + r.uniform(-0.1, 0.1); q = r.uniform(0.86, 1.06); tube([(0.052 * q * math.cos(a), 0.28, 0.030 * q * math.sin(a)), (0.099 * q * math.cos(a), down(0.099 * q * math.cos(a), r.uniform(0.001, 0.012)), 0.054 * q * math.sin(a))], 0.0022, 'bamboo' if k % 3 else 'jute', 3, taper=(0.0028, 0.0012), ends=False)
             lathe([(0.0175, 0.80), (0.0190, 0.90), (0.0175, 1.02), (0.0100, top), (0, top)], col='jute', seg=9); [lathe([(0.018, y - 0.008), (0.0225, y), (0.018, y + 0.008)], col='rope', seg=12) for y in (0.85, 0.99)]
         with numbered(SLICK), weight(FAR_OFF), at(s=(1.5, 1, 0.95)): lathe([(0.040, 0.045), (0.031, 0.24), (0.016, 0.46), (0.012, 0.57)], col='jute', seg=8, smooth=False, caps='b')          # nobody sees it among the stalks, but she goes round it and not through
@@ -362,17 +364,15 @@ def build():
             with seat('tub'): tub()
             with beside('tub'): wet(0.02, 0.05, 0.98, 0.80, 611)
             with seat('tap'): tap()
-        with part('yardTins', moves=False):
-            with seat('tinOne'): tin('metal', 'ivory'); aloe(random.Random(601))
-            with seat('tinTwo'): tin('steelGreen', 'cementPale', True); mint(random.Random(602))
-            with seat('tinThree'): tin('beige', 'doorBlue'); money_plant(random.Random(603))
+        for name, col, drip, handle, grows, seed in (('tinOne', 'metal', 'ivory', False, aloe, 601), ('tinTwo', 'steelGreen', 'cementPale', True, mint, 602), ('tinThree', 'beige', 'doorBlue', False, money_plant, 603)):
+            with seat(name), stands('pot', 0.306, 0.115): tin(col, drip, handle); grows(random.Random(seed))
         with part('yardAir', moves=False):
             with seat('airConditioner'): cooler_outside()
             with beside('airConditioner'): wet(-0.500, 0.02, 0.26, 0.20, 620, n=22)
         with part('yardLadder', moves=False), seat('ladder'): ladder()
+        with seat('chair'), stands('chair', 0.815, 0.262): garden_chair()
+        with seat('broom'): broom()
         with part('yardCorner', moves=False):
-            with seat('chair'): garden_chair()
-            with seat('broom'): broom()
             with seat('blueDrum'): blue_drum()
             with beside('blueDrum'): box(0.112, 0.070, 0.108, 0.060, 0.922, -0.130, 'brickOne', c=0.006, ry=24)
             with seat('gasBottle'): gas_bottle()

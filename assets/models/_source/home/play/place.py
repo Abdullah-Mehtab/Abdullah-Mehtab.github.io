@@ -78,8 +78,10 @@ SEATS = {
     'teaStall': (5.90, GROUND, 11.55, 180, 2.0, 0.55, 1.25), 'benchLong': (5.90, ROAD, 9.55, 0, 1.50, 0.30, 0.43), 'benchShort': (4.35, ROAD, 9.25, 90, 1.10, 0.30, 0.43), 'stallGas': (4.62, GROUND, 11.73, 0, 0.32, 0.32, 0.62),
     'crateOne': (-4.37, GROUND, 11.775, 4, 0.50, 0.35, 0.30), 'crateTwo': (-4.37, GROUND, 11.325, -5, 0.50, 0.35, 0.30), 'drum': (23.08, ROAD, 10.12, 0, 0.58, 0.58, 0.88), 'tyres': (22.91, ROAD, 5.31, 0, 0.64, 0.64, 0.40),
     'football': (1.90, ROAD, 7.20, 0, 0.22, 0.22, 0.22),
+    # in the house: the bell and the clay lamp on the stone ring round the courtyard's tree, and two light switches, on the tiles beside the stove and over the tool chest; the last number is how far up their pipe goes
+    'bell': (-1.014, 0.43, -2.752, 0, 0.21, 0.21, 0.14), 'clayLamp': (-1.262, 0.43, -2.712, 0, 0.10, 0.11, 0.07), 'switchKitchen': (-4.92, 1.18, -3.794, 0, 0.13, 0.17, 0.42), 'switchGarage': (-8.40, 1.17, -2.66, -90, 0.13, 0.17, 1.71),
     # the yard: along the back wall of the house, from the left
-    'sandals': (1.41, GROUND, -9.76, 0, 0.34, 0.40, 0.08), 'tinOne': (1.95, GROUND, -9.75, 4, 0.23, 0.23, 0.70), 'tinTwo': (2.55, GROUND, -9.77, -7, 0.23, 0.23, 0.70), 'tinThree': (3.15, GROUND, -9.74, 11, 0.23, 0.23, 0.85),
+    'sandals': (1.41, GROUND, -9.76, 0, 0.34, 0.40, 0.08), 'tinOne': (1.95, GROUND, -9.75, 4, 0.23, 0.23, 0.70), 'tinTwo': (2.86, GROUND, -9.77, -7, 0.23, 0.23, 0.70), 'tinThree': (3.92, GROUND, -9.74, 11, 0.23, 0.23, 0.85),          # so far apart that each can fall over without its plant going through the next
     'airConditioner': (5.55, 0.52, -9.60, 180, 0.80, 0.30, 0.56), 'gully': (7.60, GROUND, -9.72, 0, 0.32, 0.32, 0.03), 'socket': (8.36, 1.25, BACKWALL, 180, 0.12, 0.06, 0.12), 'washingMachine': (8.86, GROUND, -9.76, 180, 0.74, 0.46, 0.92),
     'tap': (9.85, 0.66, BACKWALL, 180, 0.10, 0.22, 0.12), 'tub': (9.85, GROUND, -9.84, 0, 0.62, 0.62, 0.30), 'ladder': (12.02, GROUND, BACKWALL, 180, 0.52, 0.50, 4.2),
     # along the left side: the wing's wall, then the neighbour's
@@ -125,5 +127,5 @@ def inside(letter, x):
 # Triangles, and square metres of light at full weight (area times weight, squared weight). Together they have to stay under what one sheet holds.
 MAY_USE = {
     'groundwork': (22500, 310), 'closings': (17500, 185), 'backwall': (15500, 52), 'rooftop': (20500, 55), 'yard_walls': (11000, 45), 'yard_rest': (14000, 30), 'yard_work': (18300, 28), 'pump': (4500, 6), 'mango': (8500, 0),
-    'front_a': (13500, 27), 'front_b': (10500, 28), 'front_c': (7500, 20), 'front_d': (14000, 38), 'front_e': (10500, 34), 'front_f': (11000, 30), 'store': (30500, 62), 'teastall': (8200, 12), 'fruitcart': (14500, 12), 'rickshaw': (10500, 24), 'twowheelers': (14600, 12),
-    'cabling': (7500, 6), 'faraway': (15200, 80), 'known_places': (4500, 0)}
+    'front_a': (13500, 27), 'front_b': (10500, 28), 'front_c': (7500, 20), 'front_d': (14000, 38), 'front_e': (10500, 34), 'front_f': (11000, 30), 'store': (34300, 62), 'teastall': (8200, 12), 'fruitcart': (14500, 12), 'rickshaw': (10500, 24), 'twowheelers': (14600, 12),
+    'indoors': (3000, 1.5), 'cabling': (7500, 6), 'faraway': (15200, 80), 'known_places': (4500, 0)}

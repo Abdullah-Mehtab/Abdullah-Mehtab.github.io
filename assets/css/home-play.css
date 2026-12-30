@@ -15,10 +15,16 @@
 .play-hud kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px 2px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 6px; background: rgba(8, 10, 16, 0.6); color: inherit; font: inherit; font-size: 0.86em; text-align: center; text-shadow: none; }
 .play-hints { position: absolute; left: 50%; bottom: 26px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 20px; width: max-content; max-width: 92vw; margin: 0; padding: 10px 22px; border-radius: 999px; background: rgba(8, 10, 16, 0.55); font-size: 1.05rem; transform: translateX(-50%); transition: opacity 900ms ease; }
 .play-hints.is-gone { opacity: 0; }
+.play-note { bottom: 92px; }
 .play-hud button { pointer-events: auto; min-height: 44px; padding: 0 16px; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 999px; background: rgba(8, 10, 16, 0.62); color: inherit; font: inherit; font-size: 0.95rem; cursor: pointer; }
 .play-label { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; }
 .play-tip { position: absolute; left: 0; top: 0; margin: 0; white-space: nowrap; font-size: 1rem; will-change: transform; }
 .play-end { position: absolute; right: 18px; top: 16px; }
+/* The game is paused: the picture stands still behind this, and a click anywhere goes on. */
+.play-pause { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; background: rgba(4, 6, 11, 0.5); cursor: pointer; pointer-events: auto; }
+.play-pause p { margin: 0 0 6px; font-size: 1.7rem; font-weight: 750; }
+.play-pause button { min-width: 230px; }
+.play-pause button:first-of-type { border-color: transparent; background: #f4efe6; color: #0b0d12; text-shadow: none; }
 .play-waits { position: absolute; left: 50%; top: 50%; margin: 0; padding: 12px 22px; border-radius: 999px; background: rgba(8, 10, 16, 0.72); font-size: 1.05rem; transform: translate(-50%, -50%); }
 .play-pads { position: absolute; right: 16px; bottom: 22px; display: grid; gap: 10px; }
 .play-pads button { min-width: 78px; min-height: 52px; touch-action: none; }

@@ -118,15 +118,18 @@ export function mover(coat) {
   const stands = [new THREE.Vector3(), new THREE.Vector3()], hipsAt = legs.map(() => new THREE.Vector3()); let lungs = 0, depth = 1;
   const before = SETTLED.map(() => new THREE.Quaternion()), held = new THREE.Vector3();
   // Her tail is not the same on both sides. When she changes sides it goes on from where it was, and over into its other shape in a third of a second.
-  const TAIL = [1, 2, 3, 4, 5, 6].map((n) => at[`tail${n}`]), shown = TAIL.map(() => new THREE.Quaternion()), other_ = TAIL.map(() => new THREE.Quaternion()); let over = 0;
-  function tailOver(s) { if (s.turnedOver) { over = 1; shown.forEach(({ x, y, z, w }, i) => other_[i].set(-x, -y, z, w)); } if (over > 0) { TAIL.forEach((id, i) => turns[id].slerp(other_[i], soft(over))); over = Math.max(0, over - s.dt / 0.35); } shown.forEach((t, i) => t.copy(turns[TAIL[i]])); }
+  // Played, she sits down with it wherever it is just then. Each joint goes the short way to its place, and when that comes to lie on the other side it goes over no faster than a tail does (LASHES, radians a second).
+  const TAIL = [1, 2, 3, 4, 5, 6].map((n) => at[`tail${n}`]), shown = TAIL.map(() => new THREE.Quaternion()), other_ = TAIL.map(() => new THREE.Quaternion()), LASHES = 16; let over = 0;
+  function tailOver(s, k) { if (s.turnedOver) { over = 1; shown.forEach(({ x, y, z, w }, i) => other_[i].set(-x, -y, z, w)); } if (over > 0) { TAIL.forEach((id, i) => turns[id].slerp(other_[i], soft(over))); over = Math.max(0, over - s.dt / 0.35); } if (s.body && !s.fresh && k > 0 && k < 1) TAIL.forEach((id, i) => { const far = turns[id].angleTo(shown[i]), most = LASHES * s.dt; if (far > most) turns[id].slerp(shown[i], 1 - most / far); }); shown.forEach((t, i) => t.copy(turns[TAIL[i]])); }
   // Half way down or up, her trunk tilts and sinks until all four paws are on the ground again, and her tail stays above it.
   function settle(down, k, hang, root0) {
     const between = (n) => { const [l, r] = [at[`${n}L`], at[`${n}R`]], up = poses.stand.world; return { l, r, y: mix((up[l].elements[13] + up[r].elements[13]) / 2, (down.world[l].elements[13] + down.world[r].elements[13]) / 2, k) }; }, front = between("toes"), hind = between("pad"), middle = (f, i) => (bones.world[f.l].elements[12 + i] + bones.world[f.r].elements[12 + i]) / 2;
     for (let n = 0; n < 3; n += 1) { bones.solve(turns, sizes, root); const tilt = Math.atan2(middle(front, 1) - front.y - middle(hind, 1) + hind.y, middle(front, 0) - middle(hind, 0)); turns[at.root].premultiply(roll(-tilt)); bones.solve(turns, sizes, root); root.y += hind.y - middle(hind, 1); }
     // No joint goes lower on the way than it is at either end of it: a leg that lay out to the side does not come up through what she lies on.
     bones.solve(turns, sizes, root); let sunk = 0; for (const j of BODY) sunk = Math.max(sunk, Math.min(poses.stand.world[at[j]].elements[13], down.world[at[j]].elements[13]) + root0 - bones.world[at[j]].elements[13]); root.y += sunk;
-    if (hang < 0.5) for (let i = 1; i < 6; i += 1) { bones.solve(turns, sizes, root); const from = bones.world[at[`tail${i}`]].elements, to = bones.world[at[`tail${i + 1}`]].elements, low = 0.075 - to[13]; if (low <= 0) continue; const long = Math.hypot(to[12] - from[12], to[13] - from[13], to[14] - from[14]), lift = Math.asin(clamp((0.075 - from[13]) / long, -1, 1)) - Math.asin(clamp((to[13] - from[13]) / long, -1, 1)); a.set(from[14] - to[14], 0, to[12] - from[12]).normalize(); turnOf(bones.world[at[`tail${i}`]], q1); b.copy(a).applyQuaternion(q2.copy(q1).invert()); turns[at[`tail${i}`]].multiply(q.setFromAxisAngle(b, lift)); }
+    // A pose that has its tail lower than that, down in something, keeps it there (play/poses.js).
+    const lowest = down.skin ? Math.min(0.075, ...[2, 3, 4, 5, 6].map((i) => down.world[at[`tail${i}`]].elements[13])) : 0.075;
+    if (hang < 0.5) for (let i = 1; i < 6; i += 1) { bones.solve(turns, sizes, root); const from = bones.world[at[`tail${i}`]].elements, to = bones.world[at[`tail${i + 1}`]].elements, low = lowest - to[13]; if (low <= 0) continue; const long = Math.hypot(to[12] - from[12], to[13] - from[13], to[14] - from[14]), lift = Math.asin(clamp((lowest - from[13]) / long, -1, 1)) - Math.asin(clamp((to[13] - from[13]) / long, -1, 1)); a.set(from[14] - to[14], 0, to[12] - from[12]).normalize(); turnOf(bones.world[at[`tail${i}`]], q1); b.copy(a).applyQuaternion(q2.copy(q1).invert()); turns[at[`tail${i}`]].multiply(q.setFromAxisAngle(b, lift)); }
   }
   // Turns a joint about the cat's own upright line and across it, whatever way the bones before it point.
   function face(id, yaw, pitch) { turnOf(bones.world[id], q1); q2.copy(q1).invert(); a.copy(UP).applyQuaternion(q2); b.copy(SIDE).applyQuaternion(q2); turns[id].multiply(q.setFromAxisAngle(a, yaw)).multiply(q.setFromAxisAngle(b, pitch)); }
@@ -153,11 +156,12 @@ export function mover(coat) {
     for (const [n, side] of [["earL", 1], ["earR", -1]]) turns[at[n]].multiply(q.setFromAxisAngle(UP, side * 0.30 * s.run * s.go));
     }
     // Down into the seat, or up out of it: her hind quarters lead, her forelegs follow.
-    if (k > 0) { b.copy(down.root); b.x -= MIDDLE[s.pose]; b.y += SOLES[s.pose]; root.lerp(b, k); for (let i = 0; i < count; i += 1) { const name = bones.names[i], early = /thigh|shank|foot|pad|root|tail/.test(name) ? soft(clamp(s.seated * 1.18)) : k; turns[i].slerp(down.turns[i], early); sizes[i] = mix(sizes[i], down.sizes[i], k); } }
+    if (k > 0) { b.copy(down.root); b.x -= MIDDLE[s.pose] ?? 0; b.y += SOLES[s.pose] ?? 0; root.lerp(b, k); for (let i = 0; i < count; i += 1) { const name = bones.names[i], early = /thigh|shank|foot|pad|root|tail/.test(name) ? soft(clamp(s.seated * 1.18)) : k; turns[i].slerp(down.turns[i], early); sizes[i] = mix(sizes[i], down.sizes[i], k); } }
     // With something close behind her the tail comes down along her side and not backwards.
     if (s.aside > 0.01 && k > 0 && k < 1) { const down_ = down.world[at.tail4].elements[14] > 0 ? 1 : -1; bones.solve(turns, sizes, root); face(at.tail1, -down_ * 1.1 * Math.sin(Math.PI * k) * s.aside, 0); }
-    // In the air there is no ground to keep them on: what settle does fades as she takes off.
-    if (k > 0.0005 && k < 0.9995 && s.air < 0.999) { SETTLED.forEach((n, i) => before[i].copy(turns[at[n]])); held.copy(root); settle(down, k, s.hang, Math.min(SOLES.stand, SOLES[s.pose])); SETTLED.forEach((n, i) => turns[at[n]].slerp(before[i], s.air)); root.lerp(held, s.air); }
+    // In the air there is no ground to keep them on: what settle does fades as she takes off. Played, she may stand with one paw on the arm of a chair or a step lower, and it comes in softly, or all of her would jump level in one picture.
+    const loose = Math.max(s.air, s.body ? 1 - soft(k / 0.35) : 0);
+    if (k > 0.0005 && k < 0.9995 && s.air < 0.999) { SETTLED.forEach((n, i) => before[i].copy(turns[at[n]])); held.copy(root); settle(down, k, s.hang, Math.min(SOLES.stand, SOLES[s.pose] ?? 0)); SETTLED.forEach((n, i) => turns[at[n]].slerp(before[i], loose)); root.lerp(held, loose); }
     if (s.hang > 0.001) { const base = q2.copy(down.turns[at.root]), first = s.hangs - 1; parent.copy(base); for (let i = 0; i < 6; i += 1) { const id = at[`tail${i + 1}`], sway = life * Math.sin(t * 0.9 - i * 0.7) * (0.015 + 0.035 * i);
       if (i < first) { parent.multiply(turns[id]); continue; }          // so far it still lies on something
       if (first === 0) qa.setFromAxisAngle(SIDE, sway).multiply(hanging[i]); else { const j = Math.min(i, 4); place(down.world[at[`tail${j + 2}`]], a).sub(place(down.world[at[`tail${j + 1}`]], b)).normalize(); b.copy(a); b.y -= DROOP[Math.min(i - first, 3)]; b.normalize(); turnOf_(down.world[id], q1); qa.setFromAxisAngle(SIDE, sway * 0.5).multiply(q.setFromUnitVectors(a, b)).multiply(q1); }
@@ -177,7 +181,7 @@ export function mover(coat) {
     // Her head to one side: about the way her nose points.
     turns[at.neck].multiply(q.setFromAxisAngle(AHEAD, (tilt + p.nod[2]) * 0.3)); turns[at.head].multiply(q.setFromAxisAngle(AHEAD, (tilt + p.nod[2]) * 0.7));
     if (seated && p.paw && p.paw.share > 0.001) { bones.solve(turns, sizes, root); act(legs[s.paw ? 3 : 1], s.paw ? -1 : 1, p.paw, stands[s.paw]); }
-    tailOver(s);
-    if (k <= 0.0005) coat.pose("stand", "stand", 0, turns, sizes, root); else if (k >= 0.9995) coat.pose(s.pose, s.pose, 0, turns, sizes, root); else coat.pose("stand", s.pose, k, turns, sizes, root);
+    tailOver(s, k);
+    const { skin = s.pose } = down; if (k <= 0.0005) coat.pose("stand", "stand", 0, turns, sizes, root); else if (k >= 0.9995) coat.pose(skin, skin, 0, turns, sizes, root); else coat.pose("stand", skin, k, turns, sizes, root);
   }
 }

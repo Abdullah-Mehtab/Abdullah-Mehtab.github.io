@@ -12,6 +12,7 @@ export const fetched = async (name) => { const answer = await fetch(`${files}${n
 // For what is asked for now and taken later: whether it came is told to whoever takes it, and not to the console before that.
 export const later = (promise) => { promise.catch(() => {}); return promise; };
 
+const SMALL = /^(loose|stands|hung|lever)/;
 const GLINTS = 16;          // so many lamps are seen in still water, the largest ones
 // A soft light round every bulb. It is drawn a little nearer than the bulb, so that the bulb does not cut it in two, and smaller the further off it is. fades: after so many metres a third of it is left; least: how many dots wide it is at the least. uPassed: a lamp across the road shines once the camera has passed it, as what it hangs on is only drawn then.
 function halos(list, shared, fades, least) {
@@ -26,10 +27,10 @@ export async function bringCity({ shared, renderer, camera, scene }, between, co
   // It has a sheet of light, a size and a table of its own. How bright the rooms are, the time and the colours of the light it shares with the house.
   const own = { ...shared, uBetween: between, uComes: comes, uGoes: { value: 0 }, uHaze: { value: 0 }, uPassed: { value: 0 }, uFlood: { value: 0 }, uGlints: { value: Array.from({ length: GLINTS }, () => new THREE.Vector4(0, -99, 0, 0)) } }, asked = later(fetched("city.bin.gz").then(unpacked)), table = JSON.parse(await (await fetched("city.json")).text()), get = (name) => (name === "light-screens.webp" ? black() : fetched(name.replace("light-", "city-"))), city = planHouse(table, own, { PLAYED: 1, HAZE: 1, GLINTS }), lights = lightsOf(get, own, renderer, day), { group, parts } = city, first = later(lights.first); clears.push(lights.end);          // planned first: that is what gives it a uThere of its own
   const lists = await unpack(await asked, table.corners, table.triangles, turn), scale = table.span / 65535; shapeParts(parts, lists);
-  for (const entry of table.parts) {
+  const middle = new THREE.Vector3().setScalar(-table.span / 2); for (const entry of table.parts) {
     const { geometry } = parts[entry.name], low = [Infinity, Infinity, Infinity], top = [-Infinity, -Infinity, -Infinity];
-    // What is outside the window is not drawn: each block knows how large it is.
-    if (entry.at) continue; for (let t = entry.start; t < entry.start + entry.count; t += 1) { const i = lists.ids[t] * 3; for (let k = 0; k < 3; k += 1) { const v = lists.place[i + k]; if (v < low[k]) low[k] = v; if (v > top[k]) top[k] = v; } } const box = new THREE.Box3(new THREE.Vector3(...low).multiplyScalar(scale).add(city.low), new THREE.Vector3(...top).multiplyScalar(scale).add(city.low)); geometry.boundingBox = box; geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere()); parts[entry.name].frustumCulled = true;
+    // What is outside the window is not drawn: each block knows how large it is, and so does every small thing that can be moved, wherever it is by then.
+    if (entry.at && !SMALL.test(entry.name)) continue; for (let t = entry.start; t < entry.start + entry.count; t += 1) { const i = lists.ids[t] * 3; for (let k = 0; k < 3; k += 1) { const v = lists.place[i + k]; if (v < low[k]) low[k] = v; if (v > top[k]) top[k] = v; } } const from = entry.at ? middle : city.low, box = new THREE.Box3(new THREE.Vector3(...low).multiplyScalar(scale).add(from), new THREE.Vector3(...top).multiplyScalar(scale).add(from)); geometry.boundingBox = box; geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere()); parts[entry.name].frustumCulled = true;
   }
   // The neighbours and all that is behind them have only the sky behind them. They come out of the haze as well: in dots alone a large wall before the sky looks like grain.
   const paints = new Map(); for (const part of Object.values(parts).filter(({ name }) => /^(neighbour|near|far|last|known)/.test(name))) { const { vertexShader, fragmentShader, defines, uniforms, uniformsGroups } = part.material; if (!paints.has(part.material)) paints.set(part.material, Object.assign(new THREE.ShaderMaterial({ vertexShader, fragmentShader, defines, uniforms: { ...uniforms, uHaze: { value: 1 } } }), { uniformsGroups })); part.material = paints.get(part.material); }

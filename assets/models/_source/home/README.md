@@ -52,12 +52,14 @@ its roofs, about the yard behind it and one stretch of the street before it. For
   onto the terraces, cups and jars stand loose, and wires and leaves say that nobody meets them. `play/finish.py` adds the
   stairs to the roofs, the balcony behind and the inside of the front walls, `play/mango.py` the tree in the yard.
 - `city.json` and its files: what stands round it. `play/city.py` lists the scripts, one for each house across the road, for the
-  store, the tea stall, the yard and so on. `play/place.py` says where every single thing stands and how much room, how many
+  store, the tea stall, the yard and so on, and `play/indoors.py` for the few things in the rooms that only a player finds. `play/place.py` says where every single thing stands and how much room, how many
   triangles and how much light it may take. `play/pieces.py` has what several of them share: wheels, pots, doors, shutters,
   pipes. Beyond the houses nobody reaches it is plain on purpose (`faraway.py`, `known_places.py`). Which house stands where
   out there is in `play/far_blocks.json`, one to a line; `tools/far_blocks.py` has laid them out, and with `-- --check` it says
   how well the known places are seen from the roofs, for instance after a house was moved by hand.
 - `probes.json`: how much light arrives at the places where she can be, well over a thousand of them.
+- `lamps.json`: every lamp, where it is, how strong, and where it points (`play/lamps.py`). The light sheets only know how bright a place is and
+  not who lights it, and she throws her shadow away from one lamp, the one that lights the ground at her feet most.
 
 ```
 HOUSE_WORK=<a folder outside the repository> BLENDER=<path to blender> HOUSE_GPU=1 \
@@ -91,6 +93,11 @@ once the camera has passed it.
   one of the two is seen double for so long.
 - Some faces carry a number that says what they are to her: nobody meets them, nobody stands on them, claws hold on them. The
   list is in `loosen.py`: search it for `AIRY, SLICK`.
+- What can be moved is a part of its own, and the beginning of its name says what it is: `loose` a small thing that falls,
+  `stands` a larger one that carries her until she knocks it over (`loose()` and `stands()` in `loosen.py`), `hung` something
+  that swings (`swings.js` knows each by its name), `lever` something a paw presses (`press.js`). None of them throws a
+  shadow into the light sheets, because that would stay behind when the thing goes. It is seen from below once it lies on its
+  side, so it needs a bottom, and it needs room to fall, for what grows in it as well.
 - What only colours something (a stain, a line on the road, a painted word) lies a few millimetres before it and is numbered
   `THIN`. It throws no shadow and is shown in the light of what is behind it. Without that number it gets a light of its own,
   and one sees its border.

@@ -1,10 +1,10 @@
-# ABOUTME: Everything that stands round the house while the cat is played: the street before it, the yard behind it, the neighbours, what lies on the roofs, and the city far away. Each has a script of its own; this one only calls them.
+# ABOUTME: Everything that stands round the house while the cat is played: the street before it, the yard behind it, the neighbours, what lies on the roofs, and the city far away; and the few things in the house that only a player finds. Each has a script of its own; this one only calls them.
 # ABOUTME: Where a thing stands is said in place.py and nowhere else. The mango tree and the bushes are not here: only the house's own file has leaves (mango.py).
 import importlib
 from kit import *
 from plan import FRONT
 
-SCRIPTS = ('groundwork', 'closings', 'backwall', 'rooftop', 'yard_walls', 'yard_rest', 'yard_work', 'pump', 'front_a', 'front_b', 'front_c', 'front_d', 'front_e', 'front_f', 'store', 'teastall', 'fruitcart', 'rickshaw', 'twowheelers', 'cabling', 'faraway', 'known_places')
+SCRIPTS = ('groundwork', 'closings', 'backwall', 'rooftop', 'yard_walls', 'yard_rest', 'yard_work', 'pump', 'front_a', 'front_b', 'front_c', 'front_d', 'front_e', 'front_f', 'store', 'teastall', 'fruitcart', 'rickshaw', 'twowheelers', 'indoors', 'cabling', 'faraway', 'known_places')
 
 
 def build():

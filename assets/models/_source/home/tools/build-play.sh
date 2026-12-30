@@ -38,7 +38,7 @@ for what in "$@"; do
       PLACES="$mine/places.json" node $here/tools/ways.mjs
       node $here/tools/probes.mjs "$mine/places.json" "$mine/steps.json"
       in_blender house "$mine" probes "$mine/steps.json" "$mine/got.npz" "${RAYS:-160}"
-      "$python" -I $here/tools/probes.py "$mine/steps.json" "$mine/got.npz" "$models/probes.json" ;;
+      "$python" -I $here/tools/probes.py "$mine/steps.json" "$mine/got.npz" "$models/probes.json"; cp "$mine/lamps.json" "$models/" ;;
     *) echo "There is nothing called $what to make: lay, house, city or probes." >&2; exit 2 ;;
   esac
   echo "$what: done"

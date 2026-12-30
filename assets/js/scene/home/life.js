@@ -67,7 +67,7 @@ export function bringToLife(house, art, shared, reach) {
 
     // The workshop: the graph of alarms moves on, the robot follows its line, the train goes round through the walls.
     if (seen(p.sentinel) && art.sentinel) { const tick = Math.floor(time * 1.2); if (tick !== now_.tick) { now_.tick = tick; art.sentinel.again({ t: time }); } }
-    if (p.robot) { now_.way = (now_.way + (moves ? dt * 0.052 : 0)) % 1; const [x, y, z] = robotLine(now_.way), [ax, , az] = robotLine(now_.way + 0.012); robot.set(x, y, z); p.robot.position.copy(robot); p.robot.rotation.set(0, Math.atan2(-(az - z), ax - x), 0); }
+    if (p.robot) { now_.way = (now_.way + (moves ? dt * 0.052 * (p.robot.userData.pace ?? 1) : 0)) % 1; const [x, y, z] = robotLine(now_.way), [ax, , az] = robotLine(now_.way + 0.012); robot.set(x, y, z); p.robot.position.copy(robot); p.robot.rotation.set(0, Math.atan2(-(az - z), ax - x), 0); }
     // Through the kitchen, under the courtyard where nobody sees it, through the workshop, and round again.
     if (p.train) { const run = (time * 0.62 + 10.4) % 13.6; p.train.position.x = !moves ? 6.1 : run < 6.8 ? -9.0 + run : 2.6 + run - 6.8; }
 

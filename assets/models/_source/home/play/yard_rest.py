@@ -151,21 +151,21 @@ def on_roll(a, b, roll):
 
 
 def moorha():
-    """The stool of every Punjabi yard: two layers of straight canes that cross between two rolls, a band of red cloth round their waist, a seat of woven string."""
-    lathe([(ROLL + FOOT_ROLL[0] * math.cos(math.radians(b)), FOOT_ROLL[1] + FOOT_ROLL[0] * math.sin(math.radians(b))) for b in (-110, -40, 15, 70, 130)], col='rubber', seg=24)
+    """The stool of every Punjabi yard: two layers of straight canes that cross between two rolls, a band of red cloth round their waist, a seat of woven string. She can knock it over, and then one looks into it from below."""
+    lathe([(ROLL + FOOT_ROLL[0] * math.cos(math.radians(b)), FOOT_ROLL[1] + FOOT_ROLL[0] * math.sin(math.radians(b))) for b in (-110, -40, 15, 70, 130, 190, 250)], col='rubber', seg=24)
     ties = []
     for k in range(12): a = 2 * math.pi * (k + 0.5) / 12; ties.append([(on_roll(a, b, FOOT_ROLL), Vector((math.cos(a) * math.cos(math.radians(b)), math.sin(math.radians(b)), math.sin(a) * math.cos(math.radians(b))))) for b in (90, 40, -10, -60)])
     turns(ties, 0.013, 0.004, 'rope'); low, high, far = HELD
     for way, inner, col in ((1, 0.0, 'bamboo'), (-1, 0.006, 'woodLight')):
         for k in range(CANES): a = 2 * math.pi * (k + (0.5 if inner else 0)) / CANES; b = a + way * LEANS; q = far - inner; tube([(q * math.cos(a), low, q * math.sin(a)), (q * math.cos(b), high, q * math.sin(b))], 0.0044, col, 3, ends=False)
     tube(ring(waist(0.346) + 0.0052, 22, 0.346), 0.0026, 'rope', 3, closed=True)
-    w = waist(0.21) + 0.0035; lathe([(w - 0.001, 0.186), (w + 0.005, 0.194), (w + 0.005, 0.226), (w - 0.001, 0.234)], col='clothRed', seg=22)
+    w = waist(0.21) + 0.0035; lathe([(w - 0.001, 0.186), (w + 0.005, 0.194), (w + 0.005, 0.226), (w - 0.001, 0.234), (w - 0.001, 0.186)], col='clothRed', seg=22)
     with at(ry=-62), at(0, 0.209, w + 0.008): ball(0.016, 0, 0, 0, 'clothRed', 7, 4, squash=(1.1, 0.95, 0.75)); [box(0.022, 0.075, 0.004, s * 0.012, -0.078, 0.003 + 0.0026 * s, 'clothRed', rz=s * 11) for s in (-1, 1)]
     # The rim is wound slantwise with string, two pale turns and a dark one.
-    n, arc = 30, (130, 72, 15, -42, -100); dark, pale = [], []; v = [tuple(on_roll(2 * math.pi * (k + 0.55 * i) / n, b, RIM_ROLL)) for i, b in enumerate(arc) for k in range(n)]
+    n, arc = 30, (130, 72, 15, -42, -100, -165, -230); dark, pale = [], []; v = [tuple(on_roll(2 * math.pi * (k + 0.55 * i) / n, b, RIM_ROLL)) for i, b in enumerate(arc) for k in range(n)]
     for k in range(n): (dark if k % 3 == 0 else pale).extend((i * n + k, i * n + (k + 1) % n, (i + 1) * n + (k + 1) % n, (i + 1) * n + k) for i in range(len(arc) - 1))
     for col, f in (('clothCream', pale), ('leather', dark)): add(v, f, col, smooth=True, keep=True)
-    seat_of_string(); lathe([(0.170, 0.390), (0, 0.405)], col='jute', seg=22)
+    seat_of_string(); under = 22; add([(0, 0.405, 0)] + [tuple(p) for p in ring(0.170, under, 0.390)], [(0, 1 + k, 1 + (k + 1) % under) for k in range(under)], 'jute', smooth=True, keep=True)
 
 
 def seat_of_string():
@@ -425,9 +425,9 @@ def red_ball():
 def build():
     with part('yardRest', moves=False):
         with seat('charpai'): charpai()
-        with seat('stool'): moorha()
         bulb_from_the_mango()
     x, y, z, *_, high = SEATS['stool']
+    with seat('stool'), stands('stool', high, 0.200): moorha()
     with loose('glass', x + 0.045, y + high, z + 0.055, 0.095, 0.036): tea_glass()
     with part('yardLine', moves=False): line_and_what_holds_it()
     for k, (z, draw) in enumerate(((-10.95, bed_sheet), (-12.10, shawl), (-14.10, trousers), (-15.05, shirt), (-16.05, towel))): washed(f'washingYard{k}', z, lambda: draw(z))

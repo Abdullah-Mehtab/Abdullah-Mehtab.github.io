@@ -33,6 +33,17 @@ export function clatter() {
     paper(at) { if (!audio) return; const t = audio.currentTime, to = voice(at, 0.10 + 0.05 * Math.random()); for (let i = 0; i < 3; i += 1) burst(to, t + i * (0.03 + 0.03 * Math.random()), 0.05, 2200, 7000, 0.6); },
     // Claws in bark or on bamboo.
     claws(at) { if (!audio) return; const to = voice(at, 0.11 + 0.05 * Math.random()); burst(to, audio.currentTime, 0.055, 1300, 5200, 0.6); burst(to, audio.currentTime + 0.012, 0.04, 200, 700, 0.5); },
+    // Claws that are pulled down bark, or down a sack: many small threads that tear, one after the other.
+    scratches(at, cloth) { if (!audio) return; const t = audio.currentTime + 0.002, to = voice(at, cloth ? 0.28 : 0.34); for (let i = 0; i < 9; i += 1) burst(to, t + i * 0.020 + some(0, 0.008), 0.026, cloth ? 1500 : 700, cloth ? 7000 : 4200, some(0.3, 0.75) * (1 - i * 0.07)); burst(to, t, 0.17, cloth ? 900 : 260, cloth ? 3600 : 1300, 0.28); },
+    // A paw that comes down in shallow water.
+    splash(at) { if (!audio) return; const t = audio.currentTime + 0.002, to = voice(at, some(0.20, 0.28)); burst(to, t, 0.06, 1100, 5200, 0.55); burst(to, t + 0.012, 0.09, 380, 1500, 0.35); plop(to, t + 0.02, some(480, 760), 0.05, 0.3); },
+    // A switch.
+    clicks(at) { if (!audio) return; const t = audio.currentTime + 0.002, to = voice(at, 0.55); burst(to, t, 0.012, 1800, 5200, 0.7); burst(to, t + 0.045, 0.010, 900, 2600, 0.35); },
+    // Two short ones: beep, the electric horn of a motorbike, or bulb, a rubber ball with a brass reed as rickshaws have it.
+    honks(at, kind) {
+      if (!audio) return; const beep = kind === "beep", to = voice(at, beep ? 0.46 : 0.68), box = audio.createBiquadFilter(); box.type = beep ? "lowpass" : "bandpass"; box.frequency.value = beep ? 2600 : 900; box.Q.value = beep ? 0.7 : 0.9; box.connect(to);
+      for (const [k, long] of (beep ? [[0, 0.15], [0.22, 0.24]] : [[0, 0.20], [0.30, 0.30]])) { const t = audio.currentTime + 0.004 + k; for (const hz of beep ? [435, 548] : [196, 262, 394]) { const o = audio.createOscillator(), g = audio.createGain(); o.type = beep ? "square" : "sawtooth"; o.frequency.setValueAtTime(hz * (beep ? 1 : 0.88), t); o.frequency.linearRampToValueAtTime(hz, t + 0.05); if (!beep) o.frequency.linearRampToValueAtTime(hz * 0.90, t + long); g.gain.setValueAtTime(0.0008, t); g.gain.exponentialRampToValueAtTime(beep ? 0.16 : 0.30, t + 0.018); g.gain.setValueAtTime(beep ? 0.16 : 0.26, t + long - 0.04); g.gain.exponentialRampToValueAtTime(0.0006, t + long); o.connect(g); g.connect(box); o.start(t); o.stop(t + long + 0.02); } }
+    },
     // A flock that takes off: many wings at once, fast at first, further and further off.
     wings(at, loud) { if (!audio) return; const t = audio.currentTime, to = voice(at, 0.34 * loud); for (let b = 0; b < 5; b += 1) { const from = t + b * (0.04 + 0.05 * Math.random()), every = 0.098 + 0.022 * Math.random(); for (let i = 0; i < 11; i += 1) burst(to, from + i * every, 0.06 + 0.02 * Math.random(), 260 + 60 * b, 2600 + 300 * b, 0.42 * Math.exp(-i * 0.24)); } },
     paws(hard, at) { if (audio) burst(voice(at, 0.5 * hard), audio.currentTime, 0.07, 90, 420, 0.8); },

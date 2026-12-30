@@ -358,11 +358,11 @@ export function buildCoat(table, sky) {
     renderer.autoClear = autoClear; renderer.setRenderTarget(was);
   }
   const from = v3(), up = v3(), [Y, Z] = [v3().set(0, 1, 0), v3().set(0, 0, 1)];
-  // wide: how much of the world round her the films show, in metres to each side. ground: the point under her. house: the values that house.js darkens the room with.
-  function cast(renderer, wide, ground, house) {
+  // wide: how much of the world round her the films show, in metres to each side. ground: the point under her. house: the values that house.js darkens the room with. low: how far below that point the camera under her stands.
+  function cast(renderer, wide, ground, house, low = 0.12) {
     group.updateWorldMatrix(true, false); caster.matrix.copy(group.matrixWorld); caster.matrixWorld.copy(group.matrixWorld); middle.setFromMatrixPosition(bones.world[bones.at.spine]).applyMatrix4(group.matrixWorld); const way = common.uKeyWay.value[0]; common.uShadeDeep.value = (0.062 * common.uCatSize.value) / (wide * 4); caster.material = lampSees;
     take(renderer, film, from.copy(way).multiplyScalar(wide * 2).add(middle), middle, Math.abs(way.y) > 0.95 ? Z : Y, wide, wide * 4, common.uShadeFrom.value); common.uShade.value = film.depthTexture; if (!house) return; caster.material = floorSees;
-    take(renderer, below, from.set(middle.x, ground.y - 0.12, middle.z), up.copy(from).add(Y), Z, wide, wide * 2, house.uCatUnderFrom.value); house.uCatShade.value = film.depthTexture; house.uCatShadeFrom.value.copy(common.uShadeFrom.value); house.uCatUnder.value = below.depthTexture; house.uCatDeep.value.set(wide * 4, wide * 2, wide * 2, wide * 2); house.uCatSpot.value.set(middle.x, ground.y, middle.z, wide * 1.5);
+    take(renderer, below, from.set(middle.x, ground.y - low, middle.z), up.copy(from).add(Y), Z, wide, wide * 2, house.uCatUnderFrom.value); house.uCatShade.value = film.depthTexture; house.uCatShadeFrom.value.copy(common.uShadeFrom.value); house.uCatUnder.value = below.depthTexture; house.uCatDeep.value.set(wide * 4, wide * 2, wide * 2, wide * 2); house.uCatSpot.value.set(middle.x, ground.y, middle.z, wide * 1.5);
   }
   // Fewer hairs, each a little wider, when she is small in the window or the machine is slow. No more than have grown (most).
   function thin(share) { const some = Math.min(most, Math.max(0.03, share)); strip.instanceCount = extras * TWINS + Math.round(table.hairs * TWINS * some); hairUniforms.uWide.value = wideFor(some); }

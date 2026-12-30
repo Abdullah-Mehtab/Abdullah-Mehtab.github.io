@@ -44,7 +44,7 @@ if (!isMainThread) {
   }
   });
 } else {
-  calmly(); const MANY = threads(), grown = growTree(together(all.map(({ table, lists }) => trianglesOf(table, lists)))), tree = Object.fromEntries(Object.entries(grown).map(([k, v]) => [k, shared(v)])), total = nx * nz * FLOORS, high = new SharedArrayBuffer(total * 4), at = new Float32Array(high).fill(-999);
+  calmly(); const MANY = threads(), grown = growTree(together(all.map(({ table, lists }) => trianglesOf(table, lists, null, true)))), tree = Object.fromEntries(Object.entries(grown).map(([k, v]) => [k, shared(v)])), total = nx * nz * FLOORS, high = new SharedArrayBuffer(total * 4), at = new Float32Array(high).fill(-999);
   // Rows are dealt out in small bundles, because there is far more to try in the house than on the road.
   const run = async (step, more = {}) => { const bundles = Array.from({ length: MANY * 5 }, (_, n) => [Math.round((nz * n) / (MANY * 5)), Math.round((nz * (n + 1)) / (MANY * 5))]), got = []; await Promise.all(Array.from({ length: MANY }, () => new Promise((done, fail) => { const w = new Worker(new URL(import.meta.url), { workerData: { tree, high, step, reach, ...more } }), next = () => w.postMessage(bundles.shift() ?? null); w.on('message', (list) => { got.push(list); next(); }); w.on('error', fail); w.on('exit', done); next(); }))); return got; };
   const t0 = performance.now(); await run('places'); const places = []; for (let n = 0; n < total; n += 1) if (at[n] > -900) places.push(n); const spot = (n) => { const c = Math.floor(n / FLOORS), [x, z] = middle(c % nx, Math.floor(c / nx)); return [x, at[n], z]; };

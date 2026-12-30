@@ -55,12 +55,14 @@ function motor(audio, noise, to) {
 // sound: clatter.js. traffic: what passes behind the gate just now (passing.js). marks: of the house and what stands round it. places: where something sounds that has no mark, each a list of places: radio, kettle, cricket, sparrow.
 export function streetSounds(sound, traffic, marks, places, night) {
   // where: whether it is before the house or behind it; reach: from how far one hears it, in metres; over: how many metres it takes to fade in.
-  const all = [], placesOf = (what) => { const own = marks.filter((m) => m.what === what).map(({ at }) => at); return own.length ? own : places[what]; }, stands = (what, makes, at, where, reach, over, more) => all.push({ at, loud: LOUD[what], makes, where, reach, over, here: null, audio: null, next: null, due: 0, hush: 0, ...more });
+  const all = [], placesOf = (what) => { const own = marks.filter((m) => m.what === what).map(({ at }) => at); return own.length ? own : places[what]; }, stands = (what, makes, at, where, reach, over, more) => all.push({ what, at, loud: LOUD[what], makes, where, reach, over, here: null, audio: null, next: null, due: 0, hush: 0, ...more });
   for (const at of placesOf("radio")) stands("radio", radio, at, "front", 26, 10); for (const at of placesOf("kettle")) stands("kettle", kettle, at, "front", 6, 3.5);
   // The sparrows are one sound that is now here and now there.
   if (night) for (const at of placesOf("cricket")) stands("cricket", cricket, at, "back", 17, 8, { shy: true }); else { const spots = placesOf("sparrow"); stands("sparrow", sparrow, spots[0], "both", 60, 20, { spots, waited: true }); }
   const free = { front: 1, back: 1, both: 1 }; let car = null, engine = null;
   return {
+    // Somebody turns one of them off, or on again.
+    turns(what, on) { for (const one of all) if (one.what === what) one.off = !on; },
     // ear: where one hears from. me: the cat. To be told about ten times a second, before hears() of clatter.js.
     update(dt, ear, me) {
       // From a roof or a terrace one hears both sides, from the street and the courtyard the front, from the yard the back, and in the rooms everything through the walls.
@@ -69,7 +71,7 @@ export function streetSounds(sound, traffic, marks, places, night) {
         const [x, y, z] = one.at, far = Math.hypot(ear.x - x, ear.y - y, ear.z - z);
         if (!one.here) { if (far > one.reach) continue; one.here = sound.stays(one.at, one.loud, (audio, noise, to) => { const { next, ends } = one.makes(audio, noise, to); Object.assign(one, { audio, next, due: 0 }); return ends; }); } else if (far > one.reach + 2) { one.here.ends(); one.here = null; continue; }
         // A cricket falls silent when somebody comes too near, and waits until it is quiet again.
-        if (one.shy) one.hush = me.speed > 0.05 && Math.hypot(me.at[0] - x, me.at[2] - z) < 1.8 ? 5 : one.hush - dt; const much = one.hush > 0 ? 0 : clamp((one.reach - far) / one.over) * free[one.where]; one.here.louder(much); if (!one.audio) continue;
+        if (one.shy) one.hush = me.speed > 0.05 && Math.hypot(me.at[0] - x, me.at[2] - z) < 1.8 ? 5 : one.hush - dt; const much = one.off || one.hush > 0 ? 0 : clamp((one.reach - far) / one.over) * free[one.where]; one.here.louder(much); if (!one.audio) continue;
         const t = one.audio.currentTime; one.due = Math.max(one.due, t + 0.03); while (much > 0.01 && one.due < t + AHEAD) one.due += one.next(one.due);
         // Between two talks, when nothing rings any more, the sparrows are somewhere else.
         if (one.spots) { const waits = one.due > t + 1; if (one.waited && !waits) one.here.moves(any(one.spots)); one.waited = waits; }

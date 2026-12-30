@@ -13,7 +13,9 @@ export async function turn() {
   next ??= nextFrame().then(() => { const now = performance.now(); purse = Math.min(MOST, Math.max(LEAST, (now - last) * SHARE)); since = last = now; next = null; }); await next;
 }
 
-const ready = new WeakSet(), materialsOf = (things) => { const parts = new Map(); things.traverse((o) => { if (o.material && !parts.has(o.material)) parts.set(o.material, o); }); return parts; };
+let ready = new WeakSet(); const materialsOf = (things) => { const parts = new Map(); things.traverse((o) => { if (o.material && !parts.has(o.material)) parts.set(o.material, o); }); return parts; };
+// The graphics card has lost everything: nothing is ready any more.
+export const forget = () => { ready = new WeakSet(); };
 // The shaders of these things. They may have no shape yet: a shader does not ask for it.
 export async function shadersOf(renderer, camera, things, scene = null) {
   const programs = new Set(), gl = renderer.getContext();

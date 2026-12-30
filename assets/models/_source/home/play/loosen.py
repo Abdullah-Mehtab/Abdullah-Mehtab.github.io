@@ -37,6 +37,11 @@ def loose(kind, x, y, z, high, wide, **turn):
     _loose[0] += 1; return part(f'loose{_loose[0]}_{kind}_{round(high * 1000)}_{round(wide * 1000)}', x, y, z, **turn)
 
 
+def stands(kind, high, wide):
+    """Something larger, drawn round its own foot, that carries her and is in her way until she knocks it over: a chair, a stool, a plant in its tin. solid.js keeps such a thing apart from the walls. high, wide: as above."""
+    _loose[0] += 1; return part(f'stands{_loose[0]}_{kind}_{round(high * 1000)}_{round(wide * 1000)}')
+
+
 def holds(w, h, z=0.014):
     """The face of a ladder as claws feel it: nothing of it is drawn. As wide as w, as high as h, from the foot up."""
     MARKS.append({'what': 'holds', 'at': [round(a, 3) for a in world(0, h / 2, z)], 'corners': [[round(a, 3) for a in world(*p)] for p in ((-w / 2, 0, z), (w / 2, 0, z), (w / 2, h, z), (-w / 2, h, z))], 'room': _state['room'], 'set': _state['set']})
@@ -45,11 +50,12 @@ def holds(w, h, z=0.014):
 @contextmanager
 def numbered(value):'''))
 # Whoever walks through the rooms gets near to where two pieces of furniture end in one plane.
+edit('build.py', ("        import probes\n", "        import lamps, probes; lamps.write(os.path.join(os.path.dirname(ARGS[2]), 'lamps.json'), kit.LAMPS)\n"))
 edit('build.py', ("import kit\n\nARGS", "import kit, planes\n\nARGS"), ("turned_outwards(kit.FACES)\n    print('faces'", "turned_outwards(kit.FACES); planes.settle(kit.FACES)\n    print('faces'"))
 # The border round what is baked is ours (sheet.py, spread).
 edit('bake.py', ("s.render.bake.margin = 5; ", "s.render.bake.margin = 0; "), ("image.colorspace_settings.name = 'Non-Color'\n", "image.colorspace_settings.name = 'Non-Color'; sheets.empty(image, size)\n"),
     ("guides[what] = sheet(what); bpy.ops.object.bake(type=what, margin=5, use_clear=False, **more)", "guides[what] = sheet(what); bpy.ops.object.bake(type=what, margin=0, use_clear=False, **more)"))
-edit('bake.py', ("'truck', 'stitch')", "'truck', 'stitch', 'loose')"), ("'light': uv('light')", "'light': uv('shown')"), ("face['glow'] >= 2 or face['part']", "face['glow'] >= 2 or face['number'] in (kit.THIN, kit.STILL) or face['part']"))
+edit('bake.py', ("'truck', 'stitch')", "'truck', 'stitch', 'loose', 'stands', 'hung', 'lever')"), ("'light': uv('light')", "'light': uv('shown')"), ("face['glow'] >= 2 or face['part']", "face['glow'] >= 2 or face['number'] in (kit.THIN, kit.STILL) or face['part']"))
 # All the lights first, because only all of them together say which dots are hidden, and then each is cleaned. The shapes are written after that: a hidden edge is shown in the light of its neighbour.
 edit('bake.py', ("write(o, folder); tree = main.foliage(mats)", "whole = o.copy(); whole.data = o.data.copy(); tree = main.foliage(mats)"), ("    on_leaves = {}\n", "    on_leaves, baked = {}, {}\n"), ('''        image = sheet(name); picked()
         bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=5, use_clear=False)

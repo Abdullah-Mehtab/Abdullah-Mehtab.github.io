@@ -15,6 +15,13 @@ const GRIP = 0.20;                                                  // how far h
 const [CLINGS, RUMP, BOUND, CLIMBS, SPRING] = [0.125, 0.205, 0.42, 1.30, 1.45];   // on a trunk: how far from it her shoulders and her hips are, how far one bound takes her, how fast that goes (m/s), and from how far off she jumps at it
 const hyp = Math.hypot;
 
+// Where she looks while she is off the ground: at the place where she will come down, as seen from her shoulders. Seen from her own head it lies under her nose for most of a fall, and there every turn of the head puts it on the other side: she shook her head at it, faster and faster.
+// The nearer it is to straight under her, the less left and right mean, so she looks ahead then. The deeper she falls the further down she looks, and never further than LOWEST: a cat that falls holds its head up. Gives the way, as an angle from above, and how far up or down.
+const ASIDE = 0.45, LOWEST = -0.95; export function looksDown({ ahead, chest, turn, doing, falls }) {
+  const dx = ahead[0] - chest.at[0], dz = ahead[2] - chest.at[2], far = hyp(dx, dz), aside = clamp(wrap(Math.atan2(-dz, dx) - turn), -ASIDE, ASIDE) * soft((far - 0.30) / 0.60);
+  return [turn + aside, clamp(Math.min(Math.atan2(ahead[1] - 0.1 - chest.at[1], Math.max(far, 0.4)), doing === "fly" ? -0.12 * falls : 1), LOWEST, 0.6)];
+}
+
 export function leaper(solid, me, told, keepOut) {
   const mid = [0, 0, 0], v = [0, 0, 0], ball = [0, 0, 0], way3 = [0, 0, 0]; let now = null, target = null, look_ = 0, search = null;
   // Puts hips and shoulders where they are when her middle is there and she points so far up.
@@ -46,8 +53,8 @@ export function leaper(solid, me, told, keepOut) {
   function arc(from, to, over) { const rise = to[1] - from[1], flat = hyp(to[0] - from[0], to[2] - from[2]); let up = Math.sqrt(2 * G * (Math.max(0, rise) + over)), t = (up + Math.sqrt(Math.max(0, up * up - 2 * G * rise))) / G; if (flat / t > 4.4) { t = flat / 4.4; up = rise / t + 0.5 * G * t; } return { up, t, fast: flat / t, flat, rise }; }
   // Whether nothing is in the way of it. On the way to an edge that she hooks she leans on the wall: only her middle counts, and whether something is over her head (up).
   function clear(from, to, a, up = false) { const n = Math.max(6, Math.ceil((a.flat + Math.abs(a.rise) + (a.up * a.up) / G) / 0.075)); for (let i = 1; i < n; i += 1) { const t = (a.t * i) / n, x = mix(from[0], to[0], i / n), y = from[1] + a.up * t - 0.5 * G * t * t, z = mix(from[2], to[2], i / n); if (solid.touches(x, y + LOW, z, 0.075) || (up && solid.touches(x, y + 0.62, z, 0.05))) return false; } return true; }
-  // How steep she points in the air at that speed, and how quickly she comes round to it.
-  const LEADS = 0.07, points = (up_, flat, hangs, deep) => { const up = up_ - G * LEADS; return clamp(Math.atan2(up, Math.max(flat, 0.9)) * (up > 0 ? 0.92 : deep ? 0.98 : 0.74), hangs ? 0.9 : deep ? -1.12 : -0.62, hangs ? 1.35 : 1.22); }, TURNS = 0.45;
+  // How steep she points in the air at that speed, and how quickly she comes round to it. Down from a table a cat dives nearly head first; the further it falls the flatter it lies, from LEVELS on (metres a second, after 1.8 m), so that all four paws are under it.
+  const LEADS = 0.07, LEVELS = 5.9, points = (up_, flat, hangs, deep) => { const up = up_ - G * LEADS; return clamp(Math.atan2(up, Math.max(flat, 0.9)) * (up > 0 ? 0.92 : deep ? 0.98 : 0.74), hangs ? 0.9 : deep ? -1.12 + clamp((-up_ - LEVELS) * 0.10, 0, 0.52) : -0.62, hangs ? 1.35 : 1.22); }, TURNS = 0.45;
   // The same for all of her: her shoulders, her head and her hips, pointing and turning as they will. She tries the jump before she makes it.
   function passes(from, to, a, stretch, off) {
     const way = Math.atan2(from[2] - to[2], to[0] - from[0]), run = 0.5 * pushing({ stretch, up: a.up }), fast = a.flat / (a.t + run), n = Math.max(8, Math.ceil((a.flat + Math.abs(a.rise) + (a.up * a.up) / G) / 0.08)), h = a.t / n; let tilt = clamp(Math.atan2(a.up, Math.max(fast, 0.7)) * 0.92, 0, 1.22), turn = way;
@@ -156,7 +163,7 @@ export function leaper(solid, me, told, keepOut) {
   const FREES = 0.12; function comesFree(dt) { const f = now.frees; f.t += dt; const k = soft(clamp(f.t / Math.max(FREES, Math.abs(f.by) / 9))); me.turn = wrap(f.turn + f.by * k); now.tilt = f.tilt * (1 - k); ends(now.tilt); if (k < 1) return true; now.way = me.turn; now.frees = null; return false; }
 
   function fly(dt, soften) {
-    if (now.back) { goBack(); return; }
+    if (now.back) { goBack(dt, soften); return; }
     if (now.frees && comesFree(dt)) return;
     const drop_ = Math.max(v[1] - G * dt, -11), sinks = (v[1] + drop_) / 2; v[1] = drop_; const steer = told.much > 0.05 && !now.aim ? 2.2 : 0; if (steer) { v[0] += Math.cos(told.way) * steer * dt; v[2] -= Math.sin(told.way) * steer * dt; }
     mid[0] += v[0] * dt; mid[1] += sinks * dt; mid[2] += v[2] * dt;
@@ -254,12 +261,16 @@ export function leaper(solid, me, told, keepOut) {
     if (on && (told.forth ?? Math.cos(wrap(told.way - now.way))) > 0.35) return; away(2.1, 1.7, on && Math.abs(wrap(told.way - now.way)) > 1.0 ? told.way : now.way + Math.PI);
   }
 
-  function go(dt, soften) { if (me.doing === "gather") push(dt); else if (me.doing === "climb") climb(dt); else if (me.doing === "push") drive(dt); else if (me.doing === "fly") fly(dt, soften); else if (me.doing === "land") landing(soften); else if (me.doing === "hang") hang(soften); if (now) { me.pitch = now.tilt; const near = me.doing === "climb" ? [me.chest.at[0] + Math.cos(now.way) * 0.25, me.chest.at[1] + (now.goes < -0.1 ? -1 : 2.2), me.chest.at[2] - Math.sin(now.way) * 0.25] : now.to ?? [mid[0] + v[0] * 0.3, mid[1] - 0.2, mid[2] + v[2] * 0.3]; for (let i = 0; i < 3; i += 1) me.ahead[i] = near[i]; } }
+  // me.falls: how fast she comes down, in metres a second.
+  function go(dt, soften) { if (me.doing === "gather") push(dt); else if (me.doing === "climb") climb(dt); else if (me.doing === "push") drive(dt); else if (me.doing === "fly") fly(dt, soften); else if (me.doing === "land") landing(soften); else if (me.doing === "hang") hang(soften); me.falls = me.doing === "fly" ? Math.max(0, -v[1]) : 0; if (now) { me.pitch = now.tilt; const near = me.doing === "climb" ? [me.chest.at[0] + Math.cos(now.way) * 0.25, me.chest.at[1] + (now.goes < -0.1 ? -1 : 2.2), me.chest.at[2] - Math.sin(now.way) * 0.25] : now.to ?? [mid[0] + v[0] * 0.3, mid[1] - 0.2, mid[2] + v[2] * 0.3]; for (let i = 0; i < 3; i += 1) me.ahead[i] = near[i]; } }
   // Down from something too small to stand on: ahead with her shoulders (1) or backwards with her hips (-1).
   function slip(which) { fall(); const push_ = 1.3 * which; v[0] = Math.cos(me.turn) * push_; v[2] = -Math.sin(me.turn) * push_; v[1] = 0.6; }
-  // Back to where she came from, in one leap that nothing stops.
-  function back(to, turn) { middle(); const a = arc(mid, to, 0.35); now = me.jump = { kind: "leap", way: Math.atan2(mid[2] - to[2], to[0] - mid[0]), rise: a.rise, long: a.t, tilt: 0, back: { from: [...mid], to: [...to], turn, up: a.up } }; me.doing = "fly"; me.t = 0; me.grip = null; me.chest.there = me.hips.there = false; }
-  function goBack() { const { from, to, turn, up } = now.back, t = Math.min(me.t, now.long), k = t / now.long; mid[0] = mix(from[0], to[0], k); mid[2] = mix(from[2], to[2], k); mid[1] = from[1] + up * t - 0.5 * G * t * t; me.turn += wrap(turn - me.turn) * 0.12; now.tilt = 0.5 * Math.cos(Math.PI * k); ends(now.tilt); if (k < 1) return; for (const e of [me.chest, me.hips]) { e.floor = e.at[1] = to[1]; e.up = 0; e.v.fill(0); e.there = true; } me.turn = turn; mid[0] = to[0]; mid[1] = to[1]; mid[2] = to[2]; ends(0); me.speed = 0; me.doing = "walk"; me.t = 0; me.landed = 0; now = null; }
+  // The lowest of these heights over the higher end with which nothing is in the way of such a hop, looked for in seven places of the bow: a low wall may be between, or the back of a chair. Null when none will do.
+  const bow = (to, highs) => highs.find((high) => { const [x, y, z] = me.at, top = Math.max(y, to[1]) + high, up = Math.sqrt(top - y), down = Math.sqrt(top - to[1]); return [0.12, 0.25, 0.38, 0.5, 0.62, 0.75, 0.88].every((k) => { const s = k * (up + down) - up; return !solid.touches(x + (to[0] - x) * k, top - s * s + 0.17, z + (to[2] - z) * k, 0.08); }); }) ?? null;
+  // Back to where she came from, in one leap that nothing stops. rests: she lies down there and does not stand first; then she comes round to the way she is to face when she has landed.
+  function back(to, turn, rests = false, high = rests ? 0.18 : 0.35) { middle(); const a = arc(mid, to, high); now = me.jump = { kind: "leap", way: Math.atan2(mid[2] - to[2], to[0] - mid[0]), rise: a.rise, flat: a.flat, long: a.t, tilt: 0, back: { from: [...mid], to: [...to], turn, up: a.up, rests, stood: Math.asin(clamp((me.chest.at[1] - me.hips.at[1]) / LONG, -1, 1)) } }; me.doing = "fly"; me.t = 0; me.grip = null; me.chest.there = me.hips.there = false; }
+  // She sets off as steep as she stood (stood), and the steeper that was the longer she takes to come out of it. She comes down on her forepaws first and is level when all four are down, and her legs give way a little.
+  const TWISTS = 7.5; function goBack(dt, soften) { const { from, to, turn, up, rests, stood } = now.back, t = Math.min(me.t, now.long), k = t / now.long; mid[0] = mix(from[0], to[0], k); mid[2] = mix(from[2], to[2], k); mid[1] = from[1] + up * t - 0.5 * G * t * t; me.turn += clamp(wrap((rests && now.flat > 0.25 ? now.way : turn) - me.turn) * 0.12, -TWISTS * dt, TWISTS * dt); const off = soft(k / (0.24 + 0.4 * Math.abs(stood))); now.tilt = stood * (1 - off) + 0.5 * Math.cos(Math.PI * k) * off * soft((1 - k) / 0.42); ends(now.tilt); if (k < 1) return; soften.fore += 0.9; soften.hind += 0.7; for (const e of [me.chest, me.hips]) { e.floor = e.at[1] = to[1]; e.up = 0; e.v.fill(0); e.there = true; } if (!rests) me.turn = turn; mid[0] = to[0]; mid[1] = to[1]; mid[2] = to[2]; ends(0); me.speed = 0; me.doing = rests ? "rest" : "walk"; me.t = 0; me.landed = 0; now = null; }
   // She has met something that nobody may go through: she goes on along it.
   function hits(nx, ny, nz) { const into = v[0] * nx + v[1] * ny + v[2] * nz; if (into < 0) { v[0] -= into * nx * 1.1; v[1] -= into * ny * 1.1; v[2] -= into * nz * 1.1; } if (me.doing === "land" && now?.land) { const l = now.land; l.to = [...l.other.at]; l.on = [...l.first.at]; l.from = [...l.first.at]; l.p0 = [...l.other.at]; l.v0 = [0, 0, 0]; l.keeps = 0; me.t = l.long; } }
   const lifts = () => { v[1] = Math.max(v[1], 0.4); };
@@ -273,5 +284,5 @@ export function leaper(solid, me, told, keepOut) {
   }
   // Where her middle is after a step. In the air and neither higher nor lower for so many seconds she is caught on something, whether she wobbles on it or slides along it: she pushes herself off it. At the top of a jump she is as high for 0.16 s.
   const CAUGHT = 0.20; let caught = 0, height = 0; function keeps(h) { middle(); if (me.doing !== "fly" || Math.abs(mid[1] - height) > 0.035) { caught = 0; height = mid[1]; return; } if ((caught += h) < CAUGHT) return; caught = 0; now.slips = (now.slips ?? 0) + 1; now.tilt = Math.asin(clamp((me.chest.at[1] - me.hips.at[1]) / LONG, -1, 1)); const out = wayOut(), away = out?.a ?? now.slips * 2.4 + 1.1; v[0] = Math.cos(away) * 1.5; v[2] = -Math.sin(away) * 1.5; v[1] = out?.up ?? 1.2; now.aim = now.hang = now.to = now.stands = null; if (out?.turns) now.frees = { t: 0, turn: me.turn, by: wrap(away - me.turn), tilt: now.tilt }; }
-  return { jump, down, step, drop, fall, slip, back, go, look, off, hits, lifts, keeps, get free() { return Boolean(now?.back || now?.frees); }, get slips() { return now?.slips ?? 0; }, get target() { return target; } };
+  return { jump, down, step, drop, fall, slip, back, bow, go, look, off, hits, lifts, keeps, get free() { return Boolean(now?.back || now?.frees); }, get slips() { return now?.slips ?? 0; }, get target() { return target; } };
 }

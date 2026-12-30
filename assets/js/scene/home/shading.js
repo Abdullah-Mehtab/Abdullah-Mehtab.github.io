@@ -95,6 +95,27 @@ export const UNDER_CASSIE = /* glsl */`
 uniform sampler2D uCatShade; uniform mat4 uCatShadeFrom; uniform sampler2D uCatUnder; uniform mat4 uCatUnderFrom;
 uniform vec4 uCatSpot; uniform vec4 uCatDeep; uniform vec2 uCatKey;
 vec2 spread(int i, float count) { float a = float(i) * 2.399963; return sqrt((float(i) + 0.5) / count) * vec2(cos(a), sin(a)); }
+#ifdef PLAYED
+// While she is played she stands on tyres, on stairs and on the tops of walls, and flies: whatever is under her keeps less light, however far down it is. uCatOver: which way she faces (cosine and sine), the lowest floor under her, and how dark it is straight under her.
+uniform vec4 uCatOver;
+vec3 underCassie(vec3 at) {
+  vec3 off = at - uCatSpot.xyz; float aside = length(off.xz); if (aside > 1.25 || off.y > 1.05 || at.y < uCatOver.z - 0.45) return vec3(1.0);
+  // Nothing of it goes through the floor she is over, onto what lies under a table or a roof. Upwards it ends over her paws when she stands against something.
+  float there = smoothstep(1.25, 0.90, aside) * smoothstep(1.05, 0.85, off.y) * smoothstep(uCatOver.z - 0.45, uCatOver.z - 0.15, at.y), kept = 0.0, near = 0.0, many = 0.0; vec3 p = (uCatShadeFrom * vec4(at, 1.0)).xyz * 0.5 + 0.5;
+  // Where the lamp's picture shows nothing of her it is 1, and a place that lies further away than the picture reaches is more than that: no shadow there.
+  if (uCatKey.x + uCatKey.y > 0.01) for (int i = 0; i < 10; i++) { float her = textureLod(uCatShade, p.xy + spread(i, 10.0) * 0.07 / uCatDeep.y, 0.0).r, gap = (p.z - her) * uCatDeep.x; if (her < 1.0 && gap > 0.005) { near += gap; many += 1.0; } }
+  if (many > 0.0) { float soft = clamp(near / many * 0.16, 0.006, 0.11) / uCatDeep.y; for (int i = 0; i < 26; i++) { float her = textureLod(uCatShade, p.xy + spread(i, 26.0) * soft, 0.0).r; if (her < 1.0) kept += smoothstep(0.002, 0.010, (p.z - her) * uCatDeep.x); } kept *= mix(1.0, 0.55, smoothstep(0.05, 0.60, near / many)) * exp(-max(near / many - 0.60, 0.0) / 0.80) / 26.0; }
+  // Where she touches it and under her belly, from the picture taken from below. What she stands beside is not under her: there the picture shows her lower than the place itself. Where it shows nothing of her it is 1 as well, and it ends not far over her head.
+  float touch = 0.0, over = 0.0; vec3 q = (uCatUnderFrom * vec4(at, 1.0)).xyz * 0.5 + 0.5; if (off.y > -0.60) for (int i = 0; i < 14; i++) {
+    vec2 s = spread(i, 14.0); float her = textureLod(uCatUnder, q.xy + s * (0.25 + 0.75 * length(s)) * 0.046 / uCatDeep.w, 0.0).r, gap = (her - q.z) * uCatDeep.z; if (her < 1.0 && gap > -0.03) touch += exp(-max(gap, 0.0) / 0.020);
+    her = textureLod(uCatUnder, q.xy + s * 0.19 / uCatDeep.w, 0.0).r; gap = (her - q.z) * uCatDeep.z; if (her < 1.0 && gap > -0.03) over += exp(-max(gap, 0.0) / 0.15) * (1.0 - 0.45 * dot(s, s));
+  }
+  // And all of her, softly: the higher she is over a place the wider and the paler. That is what one sees coming when she jumps.
+  float high = max(-off.y, 0.0); vec2 lies = vec2(off.x * uCatOver.x - off.z * uCatOver.y, off.x * uCatOver.y + off.z * uCatOver.x) / (vec2(0.33, 0.21) * (1.0 + 0.45 * min(high, 2.0)));
+  float under = uCatOver.w * exp(-high / 3.2) * (1.0 - smoothstep(0.08, 1.0, length(lies))) * smoothstep(0.28, 0.04, off.y);
+  float held = 1.0 - 0.68 * smoothstep(0.04, 0.46, touch / 14.0) * there; return vec3((1.0 - 0.88 * kept * uCatKey.x * there) * held, (1.0 - kept * uCatKey.y * there) * held, (1.0 - 0.62 * touch / 14.0 * there) * (1.0 - 0.62 * over / 14.0 * there) * (1.0 - under * there));
+}
+#else
 vec3 underCassie(vec3 at) {
   vec3 off = at - uCatSpot.xyz; if (dot(off, off) >= uCatSpot.w * uCatSpot.w) return vec3(1.0);
   float edge = smoothstep(1.0, 0.8, length(off) / uCatSpot.w), kept = 0.0, near = 0.0, many = 0.0; vec3 p = (uCatShadeFrom * vec4(at, 1.0)).xyz * 0.5 + 0.5;
@@ -105,4 +126,5 @@ vec3 underCassie(vec3 at) {
   if (q.z > 0.0 && off.y < 0.12) for (int i = 0; i < 14; i++) { vec2 s = spread(i, 14.0); float gap = (textureLod(uCatUnder, q.xy + s * (0.25 + 0.75 * length(s)) * 0.046 / uCatDeep.w, 0.0).r - q.z) * uCatDeep.z; touch += exp(-max(gap, 0.0) / 0.020); gap = (textureLod(uCatUnder, q.xy + s * 0.19 / uCatDeep.w, 0.0).r - q.z) * uCatDeep.z; over += exp(-max(gap, 0.0) / 0.15) * (1.0 - 0.45 * dot(s, s)); }
   // Close to where she touches it the ground is dark whatever the lamps do: without that line her paws seem to hang in the air.
   float held = 1.0 - 0.68 * smoothstep(0.04, 0.46, touch / 14.0) * edge; return vec3((1.0 - 0.88 * kept * uCatKey.x * edge) * held, (1.0 - kept * uCatKey.y * edge) * held, (1.0 - 0.62 * touch / 14.0 * edge) * (1.0 - 0.62 * over / 14.0 * edge));
-}`;
+}
+#endif`;

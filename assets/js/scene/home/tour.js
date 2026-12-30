@@ -12,7 +12,7 @@ import { bringToLife } from "./life.js";
 import { bringCat } from "./cat.js";
 import { knockAway } from "./knock.js";
 import { handOver } from "./handover.js";
-import { picturesOf, shadersOf, warm } from "./warm.js";
+import { forget, nextFrame, picturesOf, shadersOf, warm } from "./warm.js";
 import { LEVELS, keepPace, levelFor } from "./pace.js";
 
 // The face stands in the sky over the courtyard and its tree. eye: the place on the first screen from which it is seen as in the photo.
@@ -36,7 +36,7 @@ export function startTour(canvas, giveUp, get) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, 0.4, 260), colour = () => ({ value: new THREE.Color() });
   const nothing = Object.assign(new THREE.DataTexture(new Uint8Array(4).fill(255), 1, 1), { needsUpdate: true });     // until the cat is here to throw a shadow
   const shared = { uTime: { value: 0 }, uWindow: { value: new THREE.Vector2(1, 1) }, uSkyHigh: colour(), uSkyLow: colour(), uSkyGlow: colour(), uHorizon: { value: 0 }, uTall: { value: 1 }, uLampTint: colour(), uSkyTint: colour(), uSunTint: colour(), uScreenTint: colour(), uRooms: { value: Array.from({ length: ROOMS }, () => new THREE.Vector4()) },
-    uCatShade: { value: nothing }, uCatUnder: { value: nothing }, uCatShadeFrom: { value: new THREE.Matrix4() }, uCatUnderFrom: { value: new THREE.Matrix4() }, uCatSpot: { value: new THREE.Vector4() }, uCatDeep: { value: new THREE.Vector4(1, 1, 1, 1) }, uCatKey: { value: new THREE.Vector2() }, uCatPat: { value: new THREE.Vector4(0, -99, 0, -99) }, uGlass: { value: new THREE.Vector4(...MIRROR) } };
+    uCatShade: { value: nothing }, uCatUnder: { value: nothing }, uCatShadeFrom: { value: new THREE.Matrix4() }, uCatUnderFrom: { value: new THREE.Matrix4() }, uCatSpot: { value: new THREE.Vector4() }, uCatDeep: { value: new THREE.Vector4(1, 1, 1, 1) }, uCatKey: { value: new THREE.Vector2() }, uCatOver: { value: new THREE.Vector4(1, 0, 0, 0) }, uCatPat: { value: new THREE.Vector4(0, -99, 0, -99) }, uGlass: { value: new THREE.Vector4(...MIRROR) } };
   const night = nightSky(shared); scene.add(night.group);
   const rooms = Array.from({ length: ROOMS }, () => ({ level: 0, lamp: 0, screen: 0, gone: 1 }));
   const face = faceOfDots(FACE, shared); let house = null, cat = null, glow = null, vapour = null, life = null, day = false;
@@ -189,6 +189,8 @@ export function startTour(canvas, giveUp, get) {
   const lighter = (level) => { [sharpest, hairs] = LEVELS[level]; }, pace = keepPace(lighter, () => { if (!window.homeHouse) giveUp(); });
   // Tells whether anything on the picture moves.
   function draw(now) {
+    // While the game is paused its picture stands still. It is only drawn again now and then: the window may have another size, and the graphics card may have put things away.
+    if (playing?.paused) { last = now; sharpen(); playing.fits(); renderer.render(scene, camera); return false; }
     sharpen(); const dt = clamp((now - last) / 1000, 0, 0.1), moves = !still && (Boolean(playing) || document.body.dataset.motion !== "off"), before = scroll; last = now; if (moves) time += dt; shared.uTime.value = time;
     const target = window.scrollY; scroll = !jumped(target, moves) && moves && Math.abs(target - scroll) > 0.2 ? scroll + (target - scroll) * (1 - Math.exp(-dt * 9)) : target; w = where(stops, scroll); w.order = order;
     const follow = moves && pointer.here && !playing ? 1 : 0, ease = moves ? 1 - Math.exp(-dt * 4) : 1; pointer.sx += (pointer.nx * follow - pointer.sx) * ease; pointer.sy += (pointer.ny * follow - pointer.sy) * ease;
@@ -220,23 +222,34 @@ export function startTour(canvas, giveUp, get) {
   // A machine that is too slow for the game gets the lightest picture of it, and the page's own pace is what it was before.
   let playing = null, played = null, offer = null, rests = false;
   const hands = {
-    scene, camera, renderer, shared, night, day: () => day, view: () => at, get size() { return [vw, vh, deep]; }, get house() { return house; }, get cat() { return cat; }, get life() { return life; }, get glow() { return glow; }, get vapour() { return vapour; },
+    scene, camera, renderer, shared, night, rooms, day: () => day, view: () => at, get size() { return [vw, vh, deep]; }, get house() { return house; }, get cat() { return cat; }, get life() { return life; }, get glow() { return glow; }, get vapour() { return vapour; },
     // The page's house only has what one sees from the street, and the roofs behind it are painted. They make way for the ones the game has brought, and come back.
     shows(there) { for (const one of [house.group, house.leaves.mesh, glow.points, vapour.points, ...night.painted]) one.visible = there; },
-    begin(game) { playing = game; played = keepPace(lighter, () => {}, pace.beat); played.start(pace.level); laid = ""; fly = null; touching = false; document.body.classList.remove("home-flying", "home-hand"); },
+    begin(game) { playing = game; played = keepPace(lighter, () => false, pace.beat); played.start(pace.level); laid = ""; fly = null; touching = false; document.body.classList.remove("home-flying", "home-hand"); },
+    // Somebody goes on after a pause.
+    rested() { played?.rested(); last = performance.now(); },
     // stop: the part of the page that goes on.
     end(stop) {
       playing = played = null; lighter(pace.level); laid = shaded = ""; Object.assign(camera, { fov: FOV, near: 0.4, far: 260 }); camera.rotation.set(0, 0, 0); measure(); const s = stops.find(({ name }) => name === stop); if (s) { window.scrollTo({ top: s.from + (s.to - s.from) * 0.35, behavior: "instant" }); stood = scroll = window.scrollY; }
       if (rests) { rests = false; rest(); }
     }
   };
-  let running = false, resting = false, asked = 0;          // asked: the frame that has been asked for. A hidden tab keeps it, and with a second one beside it everything would be drawn twice from then on
-  const frame = (now) => { if (!running) return; asked = requestAnimationFrame(frame); const since = now - last; if (!(played || pace).due(since)) return; const moving = draw(now);
+  // blank: the graphics card has lost what it held. It may be for a moment, when a laptop wakes up or another program wants all of it.
+  const STILL = 250, LOST = 12000; let running = false, resting = false, blank = false, asked = 0;          // STILL: so many milliseconds between two pictures of a paused game. LOST: so long the page waits for its graphics card. asked: the frame that has been asked for. A hidden tab keeps it, and with a second one beside it everything would be drawn twice from then on
+  const frame = (now) => { if (!running) return; asked = requestAnimationFrame(frame); const since = now - last; playing?.asks(); if (blank || (playing?.paused && since < STILL) || !(played || pace).due(since)) return; const moving = draw(now); if (playing?.paused) return;
     // A picture that stands still, with motion off, looks the same however often it is drawn, and so it stays as it is until the page is scrolled.
     if (!house) pace.open(since); else if (played) played.frame(since); else if (moving || !cat) pace.frame(since, (cat?.fur ?? 0) > 0.6);
   };
   const go = () => { if (running || resting || document.hidden) return; running = true; last = performance.now(); cancelAnimationFrame(asked); asked = requestAnimationFrame(frame); };
-  document.addEventListener("visibilitychange", () => { if (document.hidden) running = false; else if (opened) go(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) running = false; else if (opened) { (played || pace).rested(); go(); } });
+  // Everything is handed over again before anything is drawn. Otherwise it would happen in the first frame, and the page would stand still for seconds.
+  let waiting = 0; const wait = () => { clearTimeout(waiting); waiting = setTimeout(() => { if (blank && document.hidden) wait(); else if (blank && !over) giveUp(); }, LOST); };
+  canvas.addEventListener("webglcontextlost", () => { blank = true; playing?.holds(true); wait(); });
+  canvas.addEventListener("webglcontextrestored", async () => {
+    forget(); const lights = new Set(); scene.traverse(({ material }) => { for (const { value } of Object.values(material?.uniforms || {})) if (value?.isExternalTexture) lights.add(value); });
+    try { await Promise.all([shadersOf(renderer, camera, scene, scene), cat?.wakes()]); await picturesOf(renderer, scene); while ([...lights].some((light) => !light.sourceTexture) && !over && !renderer.getContext().isContextLost()) await nextFrame(); } catch (problem) { console.error("The house could not be handed to the graphics card again:", problem); }
+    if (over || renderer.getContext().isContextLost()) return; clearTimeout(waiting); blank = false; (played || pace).rested(); last = performance.now(); playing?.holds(false);
+  });
 
   measure(); sharpen(); readTheme(); window.addEventListener("resize", measure); document.fonts.addEventListener("loadingdone", () => { names = null; });
   new MutationObserver(readTheme).observe(document.body, { attributes: true, attributeFilter: ["data-theme"] });
