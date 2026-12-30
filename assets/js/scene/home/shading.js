@@ -15,7 +15,7 @@ vec3 skyAt(vec2 dot) {
   return sky + uSkyGlow * glow;
 }`;
 
-// The patterns of the surfaces: a cell that repeats (a brick, a board, a tile), the joint round it, and up to two kinds of cloud over all of it. Written as numbers, so that one sum draws them all: each as a piece of code of its own cost a third of
+// The patterns of the surfaces: a cell that repeats (a brick, a board, a tile), the joint round it, and up to two kinds of cloud over all of it. Written as numbers, so that one sum draws them all: each as a piece of code of its own would cost a third of
 // what the whole house costs, and half a second when the page opens (measured 2026-12-28). In metres, and in parts of the surface's own colour.
 // cell: how large. joint: how wide, in cells, how strong it is, and its colour: so much of the surface's own, and so much light. shift: every other row begins so much further on. fall: every column begins somewhere else, up to so far.
 // tone: how bright a cell is, from the first up to both together. even: at a distance all cells look alike. seed: which cell gets which tone.
@@ -81,6 +81,13 @@ vec3 surface(vec3 colour, int kind, vec3 at, vec3 normal) {
   } else if (kind == ${kindOf("weave")}) made = colour * (0.97 + 0.06 * sin(p.x * 376.8) * sin(p.y * 376.8) * calm(w * 120.0) + 0.05 * noise(p * 5.0));
   return made;
 }`;
+
+// While the game takes the page's place (play/whole.js) both stand in the same picture, and each dot of it shows one of them. uComes: how much of the game is there, 0 to 1, and how much of its road beyond the middle. uGoes: 1 for what belongs to the page.
+export const MIDDLE = 6.5;          // where the middle of the road is
+export const HANDOVER = /* glsl */`
+uniform vec2 uComes; uniform float uGoes;
+float dotOf(vec2 at) { return fract(52.9829189 * fract(dot(at, vec2(0.06711056, 0.00583715)))); }
+bool isAway(float one, float comes) { return (comes > one) == (uGoes > 0.5); }`;
 
 // Cassie stands in the light: what she keeps of the lamps (x) and of the sun (y), and how dark it is right under her (z). coat.js takes the two pictures of her
 // that this reads, one from the lamp and one from under the floor, so the shadow lies on whatever she sits on: a desk, a bonnet, steps.

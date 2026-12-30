@@ -141,6 +141,8 @@ export function mover(coat) {
     const f = Math.sin(2 * Math.PI * (s.beat + 0.12)) * s.run * s.go, bob = Math.cos(4 * Math.PI * s.beat);
     for (let i = 0; i < count; i += 1) { turns[i].copy(up.turns[i]); sizes[i] = up.sizes[i]; }
     // Standing and going: the trunk first, then the legs under it.
+    // Under somebody's hands all of that comes from stride.js (body), and only what she does with herself is added here.
+    if (s.body) root.copy(s.body(turns)); else {
     const bent = Math.max(0, s.crouch); root.copy(up.root); root.x -= MIDDLE.stand; root.y += SOLES.stand - (0.055 + 0.02 * s.trot + 0.03 * s.run) * s.go + 0.012 * bob * s.go * (1 - s.run) + 0.05 * f - 0.14 * s.crouch; s.ahead = -MIDDLE.stand;
     turns[at.root].multiply(roll(-0.20 * f + 0.05 * bent)); turns[at.spine].multiply(roll(0.32 * f - 0.05 * bent + 0.05 * s.air)); turns[at.chest].multiply(roll(0.09 * f)); turns[at.neck].multiply(roll(-0.21 * f - 0.10 * s.go * s.run)); bones.solve(turns, sizes, root);
     if (Math.abs(s.bend) > 0.001) { for (const [n, share] of [["spine", 0.42], ["chest", 0.42], ["neck", 0.3]]) { face(at[n], s.bend * share, 0); bones.solve(turns, sizes, root); } face(at.tail1, s.bend * 0.6, 0); bones.solve(turns, sizes, root); }
@@ -149,6 +151,7 @@ export function mover(coat) {
     s.wag = (s.wag + s.dt * (1.3 + 2.2 * s.go)) % (2 * Math.PI); const carried = mix((0.62 - 0.55 * s.trot) * s.go - 0.12 * s.air, 1.48, s.raise); s.high += (carried - s.high) * (s.moves ? 1 - Math.exp(-s.dt * 9) : 1);
     for (let i = 1; i <= 6; i += 1) { const id = at[`tail${i}`], sway = life * Math.sin(s.wag - i * 0.62) * (0.05 + 0.022 * i); turns[id].multiply(q.setFromAxisAngle(UP, sway)).multiply(roll(-s.high * (i === 1 ? 0.95 : i < 4 ? 0.24 : -0.12))); }
     for (const [n, side] of [["earL", 1], ["earR", -1]]) turns[at[n]].multiply(q.setFromAxisAngle(UP, side * 0.30 * s.run * s.go));
+    }
     // Down into the seat, or up out of it: her hind quarters lead, her forelegs follow.
     if (k > 0) { b.copy(down.root); b.x -= MIDDLE[s.pose]; b.y += SOLES[s.pose]; root.lerp(b, k); for (let i = 0; i < count; i += 1) { const name = bones.names[i], early = /thigh|shank|foot|pad|root|tail/.test(name) ? soft(clamp(s.seated * 1.18)) : k; turns[i].slerp(down.turns[i], early); sizes[i] = mix(sizes[i], down.sizes[i], k); } }
     // With something close behind her the tail comes down along her side and not backwards.

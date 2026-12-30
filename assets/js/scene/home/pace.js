@@ -24,9 +24,9 @@ const [HOPELESS, OFTEN, LONGEST] = [58, 3, 1500];
 const [PROVES, ENOUGH, TRIAL] = [1800, 3, 24];
 const inOrder = (list) => [...list].sort((a, b) => a - b);
 
-// change(level): to be told which of the LEVELS to draw. giveUp(): to be told that it is no use.
-export function keepPace(change, giveUp) {
-  const last = LEVELS.length - 1, failed = LEVELS.map(() => 0); let level = 0, beat = SIXTY, every = 1, refused = 0, opening = [], times = [], sum = 0, skip = 4, heavy = true, well = 0, trial = 0, late = 0, faster = false, managed = last, bad = 0, over = false;
+// change(level): to be told which of the LEVELS to draw. giveUp(): to be told that it is no use. screen: the beat of the screen, for whoever has watched it already.
+export function keepPace(change, giveUp, screen = SIXTY) {
+  const last = LEVELS.length - 1, failed = LEVELS.map(() => 0); let level = 0, beat = screen, every = 1, refused = 0, opening = [], times = [], sum = 0, skip = 4, heavy = true, well = 0, trial = 0, late = 0, faster = false, managed = last, bad = 0, over = false;
   const goal = () => (every === 1 ? Math.max(beat, SIXTY) : Math.max(beat * 2, THIRTY)), again = () => { times = []; sum = 0; skip = 4; well = trial = late = 0; }, to = (next) => { level = Math.max(0, Math.min(last, next)); again(); change(level); };
   function judge() {
     const sorted = inOrder(times), middle = sorted[sorted.length >> 1], share = (test) => sorted.filter(test).length / sorted.length, long = sum; times = []; sum = 0;
@@ -42,7 +42,7 @@ export function keepPace(change, giveUp) {
     if (every === 2 && well > PROVES * 3 ** refused) { every = 1; again(); trial = TRIAL; faster = true; } else if (level > 0 && well > PROVES * 3 ** failed[level - 1]) { to(level - 1); trial = TRIAL; faster = false; }
   }
   return {
-    get level() { return level; }, get goal() { return goal(); },
+    get level() { return level; }, get beat() { return beat; }, get goal() { return goal(); },
     // How long a frame took before the house stands. The page draws next to nothing then, so on almost any machine the quicker ones have the screen's own beat. The two shortest do not count: the first frame after a pause is only part of one.
     open(took) { opening?.push(took); },
     // The level to begin with, once the cat is there. What was judged until now does not count any more: the page was busy loading as well.

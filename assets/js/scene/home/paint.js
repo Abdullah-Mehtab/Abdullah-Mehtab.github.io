@@ -146,7 +146,7 @@ export async function paintList(items, long, wide = 0.5) {
   return canvas;
 }
 
-// Draws a picture again. part: all of it that has changed, if that is known (left, top, width, height). Then only this much is drawn and goes to the graphics card: a whole picture is a megabyte or more, and at every step of a line on the plan that was half
+// Draws a picture again. part: all of it that has changed, if that is known (left, top, width, height). Then only this much is drawn and goes to the graphics card: a whole picture is a megabyte or more, and at every step of a line on the plan that would be half
 // of what a slow computer has time for (measured 2026-12-28).
 function again(renderer, map, pen, draw, part) {
   const held = part && renderer.properties.get(map).__webglTexture; pen.setTransform(1, 0, 0, 1, 0, 0); if (!held) { draw(); map.needsUpdate = true; return; }

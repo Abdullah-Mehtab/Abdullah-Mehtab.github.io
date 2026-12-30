@@ -11,6 +11,7 @@ import { bulbs, steam } from "./glow.js";
 import { bringToLife } from "./life.js";
 import { bringCat } from "./cat.js";
 import { knockAway } from "./knock.js";
+import { handOver } from "./handover.js";
 import { picturesOf, shadersOf, warm } from "./warm.js";
 import { LEVELS, keepPace, levelFor } from "./pace.js";
 
@@ -99,7 +100,7 @@ export function startTour(canvas, giveUp, get) {
   const point = (e) => { pointer.nx = (e.clientX / vw) * 2 - 1; pointer.ny = (e.clientY / deep) * 2 - 1; pointer.here = true; pointer.moved = performance.now(); };
   window.addEventListener("pointermove", point, { passive: true });
   // A click on the cat. What is a link or a field of the page stays one.
-  const poke = (e) => { if (!cat || resting || e.target.closest?.("a, button, input, select, textarea, label")) return; point(e); if (cat.under(reach)) cat.call(true); };
+  const poke = (e) => { if (!cat || resting || playing || e.target.closest?.("a, button, input, select, textarea, label")) return; point(e); if (cat.under(reach)) cat.call(true); };
   // A finger that only taps the page. Safari on an iPhone tells of no click where there is nothing to click, so the finger is followed by itself, and a click that comes after it is the same tap again. It is gone as soon as it is lifted, or the browser scrolls with it.
   let finger = null; const lifted = () => { if (finger) pointer.here = false; };
   window.addEventListener("pointerdown", (e) => { finger = e.pointerType === "touch" ? { x: e.clientX, y: e.clientY, at: performance.now() } : null; }); window.addEventListener("pointercancel", lifted);
@@ -183,36 +184,56 @@ export function startTour(canvas, giveUp, get) {
   // ---- the frame --------------------------------------------------------------------------------------------------------------------
   let scroll = window.scrollY, time = 0, last = 0, opened = 0, w = null;
   // A machine that cannot keep up gets a lighter picture instead of a stuttering page, and the ordinary page if that does not help either. Whoever checks the page wants the house however slow it is.
-  const pace = keepPace((level) => { [sharpest, hairs] = LEVELS[level]; }, () => { if (!window.homeHouse) giveUp(); });
+  const lighter = (level) => { [sharpest, hairs] = LEVELS[level]; }, pace = keepPace(lighter, () => { if (!window.homeHouse) giveUp(); });
   // Tells whether anything on the picture moves.
   function draw(now) {
-    sharpen(); const dt = clamp((now - last) / 1000, 0, 0.1), moves = !still && document.body.dataset.motion !== "off", before = scroll; last = now; if (moves) time += dt; shared.uTime.value = time;
+    sharpen(); const dt = clamp((now - last) / 1000, 0, 0.1), moves = !still && (Boolean(playing) || document.body.dataset.motion !== "off"), before = scroll; last = now; if (moves) time += dt; shared.uTime.value = time;
     const target = window.scrollY; scroll = !jumped(target, moves) && moves && Math.abs(target - scroll) > 0.2 ? scroll + (target - scroll) * (1 - Math.exp(-dt * 9)) : target; w = where(stops, scroll); w.order = order;
-    const follow = moves && pointer.here ? 1 : 0, ease = moves ? 1 - Math.exp(-dt * 4) : 1; pointer.sx += (pointer.nx * follow - pointer.sx) * ease; pointer.sy += (pointer.ny * follow - pointer.sy) * ease;
-    edge = opening(stops, target, vh, deep); aim(looking(w, dt, moves), pointer.sx, pointer.sy); if (follow) { reach(-1.8, spot); pointer.speed = lastX === null || !dt ? 0 : (spot.x - lastX) / dt; lastX = spot.x; } else { pointer.speed = 0; lastX = null; }
+    const follow = moves && pointer.here && !playing ? 1 : 0, ease = moves ? 1 - Math.exp(-dt * 4) : 1; pointer.sx += (pointer.nx * follow - pointer.sx) * ease; pointer.sy += (pointer.ny * follow - pointer.sy) * ease;
+    if (!playing) { edge = opening(stops, target, vh, deep); aim(looking(w, dt, moves), pointer.sx, pointer.sy); } if (follow) { reach(-1.8, spot); pointer.speed = lastX === null || !dt ? 0 : (spot.x - lastX) / dt; lastX = spot.x; } else { pointer.speed = 0; lastX = null; }
 
     // The dots let go of the face from the first scroll on and have all landed when the second stop is there.
-    const [sky, home] = stops, begins = sky.from + vh * 0.04, fall = clamp((scroll - begins) / Math.max(1, home.from + (home.to - home.from) * 0.04 - begins));
-    light(w, fall, dt, moves); fadeWords(target); darken(w, dt, moves); moveEdge(); openDoor(target); cutMarks(w, target); sink(target); coverFoot(target); layLinks(w, fall, target);
-    const high = (shared.uWindow.value.y * vh) / deep, near = high / (2 * TAN); for (const u of [night.lamps, face.uniforms, glow?.uniforms, vapour?.uniforms]) if (u) u.uHighAtOne.value = near;
-    const dots = face.uniforms; dots.uGather.value = moves ? clamp((now - opened) / 2300) : 1; dots.uFall.value = fall; face.points.visible = fall < 1; dots.uTurn.value.w = pointer.sx * 0.2;
+    const [sky, home] = stops, begins = sky.from + vh * 0.04, fall = playing ? 1 : clamp((scroll - begins) / Math.max(1, home.from + (home.to - home.from) * 0.04 - begins));
+    // While she is played the page's words are away and the whole house is lit, as it is where one stands before it. The game has the camera.
+    if (playing) { w = { ...where(stops, home.from + 2), going: 0, order, plays: true }; edge = deep; light(w, fall, dt, moves); playing.look(dt, now, moves); moveEdge(); }
+    else { light(w, fall, dt, moves); fadeWords(target); darken(w, dt, moves); moveEdge(); openDoor(target); cutMarks(w, target); sink(target); coverFoot(target); layLinks(w, fall, target); }
+    const high = (shared.uWindow.value.y * vh) / deep, near = high / (2 * TAN * (playing?.lens ?? 1)); for (const u of [night.lamps, face.uniforms, glow?.uniforms, vapour?.uniforms]) if (u) u.uHighAtOne.value = near;
+    const dots = face.uniforms; dots.uGather.value = moves ? clamp((now - opened) / 2300) : 1; dots.uTurn.value.w = pointer.sx * 0.2;
+    // Whoever takes over the cat sees the face go out where it is, as fast as the words do (home-play.css).
+    if (playing) { dots.uLoud.value = Math.max(0, dots.uLoud.value - dt / 0.26); if (!dots.uLoud.value) face.points.visible = false; } else { dots.uLoud.value = 1; dots.uFall.value = fall; face.points.visible = fall < 1; }
     if (follow && face.points.visible) { reach(FACE.z + FACE.deep * 0.5, spot); const p = dots.uPointer.value, k = p.x > 90 ? 1 : 1 - Math.exp(-dt * 12); p.x += (spot.x - p.x) * k; p.y += (spot.y - p.y) * k; }
     dots.uPush.value += ((follow && now - pointer.moved < 2600 ? 1 : 0) - dots.uPush.value) * (1 - Math.exp(-dt * 5));
     if (house) {
       const [left, right, bottom, top] = shows(at, 0, vw, vh), inside = at.z < 0.6;
       life.update({ dt, now, time, w, moves, pointer, rooms }); house.leaves.update({ dt, moves, pointer, reach }); house.lights.update(dt, moves); shared.uRooms.value[GARAGE].x = rooms[GARAGE].lamp; shared.uRooms.value[GARAGE].y = rooms[GARAGE].screen;
-      for (const mesh of house.group.children) { const front = EVERYWHERE.has(mesh.name) ? null : FRONTS[mesh.userData.room]; mesh.visible = !mesh.userData.off && (!front || (inside ? at.x > front[0] && at.x < front[1] && at.y > front[2] && at.y < front[3] : front[1] > left && front[0] < right && front[3] > bottom && front[2] < top)); }
-      if (cat) { cat.update({ dt, time, now, w, moves, pointer, rooms, reach, watch: life.watch, hairs, unseen, high }); const on = Boolean(follow) && cat.under(reach); if (on !== touching) { touching = on; document.body.classList.toggle("home-hand", on); } }
+      for (const mesh of house.group.children) { const front = EVERYWHERE.has(mesh.name) ? null : FRONTS[mesh.userData.room]; mesh.visible = !mesh.userData.off && (playing || !front || (inside ? at.x > front[0] && at.x < front[1] && at.y > front[2] && at.y < front[3] : front[1] > left && front[0] < right && front[3] > bottom && front[2] < top)); }
+      playing?.follow(); if (cat) { cat.update({ dt, time, now, w, moves, pointer, rooms, reach, watch: life.watch, hairs, unseen, high, roam: playing?.roam ?? null }); const on = Boolean(follow) && cat.under(reach); if (on !== touching) { touching = on; document.body.classList.toggle("home-hand", on); } }
     }
     // At the foot of a page beside the picture nothing is left to be seen of it.
-    if (sunk !== "100%") renderer.render(scene, camera); return moves || scroll !== before;
+    if (playing || sunk !== "100%") renderer.render(scene, camera); return moves || scroll !== before;
   }
-  let running = false, resting = false;
-  const frame = (now) => { if (!running) return; requestAnimationFrame(frame); const since = now - last; if (!pace.due(since)) return; const moving = draw(now);
-    // A picture that stands still, with motion off, looks the same however often it is drawn, and so it stays as it is until the page is scrolled.
-    if (!house) pace.open(since); else if (moving || !cat) pace.frame(since, (cat?.fur ?? 0) > 0.6);
+
+  // ---- somebody takes over the cat ----------------------------------------------------------------------------------------------------
+  // The page stands still then and the game has the camera; both are drawn by the frame above. What the game needs of the page, and what it does with it: nothing here is loaded or changed for it before somebody asks for it (handover.js, play/).
+  // A machine that is too slow for the game gets the lightest picture of it, and the page's own pace is what it was before.
+  let playing = null, played = null, offer = null, rests = false;
+  const hands = {
+    scene, camera, renderer, shared, night, day: () => day, view: () => at, get size() { return [vw, vh, deep]; }, get house() { return house; }, get cat() { return cat; }, get life() { return life; }, get glow() { return glow; }, get vapour() { return vapour; },
+    // The page's house only has what one sees from the street, and the roofs behind it are painted. They make way for the ones the game has brought, and come back.
+    shows(there) { for (const one of [house.group, house.leaves.mesh, glow.points, vapour.points, ...night.painted]) one.visible = there; },
+    begin(game) { playing = game; played = keepPace(lighter, () => {}, pace.beat); played.start(pace.level); laid = ""; fly = null; touching = false; document.body.classList.remove("home-flying", "home-hand"); },
+    // stop: the part of the page that goes on.
+    end(stop) {
+      playing = played = null; lighter(pace.level); laid = shaded = ""; Object.assign(camera, { fov: FOV, near: 0.4, far: 260 }); camera.rotation.set(0, 0, 0); measure(); const s = stops.find(({ name }) => name === stop); if (s) { window.scrollTo({ top: s.from + (s.to - s.from) * 0.35, behavior: "instant" }); stood = scroll = window.scrollY; }
+      if (rests) { rests = false; rest(); }
+    }
   };
-  const go = () => { if (running || resting || document.hidden) return; running = true; last = performance.now(); requestAnimationFrame(frame); };
+  let running = false, resting = false, asked = 0;          // asked: the frame that has been asked for. A hidden tab keeps it, and with a second one beside it everything would be drawn twice from then on
+  const frame = (now) => { if (!running) return; asked = requestAnimationFrame(frame); const since = now - last; if (!(played || pace).due(since)) return; const moving = draw(now);
+    // A picture that stands still, with motion off, looks the same however often it is drawn, and so it stays as it is until the page is scrolled.
+    if (!house) pace.open(since); else if (played) played.frame(since); else if (moving || !cat) pace.frame(since, (cat?.fur ?? 0) > 0.6);
+  };
+  const go = () => { if (running || resting || document.hidden) return; running = true; last = performance.now(); cancelAnimationFrame(asked); asked = requestAnimationFrame(frame); };
   document.addEventListener("visibilitychange", () => { if (document.hidden) running = false; else if (opened) go(); });
 
   measure(); sharpen(); readTheme(); window.addEventListener("resize", measure); document.fonts.addEventListener("loadingdone", () => { names = null; });
@@ -241,13 +262,14 @@ export function startTour(canvas, giveUp, get) {
   });
   // The page may have gone back to its words while she was on her way, and then nothing may be laid over it any more.
   const catReady = bringCat({ scene, shared, get, sounds: `${files}sounds/cassie/`, renderer, camera, slapped, after: planned, high: () => vh * Math.min(window.devicePixelRatio || 1, LEVELS[0][0] * finer()), redraw: () => { if (!resting) draw(performance.now()); } });
-  Promise.all([catReady, housed]).then(([came]) => { if (over) return; cat = came; pace.start(levelFor(cat.needs, vw, vh, window.devicePixelRatio || 1, finer())); }).catch((problem) => { if (over) return; giveUp(); console.error("The house could not be finished:", problem); });
+  Promise.all([catReady, housed]).then(([came]) => { if (over) return; cat = came; offer = handOver(hands); if (resting) offer.hide(true); pace.start(levelFor(cat.needs, vw, vh, window.devicePixelRatio || 1, finer())); }).catch((problem) => { if (over) return; giveUp(); console.error("The house could not be finished:", problem); });
 
   // A measurement seam, off unless asked for by hand: ?scene-debug hands the scene to the tools that check the page.
-  if (/[?&]scene-debug\b/.test(location.search)) window.homeHouse = { scene, camera, renderer, shared, rooms, draw, measure, pace, go, stop: () => { running = false; }, stops: () => stops, at: (s, px = 0, py = 0) => { edge = opening(stops, s, vh, deep); aim(lookFrom(where(stops, s)), px, py); moveEdge(); }, get life() { return life; }, get w() { return w; }, get flying() { return Boolean(fly); }, get house() { return house; }, get face() { return face; }, get cat() { return cat; } };
+  if (/[?&]scene-debug\b/.test(location.search)) window.homeHouse = { scene, camera, renderer, shared, rooms, draw, measure, pace, go, stop: () => { running = false; }, stops: () => stops, at: (s, px = 0, py = 0) => { edge = opening(stops, s, vh, deep); aim(lookFrom(where(stops, s)), px, py); moveEdge(); }, get life() { return life; }, get w() { return w; }, get flying() { return Boolean(fly); }, get house() { return house; }, get face() { return face; }, get cat() { return cat; }, get playing() { return playing; } };
 
   // The rooms' names go back into their row: only the house had moved them.
-  function rest() { resting = true; running = touching = false; laid = reaches = door = sunk = ""; fly = null; document.body.classList.remove("home-hand", "home-flying", "home-foot"); footed = false; for (const one of words) { one.there = ""; tell([one.element], "--there", ""); } for (const name of ["--reaches", "--sunk", "--door", "--door-taps"]) tell([canvas, shade, first], name, ""); for (const { link } of links) link.removeAttribute("style"); }
+  function rest() { if (playing) { rests = true; return; } offer?.hide(true); cat?.hush(); resting = true; running = touching = false; laid = reaches = door = sunk = ""; fly = null; document.body.classList.remove("home-hand", "home-flying", "home-foot"); footed = false; for (const one of words) { one.there = ""; tell([one.element], "--there", ""); } for (const name of ["--reaches", "--sunk", "--door", "--door-taps"]) tell([canvas, shade, first], name, ""); for (const { link } of links) link.removeAttribute("style"); }
+  // Whoever plays goes on playing in whatever window that leaves, a phone on its side for one, and the page rests when that is over.
   // end: for good. The graphics card gets back what the house took.
-  return { rest, wake() { if (!resting) return; resting = false; measure(); if (opened) go(); }, end() { over = true; rest(); renderer.dispose(); renderer.forceContextLoss(); } };
+  return { rest, wake() { rests = false; if (!resting) return; resting = false; offer?.hide(false); measure(); if (opened) go(); }, end() { over = true; playing?.close(); offer?.end(); rest(); renderer.dispose(); renderer.forceContextLoss(); } };
 }

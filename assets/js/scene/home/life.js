@@ -54,8 +54,8 @@ export function bringToLife(house, art, shared, reach) {
       f.a = mix(f.a, tip, 1 - Math.exp(-dt * 6)); spin(f.mesh, 0, 0, 1, f.a);
     }
 
-    // The way in is drawn on the plan while the visitor reads how the job goes.
-    const drawn = Math.round(clamp((progress(w, "study") - 0.12) / 0.55) * 60) / 60; if (drawn !== now_.drawn && art.plan) { art.plan.again({ drawn }, planChange(now_.drawn, drawn)); now_.drawn = drawn; }
+    // The way in is drawn on the plan while the visitor reads how the job goes, and stays as it is for whoever plays the cat.
+    const drawn = w.plays ? now_.drawn : Math.round(clamp((progress(w, "study") - 0.12) / 0.55) * 60) / 60; if (drawn !== now_.drawn && art.plan) { art.plan.again({ drawn }, planChange(now_.drawn, drawn)); now_.drawn = drawn; }
 
     // The old PC starts as the visitor comes in. On the picture of the whole house it is already on.
     const inRoom = nearby(w, "bedroom"); let on = 1; if (w.here.name === "study") on = w.going ? 0.3 * soft((w.going - 0.6) / 0.4) : 0; else if (w.here.name === "bedroom") on = clamp(0.3 + w.hold * 1.5);
@@ -79,10 +79,10 @@ export function bringToLife(house, art, shared, reach) {
     } else if (w.here.name === "house" || w.here.name === "street" || w.next?.name === "street") beam = rooms[GARAGE].lamp;
     now_.car = moves ? mix(now_.car, beam, 1 - Math.exp(-dt * 26)) : beam; rooms[GARAGE].screen = now_.car;
 
-    // The truck comes along the road when the visitor is outside again, from beyond the edge of the widest window, and stops by the gate.
+    // The truck comes along the road when the visitor is outside again, from beyond the edge of the widest window, and stops by the gate. Whoever plays the cat finds it standing there: it is solid then, and would drive in through her.
     if (p.truck) {
-      const outside = w.here.name === "street" || (w.next?.name === "street" && w.going > 0.7); if (outside) now_.truckOn = true; else if (w.i < w.order.hall) now_.truckOn = false;
-      now_.truck = moves ? (now_.truckOn ? Math.min(1, now_.truck + dt / 5) : 0) : Number(now_.truckOn); const left = (1 - soft(now_.truck)) * 42;
+      const outside = w.plays || w.here.name === "street" || (w.next?.name === "street" && w.going > 0.7); if (outside) now_.truckOn = true; else if (w.i < w.order.hall) now_.truckOn = false;
+      now_.truck = w.plays ? 1 : moves ? (now_.truckOn ? Math.min(1, now_.truck + dt / 5) : 0) : Number(now_.truckOn); const left = (1 - soft(now_.truck)) * 42;
       p.truck.userData.off = now_.truck <= 0.001; p.truck.position.x = p.truck.userData.home.x - left; shared.uTruck.value.x = p.truck.userData.off ? -999 : p.truck.position.x; shared.uTruck.value.y = p.truck.position.z;
       for (const wheel of [p.truckWheel1, p.truckWheel2]) { wheel.userData.off = p.truck.userData.off; wheel.position.x = wheel.userData.home.x - left; spin(wheel, 0, 0, 1, left / 0.42); }
     }

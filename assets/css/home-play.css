@@ -1,0 +1,29 @@
+/* ABOUTME: What stands on the window while somebody plays Cassie: hints, the words at what she can use, thumbs and buttons for a phone. Fetched with the game (assets/js/scene/home/handover.js) and by nobody else. */
+/* ABOUTME: The button that starts it belongs to the page and is in home-house.css. */
+/* The page's words step back. In whatever shape the window is now, a phone on its side for one, the picture fills it. */
+.home-playing :is(main, .site-header, .site-footer, .loop-wrapper, .play-as, .skip-link) { opacity: 0 !important; pointer-events: none !important; transition: opacity 260ms ease; }
+.home-playing .home-shade { opacity: 0; transition: opacity 260ms ease; }
+.home-playing :is(.cursor-effects, .cursor-reticle, .theme-layer, .theme-vehicle, .life-bursts, .cassie-peek) { display: none !important; }
+.home-playing .home-canvas { display: block !important; position: fixed; inset: 0; width: 100%; height: 100%; z-index: 3; opacity: 1; clip-path: none !important; pointer-events: none; transition: z-index 0s 260ms; }          /* over the words once they have faded */
+.home-playing::after { display: none !important; }
+.home-playing { touch-action: none; user-select: none; -webkit-user-select: none; }
+.play-hud { position: fixed; inset: 0; z-index: 60; pointer-events: none; color: #f4efe6; font-weight: 650; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.7); animation: play-in 500ms ease 700ms both; }
+@keyframes play-in { from { opacity: 0; } }
+/* It has the focus while she is played, so that a screen reader says where one is. The whole window needs no ring round it. */
+.play-hud:focus-visible { outline: none; }
+.play-hud [hidden] { display: none; }
+.play-hud kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px 2px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 6px; background: rgba(8, 10, 16, 0.6); color: inherit; font: inherit; font-size: 0.86em; text-align: center; text-shadow: none; }
+.play-hints { position: absolute; left: 50%; bottom: 26px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 20px; width: max-content; max-width: 92vw; margin: 0; padding: 10px 22px; border-radius: 999px; background: rgba(8, 10, 16, 0.55); font-size: 1.05rem; transform: translateX(-50%); transition: opacity 900ms ease; }
+.play-hints.is-gone { opacity: 0; }
+.play-hud button { pointer-events: auto; min-height: 44px; padding: 0 16px; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 999px; background: rgba(8, 10, 16, 0.62); color: inherit; font: inherit; font-size: 0.95rem; cursor: pointer; }
+.play-label { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; }
+.play-tip { position: absolute; left: 0; top: 0; margin: 0; white-space: nowrap; font-size: 1rem; will-change: transform; }
+.play-end { position: absolute; right: 18px; top: 16px; }
+.play-waits { position: absolute; left: 50%; top: 50%; margin: 0; padding: 12px 22px; border-radius: 999px; background: rgba(8, 10, 16, 0.72); font-size: 1.05rem; transform: translate(-50%, -50%); }
+.play-pads { position: absolute; right: 16px; bottom: 22px; display: grid; gap: 10px; }
+.play-pads button { min-width: 78px; min-height: 52px; touch-action: none; }
+.play-stick { position: absolute; left: -46px; top: -46px; width: 92px; height: 92px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 50%; background: rgba(8, 10, 16, 0.25); }
+.play-stick i { position: absolute; left: 24px; top: 24px; width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, 0.55); }
+.play-dip { position: fixed; inset: 0; z-index: 70; background: #04060b; opacity: 0; pointer-events: none; transition: opacity 230ms ease; }
+.play-dip.is-dark { opacity: 1; }
+@media (pointer: coarse) { .play-hints { left: 16px; right: 116px; bottom: 22px; justify-content: flex-start; width: auto; padding: 8px 14px; border-radius: 14px; font-size: 0.82rem; transform: none; } .play-pads button { min-width: 68px; min-height: 46px; font-size: 0.86rem; background: rgba(8, 10, 16, 0.42); } }

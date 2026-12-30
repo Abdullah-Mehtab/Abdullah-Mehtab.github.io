@@ -13,6 +13,7 @@ served.
   driving page loads, and that model is not changed.
 - `tools/build.sh`: from the scripts to `house.json`, `house.bin.gz`, `house-leaves.bin.gz` and the four `light-*.webp`.
 - `tools/cat-light.sh`: `cat-light.json`, how much of each lamp reaches the cat at every step of her way.
+- `play/` and `tools/build-play.sh`: what "Play as Cassie" needs besides, see below.
 
 There are no `.blend` files. The scripts make everything.
 
@@ -40,13 +41,84 @@ These have to agree, and for the first two nothing but a look at the page says s
 - The cat's ways in `walk.js` and `cat-light.json`: her light is stored by how far along the line of all her ways she is. After a
   change of her ways, or of a lamp, run `tools/cat-light.sh`. `npm test` notices when the line has got longer or shorter.
 
+## Play as Cassie
+
+Whoever clicks the button on the home page walks about with the cat (`assets/js/scene/home/play/`): through the house, over
+its roofs, about the yard behind it and one stretch of the street before it. For that there is a second set of files in
+`assets/models/home/play/`, which is only fetched when somebody goes for that button:
+
+- `house.json` and the files that go with it: the same house from all sides. The page's own only has the faces one can see from
+  the street, and this one takes its place while somebody plays. `play/loosen.py` turns the page's scripts into it: doors open
+  onto the terraces, cups and jars stand loose, and wires and leaves say that nobody meets them. `play/finish.py` adds the
+  stairs to the roofs, the balcony behind and the inside of the front walls, `play/mango.py` the tree in the yard.
+- `city.json` and its files: what stands round it. `play/city.py` lists the scripts, one for each house across the road, for the
+  store, the tea stall, the yard and so on. `play/place.py` says where every single thing stands and how much room, how many
+  triangles and how much light it may take. `play/pieces.py` has what several of them share: wheels, pots, doors, shutters,
+  pipes. Beyond the houses nobody reaches it is plain on purpose (`faraway.py`, `known_places.py`). Which house stands where
+  out there is in `play/far_blocks.json`, one to a line; `tools/far_blocks.py` has laid them out, and with `-- --check` it says
+  how well the known places are seen from the roofs, for instance after a house was moved by hand.
+- `probes.json`: how much light arrives at the places where she can be, well over a thousand of them.
+
+```
+HOUSE_WORK=<a folder outside the repository> BLENDER=<path to blender> HOUSE_GPU=1 \
+  sh assets/models/_source/home/tools/build-play.sh
+```
+
+makes all of it in about a quarter of an hour on a graphics card; `... build-play.sh lay` only the shapes, in a minute or two
+without one. Its line "dots to the metre" has to say at least 50 for both sets, or the light on small things gets coarse.
+After a change of the shapes these two have to say that nothing was found, with `MODELS=<that folder>/shapes` before them:
+
+- `node assets/models/_source/home/tools/ways.mjs`: whether she can get into a place and not out of it.
+- `node assets/models/_source/home/tools/escapes.mjs`: whether there is a way out of it all. What keeps her in is the height of
+  the houses and nothing one cannot see, so a wall that gets lower or a crate that stands nearer can open one. `--quick` takes
+  two minutes and is enough for a first look.
+
+`npm test` plays her as well.
+
+To add a thing: give it a seat in `place.py` (where, and how much room), draw it round its own foot in a script with a
+`build()`, inside `with seat('its name'):` and a `with part('aNameUsedOnce', moves=False):`, and put the script's name into the
+list in `city.py`. What stands beyond the middle of the road gets a part name that begins with `across`, because it is only drawn
+once the camera has passed it.
+
+- A change of the page's house has to be made for the game too: run both builds. `loosen.py` stops and names the line when it
+  does not find what it wants to change. Parts that move or are painted keep their names in both, because the game takes their
+  places and pictures from the page.
+- The page shows everything from the street only. Whoever plays walks round it and looks into it from above, so a lamp needs its
+  inside there, a box its walls and a cup its bottom: `loosen.py`, "What the page never shows". `npm test` looks under
+  everything that can fall over, and at nothing else of this kind.
+- In the first second and a half of a game the page's own house still stands where the game's house comes up, and thins out
+  dot by dot (`goingPage` in `whole.js`). Nothing has to be measured after a bake for that, but whatever stands elsewhere in
+  one of the two is seen double for so long.
+- Some faces carry a number that says what they are to her: nobody meets them, nobody stands on them, claws hold on them. The
+  list is in `loosen.py`: search it for `AIRY, SLICK`.
+- What only colours something (a stain, a line on the road, a painted word) lies a few millimetres before it and is numbered
+  `THIN`. It throws no shadow and is shown in the light of what is behind it. Without that number it gets a light of its own,
+  and one sees its border.
+- `play/sheet.py` decides how much light every face gets and from where. Its first lines say how. When something small is black
+  or flat in the game, look there before changing its shape. A spot that is black although it lies open can also have something
+  right before it that one does not see, because its back is not drawn: the hem of a cloth that stood out further than the cloth.
+- Something small that shines although nothing near it does has the light of whatever lies beside it on the sheet. Pieces lie
+  a dot or two apart, and whatever is copied outwards to their edges may only come from dots of the piece itself (`SHADES`).
+- No two things may end in one and the same plane, the end of a shelf level with the side of its rack: the picture cannot tell
+  which lies in front, and one shows through the other in ragged strips. `play/planes.py` finds such places whenever the shapes
+  are made and puts the smaller of the two a millimetre and a half back. Nobody has to think of it, but a face may stand that
+  much beside where it was drawn.
+- A rope, a pipe or a board has one strip of light from end to end. The build stops with "a strip is laid out crossed" when a
+  stretch of it would get none: it would be black, or not, depending on what lies beside it on the sheet.
+- What is hollow looks open from inside. A ray that ends at the back of a face has come out of a pier or a wall, and says
+  nothing about how much light gets to where it began.
+- The Urdu words on the shop boards are outlines in `play/urdu.json`, because Blender does not join Arabic letters. A new word
+  goes into `tools/words.mjs`, which shapes it with HarfBuzz and Noto Nastaliq Urdu (SIL Open Font License); neither is part of
+  this repository. A word is only drawn when its key stands in `DRAWN` in `pieces.py`.
+
 ## The cat
 
 `cat.bin.gz` and `cat.json` are Cassie. Her body is "Fripouille" by guillaume.bolis
 (https://sketchfab.com/3d-models/3d-modelling-my-cat-fripouille-0ab14bf98e754f8d90fe1bf1c84ca66c), licensed under CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/), changed: another head, a plumper body, poses for sitting, lying, walking and
-jumping, and a coat of separate hairs whose colours were read off photos of her. The photos and the scripts that used them are
-not in this repository. The licence asks for the credit, so the line in the home page's footer has to stay as long as she does.
+jumping, and a coat of separate hairs whose colours were read off photos of her. One black mark between her forelegs is
+lighter than in the photos, because in the game it would look like a hole. The photos and the scripts that used them are not in
+this repository. The licence asks for the credit, so the line in the home page's footer has to stay as long as she does.
 
 Her voice is somebody else's: see `assets/sounds/cassie/README.md`.
 

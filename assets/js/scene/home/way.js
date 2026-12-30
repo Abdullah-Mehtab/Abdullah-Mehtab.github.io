@@ -4,6 +4,8 @@ import { EDGE, FOV, FRONTS, PLACE, STOPS, TOP, UPRIGHT, WORKSHOP, YARD } from ".
 export const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 export const mix = (a, b, t) => a + (b - a) * t;
 export const soft = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
+// An angle, as the same one between minus and plus half a turn.
+export const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const smoother = (t) => { t = clamp(t); return t * t * t * (t * (t * 6 - 15) + 10); };
 // Half of what the camera sees of a thing one metre away, in metres.
 export const TAN = Math.tan((FOV * Math.PI) / 360);
@@ -58,7 +60,7 @@ export function opening(stops, s, vh, deep) {
 }
 
 // The camera looks straight ahead and steps aside with the pointer (px, py: -1 to 1), like somebody in front of a stage. The plane it looks at keeps
-// its place in the window, so what stands beside the words does not swim. left and up move the picture, in parts of its height; so is foot, how far down it reaches (edge, in dots).
+// its place in the window, so what stands beside the words does not swim. right and down move the picture, in parts of its width and of its height; foot is how far down it reaches, in parts of its height (edge: the same in dots).
 export function stand(view, px, py, vw, vh, edge = vh) {
   const far = view.z - view.plane, high = 2 * TAN * far, wide = high * (vw / vh), dx = px * far * 0.042, dy = -py * far * 0.022, foot = edge / vh, at = { x: view.x + dx, y: view.y + dy, z: view.z, right: view.sx + dx / wide, down: view.sy - dy / high, foot };
   // From far away the road would fill the foot of the picture. The house comes down over it instead, and more of its upper floor and the sky is seen.

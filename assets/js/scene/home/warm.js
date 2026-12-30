@@ -5,7 +5,7 @@
 export const nextFrame = () => new Promise((go) => { const late = setTimeout(go, 120); requestAnimationFrame(() => { clearTimeout(late); setTimeout(go, 0); }); });
 
 // Getting the house ready is long work in small pieces, on the page's thread and on the graphics card, and several of them go on at once. They share one purse: in every frame they may spend so much of the time the last one took (SHARE), at least
-// LEAST and at most MOST thousandths of a second between them, and then the page moves on. Where frames are slow the pieces are long: at 8 ms a frame, a computer that draws in software drew 195 frames before the cat was there, for two minutes.
+// LEAST and at most MOST thousandths of a second between them, and then the page moves on. Where frames are slow the pieces are long: with 8 ms in every frame, a computer that draws in software would need 195 frames and two minutes until the cat is there.
 const [SHARE, LEAST, MOST] = [0.4, 6, 100]; let purse = LEAST, since = 0, last = 0, next = null;
 // To be awaited between two pieces of such work.
 export async function turn() {

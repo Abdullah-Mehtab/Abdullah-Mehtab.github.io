@@ -86,6 +86,14 @@ body.home .loop-wrapper, body.home .site-footer { background: var(--ground); }
 body.home .loop-wrapper { box-shadow: 0 -40px 56px 40px var(--ground); }
 body.home-foot .site-header, body.home-foot .site-header.is-scrolled { background: var(--ground); }
 
+/* "Play as Cassie" is there all the way down to the truck's road, as soon as the cat is (handover.js). It stands in the middle: in the corners the names of the rooms would be under it. What it opens has a stylesheet of its own, home-play.css. */
+.play-as { position: fixed; left: 0; right: 0; width: max-content; margin: 0 auto; bottom: clamp(14px, 2.6vh, 28px); z-index: 28; min-height: 44px; padding: 0 18px; border: 1px solid rgba(var(--edge-rgb), 0.28); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--bg-deep) 84%, transparent); color: var(--text); font: inherit; font-family: var(--font-controls, inherit); font-weight: 750; font-size: 0.95rem; cursor: pointer; transition: background 160ms ease, border-color 160ms ease, opacity 300ms ease; }
+.play-as:hover, .play-as:focus-visible { border-color: var(--text); background: var(--bg-deep); }
+body:is([data-theme="light"], [data-theme="paper"]) .play-as { background: color-mix(in srgb, var(--bg) 90%, transparent); }
+.home-foot .play-as { opacity: 0; pointer-events: none; }
+/* In a low window the timeline reaches down to the lower edge. The button is smaller there and ends before the dates begin. */
+@media (max-height: 719px) { .play-as { left: auto; right: 48.4%; margin: 0; min-height: 40px; padding: 0 14px; font-size: 0.86rem; } }
+
 /* ---- a window taller than it is wide: a phone held upright ---- */
 /* The picture is the upper part of the window. The words come up from below, stay under it for a while and go away behind its lower edge. On the way to the next stop the picture opens to the foot of the window (--reaches, from tour.js), until the next words
    push it up again. Heights are in svh, the window as it is with the browser's own bars, so nothing jumps when those come and go; only the canvas is as high as the window can get. */
@@ -138,11 +146,13 @@ body.home-foot .site-header, body.home-foot .site-header.is-scrolled { backgroun
   .home-stairs .home-marks { font-size: clamp(0.86rem, 2vw, 1.05rem); }
   .home-stairs .home-marks { --air: 5px; }
   .home-stairs .home-marks li { grid-template-columns: 9.9em 1fr; gap: 0.6em; }
-  /* On a phone each date stands over its line: beside it, the long ones left the words half the width. */
+  /* On a phone each date stands over its line: beside it, the long ones would leave the words half the width. */
   @media (max-width: 560px) { .home-stairs .home-marks li { grid-template-columns: 1fr; gap: 1px; } .home-marks time { font-size: 0.9em; } }
   .home-marks time { white-space: nowrap; }
   .home .comment-list { max-height: none; overflow: visible; }
 
+  /* The button stands in the sky over the picture here: under it are the words. */
+  .play-as { left: auto; right: 14px; margin: 0; bottom: auto; top: 74px; min-height: 40px; padding: 0 14px; font-size: 0.86rem; }
   /* The rooms as links lie over the picture, wherever the page has got to. */
   .home-rooms { position: fixed; z-index: 4; }
   .home-rooms span { padding: 3px 7px 4px; font-size: clamp(0.66rem, 3vw, 1rem); }

@@ -23,8 +23,8 @@ function drawnByTheProcessor(gl) {
 }
 
 // Every file the house is made of, group after group. A browser finds out about them one after another: each script is only named in the one before it, and the large files in the last of them. Half of the time until the house
-// stood was spent waiting for the line like that (measured 2026-12-27), so the scripts are all asked for at once, and a group of files as soon as the one before it is in. tools/check-site.mjs notices when a script is missing here.
-const SCRIPTS = ["tour", "plan", "way", "house", "dots", "night", "paint", "glow", "life", "cat", "knock", "warm", "pace", "shading", "leaves", "shell", "coat", "grow", "gait", "lit", "walk", "travel", "look", "acts", "voice"];
+// stands would go into waiting for the line like that (measured 2026-12-27), so the scripts are all asked for at once, and a group of files as soon as the one before it is in. tools/check-site.mjs notices when a script is missing here. What only the game needs (home/play/) is not among them.
+const SCRIPTS = ["tour", "plan", "way", "house", "dots", "night", "paint", "glow", "life", "cat", "knock", "warm", "pace", "shading", "leaves", "shell", "coat", "grow", "gait", "lit", "walk", "travel", "look", "acts", "voice", "handover"];
 const LIBRARY = ["three.module.min.js", "three.core.min.js"], FACE = "face-dots.webp";
 const FILES = [[FACE, "house.json"], ["house.bin.gz", "house-leaves.bin.gz", "light-lamps.webp", "light-screens.webp"], ["cat.json", "cat.bin.gz", "cat-light.json"], ["light-sky.webp", "light-sun.webp"]];
 // Hands out a file by its name: at once, or in its turn for whoever can wait. Whoever needs one a second time, because the graphics card was lost for a moment, gets it from the browser's own store.

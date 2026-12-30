@@ -561,7 +561,7 @@
     const glowModes = new Set(["spotlight", "plasma", "pulse", "ink"]);
 
     // Where the pointer is, told only to what stands there: the reticle, or the glow behind the page (body::after). Told to the
-    // whole page, it had the browser work out the style of every element again at each move, 28 ms a frame on a slow laptop.
+    // whole page, it would have the browser work out the style of every element again at each move, 28 ms a frame on a slow laptop.
     function updatePointer() {
       raf = 0;
       const mode = document.body.dataset.cursor || "spotlight";

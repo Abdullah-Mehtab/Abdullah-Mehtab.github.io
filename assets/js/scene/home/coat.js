@@ -57,7 +57,7 @@ float open(vec3 at, vec3 n, float slack) {
 // where one looks at her through it. uGlass: its middle, how deep it hangs, how wide it is.
 const IN_GLASS = `
 #ifdef MIRROR
-  { float behind_ = uGlass.z - cameraPosition.z + gl_Position.w, flat_ = cameraPosition.z - uGlass.z - 0.003 - 0.010 * clamp(1.0 - behind_ / 1.3, 0.0, 1.0); gl_Position.z = (projectionMatrix[3][2] - projectionMatrix[2][2] * flat_) / flat_ * gl_Position.w; }
+  { float flat_ = gl_Position.w * (uGlass.z - cameraPosition.z) / min(inGlass.z - cameraPosition.z, -0.001) - 0.003 - 0.010 * clamp(1.0 - (uGlass.z - inGlass.z) / 1.3, 0.0, 1.0); gl_Position.z = (projectionMatrix[3][2] - projectionMatrix[2][2] * flat_) / flat_ * gl_Position.w; }
 #endif
 `, THROUGH_GLASS = `
 #ifdef MIRROR
@@ -93,7 +93,7 @@ const SHOWN = `${THREE.ShaderChunk.tonemapping_pars_fragment.replace("uniform fl
 vec3 shown(vec3 c) { return sRGBTransferOETF(vec4(AgXToneMapping(c), 1.0)).rgb; }`;
 
 // Every strand is worked out once a frame, as two dots in a picture full of whole numbers: in the left half where it grows and how it bends, in the right half how wide it is and what it looks like in the light at four places from its root to its tip. The eight
-// corners it is drawn with only look that up. Each corner used to work out all of it again and every dot of it the light, and that was two thirds of what a whole picture of the page cost the graphics card (measured 2026-12-28).
+// corners it is drawn with only look that up. If each corner worked out all of it again and every dot of it the light, that alone would be two thirds of what a whole picture of the page costs the graphics card (measured 2026-12-28).
 // One picture and not several at once: for several, the graphics driver under Chrome and Edge on Windows builds the whole shader a second time on the first frame, and everything stands still for 0.4 s (measured 2026-12-28).
 // The mirror shows her from another side, so there the light is worked out for every dot, from a picture of its own that only a strand's colours and the way its skin faces are written into (MIRROR).
 // A strand is a curve from its root over a point to its tip. kind: 0 a hair, 1 a whisker, 2 a piece of the line of her mouth or of her closed lids.
@@ -170,7 +170,7 @@ void main() {
 #endif
   vec3 at = root + 2.0 * t * (1.0 - t) * bow + t * t * tip, way = (1.0 - 2.0 * t) * bow + t * tip;
   vec4 seen = viewMatrix * vec4(at, 1.0); vec3 w = (viewMatrix * vec4(way, 0.0)).xyz; vec2 side = normalize(vec2(-w.y, w.x) + 1e-7); float px = uHighAtOne / max(-seen.z, 0.05), full = wide * px, drawn = max(full, 1.1), much = clamp(full / drawn, 0.0, 1.0) * there;
-  seen.xy += side * position.x * drawn * 0.5 / px; gl_Position = projectionMatrix * seen; ${IN_GLASS}
+  seen.xy += side * position.x * drawn * 0.5 / px; gl_Position = projectionMatrix * seen; vec3 inGlass = at; ${IN_GLASS}
 #ifdef MIRROR
   uvec4 c = texelFetch(uCombTurned, strand, 0); vec4 foot = shares(c.x), end = shares(c.y); vOut = unfold(unpackSnorm2x16(c.z)); vOut.z = -vOut.z; vWay = way; vAt = at; vCol = vec4(mix(foot.rgb * foot.rgb, end.rgb * end.rgb, smoothstep(0.05, 0.55, t)), much); vHow = vec4(kind > 1.5 ? 1.0 : t, foot.a, 1.0, kind < 0.5 ? shares(c.w).x * 2.0 : kind > 1.5 ? -1.0 : 0.0);
 #else
@@ -203,7 +203,7 @@ void main() {
   vec4 r0, r1, r2; gather(false, r0, r1, r2); vec3 at = put(r0, r1, r2, position), n = normalize(lead(r0, r1, r2, aOutFrom)); vShade = aShades.x;
   if (uMix > 0.001) { gather(true, r0, r1, r2); at = mix(at, put(r0, r1, r2, aTo), uMix); n = normalize(mix(n, normalize(lead(r0, r1, r2, aOutTo)), uMix)); vShade = mix(vShade, aShades.y, uMix); }
   float over = face(at, n); vShade = max(max(vShade, behind()), mix(0.92 * aFace.y, lit, closed));
-  vec4 w = modelMatrix * vec4(at, 1.0); vAt = w.xyz; vOut = normalize(mat3(modelMatrix) * n); vBehind = behind(); vFur = aFur; vFur.x = max(vFur.x * (1.0 - 0.85 * closed), 0.9 * over * smoothstep(0.55, 0.95, aLid.w)); vFur.y = mix(vFur.y, max(vFur.y, 0.60), closed); vKind = aKind; vPlain = aPlain; gl_Position = projectionMatrix * viewMatrix * w; ${IN_GLASS} vPast = max(open(w.xyz, vOut, 0.02 * uCatSize), 0.75 * behind());
+  vec4 w = modelMatrix * vec4(at, 1.0); vAt = w.xyz; vOut = normalize(mat3(modelMatrix) * n); vBehind = behind(); vFur = aFur; vFur.x = max(vFur.x * (1.0 - 0.85 * closed), 0.9 * over * smoothstep(0.55, 0.95, aLid.w)); vFur.y = mix(vFur.y, max(vFur.y, 0.60), closed); vKind = aKind; vPlain = aPlain; gl_Position = projectionMatrix * viewMatrix * w; vec3 inGlass = w.xyz; ${IN_GLASS} vPast = max(open(w.xyz, vOut, 0.02 * uCatSize), 0.75 * behind());
 }`;
 const SKIN_FRAGMENT = /* glsl */`${GLASS}
 uniform float uGone; uniform vec4 uJaw; varying vec4 vFur; varying vec3 vKind; varying vec3 vOut; varying vec3 vAt; varying float vShade; varying vec3 vPlain; varying float vPast; varying float vBehind;
@@ -233,7 +233,7 @@ void main() { ${THROUGH_GLASS}
   gl_FragColor.rgb = mix(gl_FragColor.rgb, skyAt(gl_FragCoord.xy), uGone);
 }`;
 
-const EYE_VERTEX = /* glsl */`${GLASS}uniform float uBack; varying vec3 vBall; varying vec3 vOut; varying vec3 vAt; varying vec3 vLook; varying float vAcross; void main() { vBall = position; vAcross = sign((modelMatrix * vec4(0.0, 0.0, 1.0, 0.0)).x); vOut = normalize(mat3(modelMatrix) * position); vec4 w = modelMatrix * vec4(position - vec3(uBack, 0.0, 0.0), 1.0); vAt = w.xyz; vLook = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz - position; gl_Position = projectionMatrix * viewMatrix * w; ${IN_GLASS} }`;
+const EYE_VERTEX = /* glsl */`${GLASS}uniform float uBack; varying vec3 vBall; varying vec3 vOut; varying vec3 vAt; varying vec3 vLook; varying float vAcross; void main() { vBall = position; vAcross = sign((modelMatrix * vec4(0.0, 0.0, 1.0, 0.0)).x); vOut = normalize(mat3(modelMatrix) * position); vec4 w = modelMatrix * vec4(position - vec3(uBack, 0.0, 0.0), 1.0); vAt = w.xyz; vLook = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz - position; gl_Position = projectionMatrix * viewMatrix * w; vec3 inGlass = w.xyz; ${IN_GLASS} }`;
 const EYE_FRAGMENT = /* glsl */`${GLASS}
 uniform float uGone; uniform float uWideOpen; uniform float uLids; uniform vec2 uGaze; uniform float uSide; uniform float uGlint; varying vec3 vBall; varying vec3 vOut; varying vec3 vAt; varying vec3 vLook; varying float vAcross;
 ${LIGHT}
@@ -295,7 +295,7 @@ export function buildCoat(table, sky) {
   // ---- her eyes, on the bone of her head
   const glint = { value: 1 }, ball = new THREE.SphereGeometry(1, 48, 32).rotateZ(Math.PI / 2), eyes = [1, -1].map((side) => { const uniforms = { ...common, uWideOpen: { value: 0.55 }, uLids: { value: 1 }, uBack: { value: 0 }, uGaze: { value: new THREE.Vector2() }, uSide: { value: side }, uGlint: glint }; const mesh = new THREE.Mesh(ball, new THREE.ShaderMaterial({ vertexShader: EYE_VERTEX, fragmentShader: say(EYE_FRAGMENT), uniforms })); mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; mesh.userData.at = new THREE.Matrix4().makeTranslation(...[0, 1, 2].map((i) => table.eye[i] * (i === 2 ? side : 1) - table.joints[head][i])).multiply(new THREE.Matrix4().makeRotationY(-side * table.eyeTurn)).scale(v3().setScalar(table.eyeRadius)); group.add(mesh); return mesh; });
 
-  // ---- her tongue: a small wet pink thing that only shows while she washes
+  // ---- her tongue: a small wet pink thing that only shows while she washes or drinks
   const TONGUE_FRAGMENT = `varying vec3 vBall; varying vec3 vOut; varying vec3 vAt; varying vec3 vLook; ${LIGHT} void main() { vec3 N = normalize(vOut), V = normalize(cameraPosition - vAt), c = vec3(0.66, 0.255, 0.245) * (0.82 + 0.18 * smoothstep(0.0, 0.5, abs(vBall.z))); vec3 sum = c * air(N); for (int i = 0; i < 2; i++) sum += uKeyTint[i] * (c * clamp(dot(N, uKeyWay[i]) * 0.7 + 0.3, 0.0, 1.0) + 0.10 * pow(max(dot(N, normalize(uKeyWay[i] + V)), 0.0), 26.0)); gl_FragColor = vec4(sum, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

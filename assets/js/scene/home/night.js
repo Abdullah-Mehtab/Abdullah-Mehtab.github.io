@@ -18,6 +18,11 @@ export function nightSky(shared) {
     vertexShader: "attribute vec2 aSize; uniform float uTime; uniform float uRatio; varying float vA; void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_PointSize = (1.0 + aSize.x) * uRatio; vA = 0.35 + 0.4 * aSize.x + 0.2 * sin(uTime * 0.8 + aSize.y); }",
     fragmentShader: "uniform vec3 uInk; uniform float uLoud; varying float vA; void main() { float r = length(gl_PointCoord - 0.5); gl_FragColor = vec4(uInk, (1.0 - smoothstep(0.3, 0.5, r)) * min(vA, 1.0) * uLoud); }" }));
   starPoints.frustumCulled = false; starPoints.renderOrder = -9; group.add(starPoints);
+  // Whoever roams with the cat (play/) looks up and round as well: stars of the same kind on every side. They are only made when somebody does.
+  function starsAround() {
+    const at = [], size = []; for (let i = 0; i < 900; i++) { const a = some(i + 2000) * 6.2832, up = 0.10 + 1.35 * some(i + 3000) ** 1.3; at.push(700 * Math.cos(up) * Math.cos(a), 700 * Math.sin(up), 700 * Math.cos(up) * Math.sin(a)); size.push(0.5 + some(i + 4000) ** 6 * 2.2, some(i + 5000) * 6.3); }
+    const geometry = new THREE.BufferGeometry(); geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(at), 3)); geometry.setAttribute("aSize", new THREE.BufferAttribute(new Float32Array(size), 2)); const points = new THREE.Points(geometry, starPoints.material); points.frustumCulled = false; points.renderOrder = -9; return points;
+  }
 
   // The city: three rows of flat roofs with tanks on them, a dome and its minarets further off. Fronts only, nobody walks round them.
   const place = [], tone = [], faces = [], lights = [], glint = [];
@@ -43,5 +48,6 @@ export function nightSky(shared) {
     vertexShader: "attribute vec2 aGlint; uniform float uTime; uniform float uHighAtOne; varying float vA; void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * p; gl_PointSize = clamp(0.30 * uHighAtOne / -p.z, 1.4, 6.0); vA = aGlint.x * (0.86 + 0.14 * sin(uTime * 1.3 + aGlint.y)); }",
     fragmentShader: "uniform vec3 uInk; uniform float uLoud; varying float vA; void main() { float r = length(gl_PointCoord - 0.5); gl_FragColor = vec4(uInk, (1.0 - smoothstep(0.32, 0.5, r)) * vA * uLoud); }" }));
   lampPoints.frustumCulled = false; lampPoints.renderOrder = -7; group.add(lampPoints);
-  return { group, stars: starUniforms, city: cityUniforms, lamps: lampUniforms };
+  // painted: the roofs, which are fronts only, their lamps, and the stars, which all hang on one wall behind them. They are there for the page alone.
+  return { group, painted: [cityMesh, lampPoints, starPoints], starsAround, stars: starUniforms, city: cityUniforms, lamps: lampUniforms };
 }
