@@ -4,7 +4,7 @@ import * as THREE from "../../../vendor/three/three.module.min.js";
 import { ALONG, BEDROOM, BETWEEN, EDGE, ROOF, STAIRS, STOREY, STREET, STUDY, TOP, YARD } from "./plan.js";
 import { TAN, clamp, mix, soft } from "./way.js";
 import { SKY } from "./shading.js";
-import { fetched, unpacked } from "./house.js";
+import { unpacked } from "./house.js";
 import { buildCoat } from "./coat.js";
 import { growCoat } from "./grow.js";
 import { mover } from "./gait.js";
@@ -12,7 +12,7 @@ import { lightAlong } from "./lit.js";
 import { tread, walkway } from "./walk.js";
 import { PUSHES, traveller } from "./travel.js";
 import { headTurns, lids, spring } from "./look.js";
-import { warm } from "./warm.js";
+import { shadersOf, warm } from "./warm.js";
 import { LEAD, SAYS, bat, greet, meow, quiet, sleep, smack, stalk, stroked, wash } from "./acts.js";
 import { findVoice } from "./voice.js";
 
@@ -23,27 +23,31 @@ const ENOUGH = 5, FORGETS = 20;         // so many clicks on her in a row she an
 const LARGEST = 3.9;                     // so near to the camera she comes at most, in metres
 const ARM = 0.66;                       // how far her paw gets from her shoulder, in her own measure
 const UPWARDS = new THREE.Vector3(0, 1, 0);
+// The share of her hairs that can be told apart from so many metres away, in a picture so many dots high.
+const seenHairs = (high, distance) => clamp((1.9 * SIZE * high) / (2 * TAN * distance) / 1000, 0.05, 1);
 const toward = (now, goal, rate, dt) => now + (goal - now) * (1 - Math.exp(-dt * rate));
 const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
 // Whose lamps she stands in. Outside, before the front, it is the light that falls out of the room behind her.
 const roomOf = ({ x, y }) => (y > TOP - 0.1 ? ROOF : Math.abs(x) > EDGE ? STREET : Math.abs(x) < YARD + 0.1 ? STAIRS : y > STOREY - 0.1 ? (x < 0 ? STUDY : BEDROOM) : ALONG[BETWEEN.filter((edge) => x > edge).length]);
 
-// Her coat grows on a thread of its own (grow-aside.js), so that the page goes on moving and she is there sooner. A browser that has no such threads does it on the page's own, in small pieces.
-function grown(table, blob) {
-  return new Promise((done, failed) => {
-    let aside = null; const here = (why) => { aside?.terminate(); console.warn("Cassie's coat grows on the page's own thread:", why); growCoat(table, blob).then(done, failed); };
-    try { aside = new Worker(new URL("./grow-aside.js", import.meta.url), { type: "module" }); } catch (problem) { here(problem); return; }
-    aside.onmessage = ({ data }) => { aside.terminate(); done(data); }; aside.onerror = (problem) => { problem.preventDefault(); here(problem.message || "the thread could not be started"); }; aside.postMessage({ table, blob });
-  });
+// Her coat grows on a thread of its own (grow-aside.js), so that the page goes on moving and she is there sooner. The thread is started first and gets her file when that is there. A browser that has no such threads does it on the page's own, in small
+// pieces. what: her table, her file and how many of her hairs, once they are known.
+async function grown(what) {
+  let aside = null, why = "there are no such threads"; try { aside = new Worker(new URL("./grow-aside.js", import.meta.url), { type: "module" }); } catch (problem) { why = problem; }
+  const failed = aside && new Promise((tell) => { aside.onerror = (problem) => { problem.preventDefault(); why = problem.message || "the thread could not be started"; tell(null); }; }), answer = aside && new Promise((tell) => { aside.onmessage = ({ data }) => tell(data); });
+  try { const { table, blob, share } = await what; aside?.postMessage({ table, blob, share }); const coat = aside && await Promise.race([answer, failed]); if (coat) return coat; console.warn("Cassie's coat grows on the page's own thread:", why); return await growCoat(table, blob, share); } finally { aside?.terminate(); }
 }
 
-export async function bringCat({ scene, shared, folder, sounds, renderer, camera, slapped, redraw }) {
-  const [table, blob, lamps] = await Promise.all([fetched(`${folder}cat.json`).then((r) => r.json()), unpacked(`${folder}cat.bin.gz`), fetched(`${folder}cat-light.json`).then((r) => r.json())]);
-  const coat = buildCoat(table, await grown(table, blob), { code: SKY, uniforms: Object.fromEntries(["uWindow", "uSkyHigh", "uSkyLow", "uSkyGlow", "uHorizon", "uTall"].map((name) => [name, shared[name]])) });
+// get: hands out a file of the house by its name (home.js). after: what the page's thread and the graphics card do before they turn to her. Her files and her coat do not wait for that. high: tells how many dots the picture is high at its sharpest.
+export async function bringCat({ scene, shared, get, sounds, renderer, camera, slapped, redraw, after, high }) {
+  const read = async (name) => JSON.parse(await (await get(name, true)).text()), named = read("cat.json"), hair = grown(Promise.all([named, get("cat.bin.gz", true).then(unpacked)]).then(([table, blob]) => ({ table, blob, share: seenHairs(high(), LARGEST) }))); hair.catch(() => {});          // whether that went well is asked when it is needed
+  const [table, lamps] = await Promise.all([named, read("cat-light.json"), after]);
+  const coat = buildCoat(table, { code: SKY, uniforms: Object.fromEntries(["uWindow", "uSkyHigh", "uSkyLow", "uSkyGlow", "uHorizon", "uTall"].map((name) => [name, shared[name]])) });
+  await Promise.all([shadersOf(renderer, camera, coat.group, scene), coat.ready(renderer)]); coat.fill(await hair);
   const mesh = coat.group, own = coat.uniforms, move = mover(coat), light = lightAlong(lamps), line = walkway(), { seats } = line, head = coat.bones.at.head;
-  mesh.scale.setScalar(SIZE); mesh.rotation.order = "YZX"; own.uCatSize.value = SIZE; mesh.visible = false; await warm(renderer, camera, mesh, scene); await coat.ready(renderer); await coat.carry(renderer, camera); const needs = await coat.sample(renderer, redraw); scene.add(mesh); const glass = coat.reflection(shared.uGlass);
+  mesh.scale.setScalar(SIZE); mesh.rotation.order = "YZX"; own.uCatSize.value = SIZE; mesh.visible = false; await warm(renderer, camera, mesh, scene); await coat.carry(renderer, camera); const needs = await coat.sample(renderer, redraw, high()); scene.add(mesh); const glass = coat.reflection(shared.uGlass);
   // The mirror can wait: she is not in the hall yet when the page opens.
-  warm(renderer, camera, glass.group, scene).then(() => scene.add(glass.group)).catch((problem) => console.error("What the mirror shows of the cat could not be made ready:", problem));
+  Promise.all([warm(renderer, camera, glass.group, scene), glass.ready(renderer)]).then(() => scene.add(glass.group)).catch((problem) => console.error("What the mirror shows of the cat could not be made ready:", problem));
   let voice = null; findVoice(sounds).then((found) => { voice = found; }).catch((problem) => console.error("Cassie's meows could not be loaded, so she stays silent:", problem));
   const { me, move: travel } = traveller(line);
 
@@ -133,7 +137,7 @@ export async function bringCat({ scene, shared, folder, sounds, renderer, camera
   }
 
   // unseen: tells of a place how well it is hidden from the visitor.
-  function update({ dt, time, now, w, moves, pointer, reach, rooms, watch, hairs, unseen }) {
+  function update({ dt, time, now, w, moves, pointer, reach, rooms, watch, hairs, unseen, high: dots }) {
     const name = w.going > 0.12 && w.next ? w.next.name : w.here.name, seat = seats[name]; if (!seat) return; const { turn } = me; travel(dt, name, { still: first || !moves, busy: pawShare > 0.02 || kept.lean > 0.01, hidden: unseen }); if (first || !moves || (me.skipped && me.seated === 1)) settle(name); fresh = first || fresh || me.skipped; first = false;
     const walking = me.doing !== "rest" && me.doing !== "land", turned = wrap(me.turn - turn), turning = dt > 0 && !fresh ? turned / dt : 0, { doing, jump } = me; Object.assign(here, { long: me.light, turn: me.turn, speed: me.speed, seated: me.seated, crouch: me.crouch, turning, fresh, place: spot }); spot.set(...me.at);
     if (moves && !fresh) turns.shift(-turned * here.side); here.bend = toward(here.bend, clamp(turning * 0.10, -0.5, 0.5) * here.side, 9, dt); const down = !walking && me.seated > 0; if (here.seated === 0) { here.pose = seat.pose; onSide(seat.mirror ? -1 : 1); here.hangs = seat.hangs || 1; } here.hang = toward(here.hang, seat.hang && down ? 1 : 0, 5, dt);
@@ -178,9 +182,11 @@ export async function bringCat({ scene, shared, folder, sounds, renderer, camera
     const bright = own.uAir.value[0].y + 0.5 * own.uKeyTint.value[0].g, keen = scene_.name === "stalk" || scene_.name === "bat" ? 0.35 : 0, pupil = clamp(0.95 - bright * 0.42 + keen, 0.45, 1); here.pupil = moves ? toward(here.pupil, pupil, 4, dt) : pupil; for (const e of coat.eyes) e.material.uniforms.uWideOpen.value = here.pupil; const lit = coat.eyes[0].material.uniforms.uGlint, side = own.uKeyWay.value[0].x < 0 ? -1 : 1; lit.value = moves ? toward(lit.value, side, 5, dt) : side;
 
     // Only what is in the window is drawn, with as many hairs as can be told apart from there.
-    const distance = Math.max(camera.position.z - spot.z, 0.3), half = TAN * distance, near = shared.uWindow.value.y / (2 * TAN); local.copy(spot).addScaledVector(UPWARDS, SIZE).project(camera); mesh.visible = own.uGone.value < 0.995 && Math.abs(local.x) < 1 + 0.9 / (half * camera.aspect) && Math.abs(local.y) < 1 + 0.9 / half; shared.uCatSpot.value.w = 0; glass.show(mesh.visible && own.uGone.value < 0.01 && Math.hypot(spot.x - shared.uGlass.value.x, spot.y - shared.uGlass.value.y + 0.6) < 1.7 && spot.z < -1.9); if (!mesh.visible) return;
-    coat.hair.uHighAtOne.value = near; fur = Math.min(1, LARGEST / distance); coat.thin(clamp((1.9 * SIZE * near) / distance / 1000, 0.05, 1) * hairs); coat.cast(renderer, SIZE * (here.seated > 0.6 ? 1.5 : 2.1), spot, shared);
+    const distance = Math.max(camera.position.z - spot.z, 0.3), half = TAN * distance, near = dots / (2 * TAN); local.copy(spot).addScaledVector(UPWARDS, SIZE).project(camera); mesh.visible = own.uGone.value < 0.995 && Math.abs(local.x) < 1 + 0.9 / (half * camera.aspect) && Math.abs(local.y) < 1 + 0.9 / half; shared.uCatSpot.value.w = 0; glass.show(mesh.visible && own.uGone.value < 0.01 && Math.hypot(spot.x - shared.uGlass.value.x, spot.y - shared.uGlass.value.y + 0.6) < 1.7 && spot.z < -1.9); if (!mesh.visible) return;
+    coat.hair.uHighAtOne.value = near; fur = Math.min(1, LARGEST / distance); coat.thin(seenHairs(dots, distance) * hairs); const most = seenHairs(high(), LARGEST); if (!thicker && most * hairs > coat.most * 1.05) thicken(most); coat.cast(renderer, SIZE * (here.seated > 0.6 ? 1.5 : 2.1), spot, shared); coat.comb(renderer, camera.position);
   }
+  // No more hairs have grown than the window could show when she came, which is less than half of them on most screens. When it can show more now, the others grow too.
+  let thicker = false; function thicken(share) { thicker = true; grown(get("cat.bin.gz").then(unpacked).then((blob) => ({ table, blob, share }))).then((more) => { coat.fill(more); thicker = false; }).catch((problem) => console.error("Cassie's coat could not get any thicker:", problem)); }
   // needs: how long this machine took for the sample of her coat. fur: how many hairs are drawn, of those there would be if she were as large as she ever gets.
   return { update, call, under, needs, get fur() { return mesh.visible ? fur : 0; }, here, me, paws: move.paws, seats, mesh, own, coat, line, scene: scene_, visit, begin, saying, temper };
 }

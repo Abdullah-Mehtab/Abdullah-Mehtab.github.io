@@ -125,6 +125,19 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* Where the pointer is. portfolio-v2.js tells it only to what stands there. Neither name is inherited, so a move of the mouse does not send the browser through the style of the whole page. */
+@property --mouse-x {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 50%;
+}
+
+@property --mouse-y {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 20%;
+}
+
 :root {
   --bg: #07111c;
   --bg-soft: #0c1826;
@@ -839,6 +852,8 @@ body.portfolio-v2::after {
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  --mouse-x: inherit;
+  --mouse-y: inherit;
   background:
     radial-gradient(circle at var(--mouse-x) var(--mouse-y), var(--cursor-a), transparent 18rem),
     radial-gradient(circle at calc(var(--mouse-x) + 10%) calc(var(--mouse-y) + 8%), var(--cursor-b), transparent 16rem);
@@ -2351,13 +2366,17 @@ body.portfolio-v2 a {
   display: none;
   min-width: 58px;
   height: 42px;
-  padding: 0 10px;
+  padding: 0 14px;
   border: 1px solid color-mix(in srgb, var(--nav-top-text) 28%, transparent);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   color: var(--nav-top-text);
   background: color-mix(in srgb, var(--nav-top-text) 8%, transparent);
   cursor: pointer;
-  font-weight: 800;
+  /* The same letters as the Style button beside it. */
+  font: inherit;
+  font-family: var(--font-controls, inherit);
+  font-size: var(--label-size, inherit);
+  font-weight: 900;
 }
 
 .site-header.is-scrolled .nav-toggle {
@@ -4738,6 +4757,16 @@ body[data-cursor="reticle"] .cursor-reticle {
     place-items: center;
   }
 
+  /* The menu button stands to the right of the Style button here. A panel that hung on the Style
+     button would reach past the left edge of a phone, so it hangs on the header. */
+  .style-control {
+    position: static;
+  }
+
+  .style-panel {
+    right: 10px;
+  }
+
   .case-metrics,
 .case-flow,
 .cv-paper-head,
@@ -4766,6 +4795,15 @@ body[data-cursor="reticle"] .cursor-reticle {
   .site-footer-inner,
   .mobile-nav {
     width: min(var(--max), calc(100% - 20px));
+  }
+
+  /* The name and both buttons have to stand on one line on the narrowest phone as well. */
+  .site-nav {
+    gap: 10px;
+  }
+
+  .brand {
+    white-space: nowrap;
   }
 
   .case-hero,

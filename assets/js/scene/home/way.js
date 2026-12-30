@@ -9,15 +9,17 @@ const smoother = (t) => { t = clamp(t); return t * t * t * (t * (t * 6 - 15) + 1
 export const TAN = Math.tan((FOV * Math.PI) / 360);
 // The page's own header lies over the top of the picture; the same air is not needed at the foot.
 const [HEADER, FOOT] = [64, 24];
-// How far the road reaches towards the visitor from the front of the house, in metres.
-const ROAD = 17.6;
+// How far the road reaches towards the visitor from the front of the house, in metres, and where it begins: at the edge of the pavement.
+const ROAD = 17.6, KERB = 2.3;
+// The road is empty. It gets no more of the picture's foot than this.
+const EMPTY = 0.12;
 
 // Where the camera has to stand so that w by h metres round (x, y), z deep, fit into the part of the window that the words leave free. cut: how much of the picture's foot they take as well, in dots of the window.
 function fit(view, words, share, vw, vh, cut = 0) {
   const foot = FOOT + cut, usable = (vh - HEADER - foot) / vh, high = Math.max(view.h / usable, view.w / (share * (vw / vh))), sy = (HEADER - foot) / 2 / vh;
-  // Where the words stand in the sky the house does not hang in the middle: its ground lies as far up the window as asked, whatever shape that has,
+  // Where the words stand in the sky the house does not hang in the middle: its ground lies as far up what is seen of the picture as asked, whatever shape that has,
   // but in a nearly square one never so far that the window shows what is before the road.
-  const y = view.ground === undefined ? view.y : high * (0.5 - sy - Math.min(view.ground, (ROAD * 2 * TAN * (0.5 - sy)) / high)), eye = view.eye ?? y;
+  const y = view.ground === undefined ? view.y : high * (0.5 - sy - Math.min(view.ground + cut / vh, (ROAD * 2 * TAN * (0.5 - sy)) / high)), eye = view.eye ?? y;
   return { x: view.x, y: eye, z: view.z + high / (2 * TAN), plane: view.z, sx: ((words === "left" ? 1 : -1) * (1 - share)) / 2, sy: sy + (y - eye) / high };
 }
 
@@ -49,16 +51,23 @@ export function onTheWay(from, to, t) {
 }
 export function lookFrom({ here, next, hold, going }) { const at = between(here.wide, here.near, closeness(hold)); return going ? onTheWay(at, next.wide, going) : at; }
 
-// The camera looks straight ahead and steps aside with the pointer (px, py: -1 to 1), like somebody in front of a stage. The plane it looks at keeps
-// its place in the window, so what stands beside the words does not swim. left and up move the picture, in parts of the window.
-export function stand(view, px, py, vw, vh) {
-  const far = view.z - view.plane, high = 2 * TAN * far, wide = high * (vw / vh), dx = px * far * 0.042, dy = -py * far * 0.022;
-  return { x: view.x + dx, y: view.y + dy, z: view.z, right: view.sx + dx / wide, down: view.sy - dy / high };
+// In an upright window the words of a stop lie under the picture. On the way to the next stop there are none, so the picture opens down to the foot of the window there (deep), and the next words push its lower edge up again as they come.
+// How far down the window it reaches at a scroll, in dots. Beside the words it always fills the window (deep is vh then).
+export function opening(stops, s, vh, deep) {
+  const { here, next, going } = where(stops, s), rest = vh - here.cut; if (!going) return rest; const pushed = vh - next.cut; return Math.max(pushed, Math.min(mix(rest, deep, soft(going / 0.3)), pushed + next.from - s));
 }
-// The part of a plane z metres deep that the window shows from there: [left, right, bottom, top].
+
+// The camera looks straight ahead and steps aside with the pointer (px, py: -1 to 1), like somebody in front of a stage. The plane it looks at keeps
+// its place in the window, so what stands beside the words does not swim. left and up move the picture, in parts of its height; so is foot, how far down it reaches (edge, in dots).
+export function stand(view, px, py, vw, vh, edge = vh) {
+  const far = view.z - view.plane, high = 2 * TAN * far, wide = high * (vw / vh), dx = px * far * 0.042, dy = -py * far * 0.022, foot = edge / vh, at = { x: view.x + dx, y: view.y + dy, z: view.z, right: view.sx + dx / wide, down: view.sy - dy / high, foot };
+  // From far away the road would fill the foot of the picture. The house comes down over it instead, and more of its upper floor and the sky is seen.
+  const over = at.z > KERB + 0.1 ? foot * (1 - EMPTY) - (0.5 + at.down + at.y / (2 * TAN * (at.z - KERB))) : 0; if (over > 0) at.down += (over * over) / (over + 0.03); return at;
+}
+// The part of a plane z metres deep that the picture shows from there: [left, right, bottom, top].
 export function shows(at, z, vw, vh) {
   const high = 2 * TAN * (at.z - z), wide = high * (vw / vh);
-  return [at.x + (-0.5 - at.right) * wide, at.x + (0.5 - at.right) * wide, at.y - (0.5 - at.down) * high, at.y + (0.5 + at.down) * high];
+  return [at.x + (-0.5 - at.right) * wide, at.x + (0.5 - at.right) * wide, at.y - (at.foot - 0.5 - at.down) * high, at.y + (0.5 + at.down) * high];
 }
 
 // Whether somebody who stands there sees a place in the house, or anything within `round` metres of it. The rooms and the courtyard are open to the front and to nothing else, so from outside a room is seen through its own front only.

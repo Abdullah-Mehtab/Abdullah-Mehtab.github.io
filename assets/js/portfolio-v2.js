@@ -557,11 +557,18 @@
     let pointerX = window.innerWidth / 2;
     let pointerY = window.innerHeight * 0.25;
     const effects = document.querySelector(".cursor-effects");
+    const reticle = document.querySelector(".cursor-reticle");
+    const glowModes = new Set(["spotlight", "plasma", "pulse", "ink"]);
 
+    // Where the pointer is, told only to what stands there: the reticle, or the glow behind the page (body::after). Told to the
+    // whole page, it had the browser work out the style of every element again at each move, 28 ms a frame on a slow laptop.
     function updatePointer() {
       raf = 0;
-      document.documentElement.style.setProperty("--mouse-x", `${pointerX}px`);
-      document.documentElement.style.setProperty("--mouse-y", `${pointerY}px`);
+      const mode = document.body.dataset.cursor || "spotlight";
+      const follower = mode === "reticle" ? reticle : glowModes.has(mode) ? document.body : null;
+      if (!follower) return;
+      follower.style.setProperty("--mouse-x", `${pointerX}px`);
+      follower.style.setProperty("--mouse-y", `${pointerY}px`);
     }
 
     const noTrailModes = new Set(["spotlight", "reticle", "off"]);

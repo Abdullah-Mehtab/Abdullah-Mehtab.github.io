@@ -2,8 +2,8 @@
 // ABOUTME: Every [data-stop] section of the page is a place to stand. The camera stays while the section's words are there and travels in between.
 import * as THREE from "../../../vendor/three/three.module.min.js";
 import { FOV, FRONT, FRONTS, GARAGE, OUTSIDE, ROOMS, ROOM_OF, STREET, STUDY, BEDROOM, STAIRS, WORKSHOP, KITCHEN, HALL, MIRROR } from "./plan.js";
-import { TAN, clamp, closeness, hides, layOut, lookFrom, mix, onTheWay, shows, soft, stand, where } from "./way.js";
-import { loadHouse } from "./house.js";
+import { TAN, clamp, closeness, hides, layOut, lookFrom, mix, onTheWay, opening, shows, soft, stand, where } from "./way.js";
+import { fillHouse, planHouse } from "./house.js";
 import { faceOfDots } from "./dots.js";
 import { nightSky } from "./night.js";
 import { fontsForHouse, paintList, pictures, readList } from "./paint.js";
@@ -11,7 +11,7 @@ import { bulbs, steam } from "./glow.js";
 import { bringToLife } from "./life.js";
 import { bringCat } from "./cat.js";
 import { knockAway } from "./knock.js";
-import { warm } from "./warm.js";
+import { picturesOf, shadersOf, warm } from "./warm.js";
 import { LEVELS, keepPace, levelFor } from "./pace.js";
 
 // The face stands in the sky over the courtyard and its tree. eye: the place on the first screen from which it is seen as in the photo.
@@ -27,9 +27,9 @@ const files = new URL("../../../", import.meta.url).href;
 // For taking pictures: ?still shows every stop as it is once everything has come to rest.
 const still = /[?&]still\b/.test(location.search);
 
-// canvas: one with a WebGL 2 context. giveUp: called when a file of the house does not arrive.
+// canvas: one with a WebGL 2 context. giveUp: called when a file of the house does not arrive. get: hands out a file of the house by its name (home.js).
 // Hands back how to rest while the window has no room for the house, how to wake again, and how to end it.
-export function startTour(canvas, giveUp) {
+export function startTour(canvas, giveUp, get) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", stencil: false });
   renderer.toneMapping = THREE.AgXToneMapping; renderer.setClearColor(0x000000, 1);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, 0.4, 260), colour = () => ({ value: new THREE.Color() });
@@ -38,13 +38,13 @@ export function startTour(canvas, giveUp) {
     uCatShade: { value: nothing }, uCatUnder: { value: nothing }, uCatShadeFrom: { value: new THREE.Matrix4() }, uCatUnderFrom: { value: new THREE.Matrix4() }, uCatSpot: { value: new THREE.Vector4() }, uCatDeep: { value: new THREE.Vector4(1, 1, 1, 1) }, uCatKey: { value: new THREE.Vector2() }, uCatPat: { value: new THREE.Vector4(0, -99, 0, -99) }, uGlass: { value: new THREE.Vector4(...MIRROR) } };
   const night = nightSky(shared); scene.add(night.group);
   const rooms = Array.from({ length: ROOMS }, () => ({ level: 0, lamp: 0, screen: 0, gone: 1 }));
-  let house = null, face = null, cat = null, glow = null, vapour = null, life = null;
+  const face = faceOfDots(FACE, shared); let house = null, cat = null, glow = null, vapour = null, life = null, day = false;
 
   // ---- the theme: the page's own colours make it night or day --------------------------------------------------------------
   function readTheme() {
     const css = getComputedStyle(document.body), token = (name) => new THREE.Color().setStyle(css.getPropertyValue(name).trim() || "#000", THREE.SRGBColorSpace);
     const [bg, deep, text, accent, amber] = ["--bg", "--bg-deep", "--text", "--cyan", "--amber"].map(token);
-    const day = bg.r * 0.2126 + bg.g * 0.7152 + bg.b * 0.0722 > 0.4;
+    day = bg.r * 0.2126 + bg.g * 0.7152 + bg.b * 0.0722 > 0.4;
     const shown = (c) => c.clone().convertLinearToSRGB();     // the sky and the dots are written straight to the screen
     if (day) {
       shared.uSkyHigh.value.copy(shown(bg).lerp(shown(accent), 0.10)); shared.uSkyLow.value.copy(shown(bg)); shared.uSkyGlow.value.setRGB(0.02, 0.015, 0);
@@ -56,30 +56,30 @@ export function startTour(canvas, giveUp) {
       shared.uLampTint.value.setRGB(1, 0.70, 0.40).multiplyScalar(2.75); shared.uSkyTint.value.copy(moon).multiplyScalar(0.20); shared.uSunTint.value.copy(moon).multiplyScalar(0.15); shared.uScreenTint.value.setRGB(0.42, 0.7, 1).multiplyScalar(1.6);
       night.city.uCity.value.copy(shown(deep).lerp(shown(bg), 0.25)); night.stars.uLoud.value = 0.7; night.stars.uInk.value.copy(shown(text)); night.lamps.uLoud.value = 0.6; night.lamps.uInk.value.copy(shown(amber).lerp(new THREE.Color(1, 0.9, 0.72), 0.45));
     }
-    if (face) { const u = face.uniforms; u.uInk.value.copy(shown(text)); u.uSpark.value.copy(day ? shown(accent) : shown(amber).lerp(new THREE.Color(1, 0.95, 0.85), 0.35)); u.uDay.value = day ? 1 : 0; face.points.material.blending = day ? THREE.NormalBlending : THREE.AdditiveBlending; }
+    const dots = face.uniforms; dots.uInk.value.copy(shown(text)); dots.uSpark.value.copy(day ? shown(accent) : shown(amber).lerp(new THREE.Color(1, 0.95, 0.85), 0.35)); dots.uDay.value = day ? 1 : 0; face.points.material.blending = day ? THREE.NormalBlending : THREE.AdditiveBlending;
     if (glow) { glow.uniforms.uLoud.value = day ? 0.16 : 0.55; vapour.uniforms.uInk.value.set(day ? "#ffffff" : "#fff0da"); }
   }
 
   // ---- the page as stops ------------------------------------------------------------------------------------------------------
   const sections = [...document.querySelectorAll("[data-stop]")], order = Object.fromEntries(sections.map((section, i) => [section.dataset.stop, i]));
-  // vw, vh: how large the picture is. upright: it is the upper part of a window that is taller than wide, and the words lie under it (home-house.css says so).
-  let vw = 1, vh = 1, stops = [], tall = 0, upright = false, [sharpest, hairs] = LEVELS[0]; const finer = () => (upright ? FINER : 1);
+  // vw, vh: how large the picture is. upright: it is the upper part of a window that is taller than wide, and the words lie under it (home-house.css says so). deep: how far down it can open there; edge: how far down it reaches now (opening in way.js).
+  let vw = 1, vh = 1, deep = 1, edge = 1, stops = [], tall = 0, upright = false, [sharpest, hairs] = LEVELS[0]; const finer = () => (upright ? FINER : 1);
   // How many dots the canvas has to a dot of the window. Setting it makes the canvas anew, and an empty one, so it is only done when it changes and right before something is drawn on it.
-  let laidOut = ""; function sharpen() { const ratio = Math.min(window.devicePixelRatio || 1, sharpest * finer()), size = `${vw} ${vh} ${ratio}`; if (size === laidOut) return; laidOut = size; renderer.setPixelRatio(ratio); renderer.setSize(vw, vh, false); renderer.getDrawingBufferSize(shared.uWindow.value); night.stars.uRatio.value = ratio; }
+  let laidOut = ""; function sharpen() { const ratio = Math.min(window.devicePixelRatio || 1, sharpest * finer()), size = `${vw} ${deep} ${ratio}`; if (size === laidOut) return; laidOut = size; renderer.setPixelRatio(ratio); renderer.setSize(vw, deep, false); renderer.getDrawingBufferSize(shared.uWindow.value); night.stars.uRatio.value = ratio; }
   function measure() {
-    upright = getComputedStyle(canvas).getPropertyValue("--layout").trim() === "upright"; vw = window.innerWidth; vh = upright ? canvas.clientHeight : window.innerHeight; const scrolled = window.scrollY, header = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop); camera.aspect = vw / vh; camera.updateProjectionMatrix();
+    names = null; upright = getComputedStyle(canvas).getPropertyValue("--layout").trim() === "upright"; vw = window.innerWidth; vh = upright ? shade.offsetHeight : window.innerHeight; deep = upright ? canvas.clientHeight : vh; const scrolled = window.scrollY, header = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop); camera.aspect = vw / vh; camera.updateProjectionMatrix();
     // Where a link to each stop lands, in dots from the window's top: that is where its words stand once they have arrived. Whose words land higher up take that much of the picture's foot.
     const lands = sections.map((section) => header + parseFloat(getComputedStyle(section).scrollMarginTop)), lowest = Math.max(...lands);
     stops = layOut(sections.map((section, i) => {
       const box = section.getBoundingClientRect(), stop = { name: section.dataset.stop, top: box.top + scrolled, height: box.height, share: Number(section.dataset.share || 0.62) }; if (!upright) return stop;
       const foot = section.firstElementChild.getBoundingClientRect().bottom + scrolled, words = section.querySelector(".home-words").offsetHeight; stop.from = Math.max(0, stop.top - lands[i]); stop.to = Math.max(stop.from, foot - lands[i] - Math.min(words, LEAVES)); stop.cut = lowest - lands[i]; return stop;
     }), vw, vh, upright);
-    tall = document.documentElement.scrollHeight;
+    tall = document.documentElement.scrollHeight; roadAt = road ? road.getBoundingClientRect().top + scrolled : Infinity; if (marks) { const { top, height } = marks.getBoundingClientRect(); marksAt = [top + scrolled, height]; } for (const one of words) one.room = clamp(one.element.getBoundingClientRect().top - one.pin.getBoundingClientRect().top - 60, 24, vh * 0.26);
   }
   let at = null;
   function aim(view, px, py) {
-    at = stand(view, px, py, vw, vh); camera.position.set(at.x, at.y, at.z); camera.setViewOffset(vw, vh, -at.right * vw, -at.down * vh, vw, vh); camera.updateMatrixWorld();
-    shared.uTall.value = 2 * TAN * (at.z + 30); shared.uHorizon.value = 0.5 - at.down - at.y / shared.uTall.value;
+    at = stand(view, px, py, vw, vh, edge); camera.position.set(at.x, at.y, at.z); camera.setViewOffset(vw, vh, -at.right * vw, -at.down * vh, vw, deep); camera.updateMatrixWorld();
+    const high = 2 * TAN * (at.z + 30); shared.uTall.value = (high * deep) / vh; shared.uHorizon.value = 1 - ((0.5 + at.down + at.y / high) * vh) / deep;
   }
 
   // A jump to another part of the page: a room picked from the picture of the house, or the browser's way back. The camera flies there directly instead of rushing through every room in between, and the words there appear when
@@ -96,7 +96,7 @@ export function startTour(canvas, giveUp) {
   // ---- the pointer --------------------------------------------------------------------------------------------------------------
   const pointer = { nx: 0, ny: 0, sx: 0, sy: 0, here: false, moved: -1e9, speed: 0 }, ray = new THREE.Vector3(), spot = new THREE.Vector3();
   let lastX = null, touching = false;
-  const point = (e) => { pointer.nx = (e.clientX / vw) * 2 - 1; pointer.ny = (e.clientY / vh) * 2 - 1; pointer.here = true; pointer.moved = performance.now(); };
+  const point = (e) => { pointer.nx = (e.clientX / vw) * 2 - 1; pointer.ny = (e.clientY / deep) * 2 - 1; pointer.here = true; pointer.moved = performance.now(); };
   window.addEventListener("pointermove", point, { passive: true });
   // A click on the cat. What is a link or a field of the page stays one.
   const poke = (e) => { if (!cat || resting || e.target.closest?.("a, button, input, select, textarea, label")) return; point(e); if (cat.under(reach)) cat.call(true); };
@@ -106,7 +106,7 @@ export function startTour(canvas, giveUp) {
   window.addEventListener("pointerup", (e) => { if (finger && performance.now() - finger.at < 500 && Math.hypot(e.clientX - finger.x, e.clientY - finger.y) < 12) poke(e); lifted(); });
   window.addEventListener("click", (e) => { if (!finger) poke(e); });
   // She slaps the pointer out of the window. While it is gone nobody is there for her. A finger does not fly.
-  const slapped = (across, up) => { if (finger) return; knockAway(((pointer.nx + 1) / 2) * vw, ((pointer.ny + 1) / 2) * vh, across, up).then(() => { pointer.here = false; }); };
+  const slapped = (across, up) => { if (finger) return; knockAway(((pointer.nx + 1) / 2) * vw, ((pointer.ny + 1) / 2) * deep, across, up).then(() => { pointer.here = false; }); };
   document.documentElement.addEventListener("pointerleave", () => { pointer.here = false; });
   // Where the pointer is in the house, z metres deep.
   const reach = (z, out) => { ray.set(pointer.nx, -pointer.ny, 0.5).unproject(camera).sub(camera.position); return out.copy(camera.position).addScaledVector(ray, (z - camera.position.z) / ray.z); };
@@ -134,36 +134,51 @@ export function startTour(canvas, giveUp) {
   for (const { link, room } of links) { for (const on of ["pointerenter", "focus"]) link.addEventListener(on, () => { hovered = room; }); for (const off of ["pointerleave", "blur"]) link.addEventListener(off, () => { hovered = -1; });
     link.addEventListener("click", () => { picked = performance.now(); hovered = -1; });
   }
-  let laid = "";
-  function layLinks(w, fall) {
-    const shown = w.here.name === "house" ? (w.going ? 1 - soft(w.going * 4) : soft((fall - 0.9) / 0.1)) * soft(arrived) * (fly ? soft((fly.t - LANDS) / (1 - LANDS)) : 1) : 0; const slid = upright ? 0 : Math.max(0, window.scrollY - w.here.to);     // how far the section has already scrolled on; under an upright picture they are laid over the window and not over the section
+  let laid = "", names = null;          // names: how wide the name of each room is, for as long as the window and its letters stay the same
+  function layLinks(w, fall, scrolled) {
+    const shown = w.here.name === "house" ? (w.going ? 1 - soft(w.going * 4) : soft((fall - 0.9) / 0.1)) * soft(arrived) * (fly ? soft((fly.t - LANDS) / (1 - LANDS)) : 1) : 0; const slid = upright ? 0 : Math.max(0, scrolled - w.here.to);     // how far the section has already scrolled on; under an upright picture they are laid over the window and not over the section
     const key = shown < 0.02 ? "none" : `${shown.toFixed(2)} ${slid.toFixed(0)} ${at.x.toFixed(3)} ${at.y.toFixed(3)} ${at.z.toFixed(2)} ${at.right.toFixed(4)} ${at.down.toFixed(4)} ${vw} ${vh}`; if (key === laid) return; laid = key;
-    const [left, right, bottom, top] = shows(at, 0, vw, vh), across = vw / (right - left), up = vh / (top - bottom), names = links.map(({ link }) => link.firstElementChild.offsetWidth);
+    const [left, right, , top] = shows(at, 0, vw, vh), across = vw / (right - left); names ??= links.map(({ link }) => link.firstElementChild.offsetWidth);
     for (const [i, { link, front: [x0, x1, y0, y1] }] of links.entries()) {
       // As much of the room as the window shows, but room for its name inside the window in any case. While less than that is to be seen of a room, it has none.
       const from = Math.max(0, (x0 - left) * across), part = Math.min(vw, (x1 - left) * across) - from, there = key !== "none" && part > Math.min((x1 - x0) * across, names[i] + 8) - 1, wide = Math.max(part, names[i] + 4), begins = clamp(from + (part - wide) / 2, 0, vw - wide); link.style.visibility = there ? "visible" : "hidden"; if (!there) continue;
-      link.style.opacity = shown.toFixed(2); link.style.transform = `translate(${begins.toFixed(1)}px, ${((top - y1) * up + slid).toFixed(1)}px)`; link.style.width = `${wide.toFixed(1)}px`; link.style.height = `${((y1 - y0) * up).toFixed(1)}px`;
+      link.style.opacity = shown.toFixed(2); link.style.transform = `translate(${begins.toFixed(1)}px, ${((top - y1) * across + slid).toFixed(1)}px)`; link.style.width = `${wide.toFixed(1)}px`; link.style.height = `${((y1 - y0) * across).toFixed(1)}px`;
     }
   }
 
-  // Close to a thing, the room runs on under the words. That side of the window goes dark then, as it does away from a lamp.
+  // Close to a thing, the room runs on under the words. That side of the window goes dark then, as it does away from a lamp: only while there are words, so on the way between two rooms the house is as bright as it is.
   const shade = document.querySelector(".home-shade"), dusk = { left: 0, right: 0, wide: 0 }; let shaded = "";
-  function darken(w, dt) {
-    const part = ({ plan }, k) => (plan.shade ? mix(plan.shade[0], plan.shade[1], k) : 0), sides = { left: 0, right: 0 }; sides[w.here.plan.words] = part(w.here, closeness(w.hold)) * (1 - soft(w.going * 1.7));
-    if (w.going) sides[w.next.plan.words] = Math.max(sides[w.next.plan.words], part(w.next, 0) * soft((w.going - 0.22) / 0.5));
-    const reaches = ({ plan }) => plan.wide || 0, wide = w.going ? mix(reaches(w.here), reaches(w.next), soft(w.going)) : reaches(w.here), soon = fly ? 1 - Math.exp(-dt * 5) : 1; for (const [name, value] of Object.entries({ ...sides, wide })) dusk[name] += (value - dusk[name]) * soon; const values = dusk, key = Object.values(values).map((v) => v.toFixed(2)).join(" "); if (key === shaded || !shade) return; shaded = key; for (const [name, value] of Object.entries(values)) shade.style.setProperty(`--${name}`, value.toFixed(2));
+  function darken(w, dt, moves) {
+    const part = ({ plan }, k) => (plan.shade ? mix(plan.shade[0], plan.shade[1], k) : 0), sides = { left: 0, right: 0 }; if (words[w.i].there === "") sides[w.here.plan.words] = part(w.here, closeness(w.hold));
+    if (w.going && words[w.i + 1].there === "") sides[w.next.plan.words] = Math.max(sides[w.next.plan.words], part(w.next, 0));
+    const reaches = ({ plan }) => plan.wide || 0, wide = w.going ? mix(reaches(w.here), reaches(w.next), soft(w.going)) : reaches(w.here), soon = moves ? 1 - Math.exp(-dt * (fly ? 5 : 9)) : 1; for (const [name, value] of Object.entries({ ...sides, wide })) dusk[name] += (value - dusk[name]) * soon; const values = dusk, key = Object.values(values).map((v) => v.toFixed(2)).join(" "); if (key === shaded || !shade) return; shaded = key; for (const [name, value] of Object.entries(values)) shade.style.setProperty(`--${name}`, value.toFixed(2));
   }
 
-  // In an upright window some stops take a piece of the picture's foot for their words (--cut in home-house.css); its lower edge moves up and down on the way.
+  // In an upright window the picture's lower edge moves: down on the way from one stop to the next, up again for the words, and further up where they need more room (--cut in home-house.css). What lies under it is not drawn.
   // Such values go to the elements that use them: told to the whole page, they have the browser work out every element's style again, 7 ms a frame on a slow phone.
   const tell = (elements, name, value) => { for (const element of elements) if (value === "") element?.style.removeProperty(name); else element?.style.setProperty(name, value); };
-  let lid = ""; function moveLid(w) { const now = upright ? `${(w.going ? mix(w.here.cut, w.next.cut, soft(w.going)) : w.here.cut).toFixed(1)}px` : ""; if (now === lid) return; lid = now; tell([canvas, shade], "--lid", now); }
+  let reaches = ""; function moveEdge() { renderer.setScissorTest(upright); if (upright) renderer.setScissor(0, deep - edge, vw, edge); const now = upright ? `${edge.toFixed(1)}px` : ""; if (now === reaches) return; reaches = now; tell([canvas, shade], "--reaches", now); }
   // And the first words stand on the picture there. They are gone before they get to his face, and nobody taps on what is not to be seen.
   const first = document.querySelector(".home-door .home-words"); let door = ""; function openDoor(scrolled) { const left = upright ? clamp(1 - (scrolled - 6) / (vh * 0.22)).toFixed(2) : ""; if (left === door) return; door = left; tell([first], "--door", left); tell([first], "--door-taps", left && (left > 0.3 ? "auto" : "none")); }
 
+  // Beside the picture the words of a stop are there as long as the camera is. As the page is scrolled on they go, before they get under the page's header (room: how far that is), and the next ones come when the camera has nearly arrived: on the way there is
+  // only the house. They are there or they are not, and the page's style fades them, so nobody stops at words that are half gone.
+  const words = sections.map((section) => ({ element: section.querySelector(".home-words"), pin: section.firstElementChild, room: 0, there: "" }));
+  function fadeWords(scrolled) {
+    const { i, here, going } = where(stops, scrolled), leaves = scrolled > here.to;          // after the last stop comes the foot of the page
+    for (const [k, one] of words.entries()) { const there = upright || !leaves || k < i || k > i + 1 || (k === i ? scrolled - here.to < one.room * 0.4 : going > 0.84) ? "" : "0"; if (there === one.there) continue; one.there = there; tell([one.element], "--there", there); }
+  }
+
+  // On a phone the foot of the page, from the truck's road on, is longer than the window and goes by under the header, which hides it then.
+  const road = document.querySelector(".loop-wrapper"); let roadAt = Infinity, footed = false; function coverFoot(scrolled) { const now = scrolled > roadAt - 60; if (now === footed) return; footed = now; document.body.classList.toggle("home-foot", now); }
+
+  // After the last stop the foot of the page comes up over the house, and the whole house sinks into the page's own colour meanwhile: covered from below alone, its roofs would hang in the air.
+  let sunk = ""; function sink(scrolled) { const last = stops[stops.length - 1], now = upright ? "" : `${(100 * soft((scrolled - last.to) / (vh * 0.42))).toFixed(0)}%`; if (now === sunk) return; sunk = now; tell([shade], "--sunk", now); }
+
   // The marks on the door frame, one line of the list after another.
-  const marks = document.querySelector(".home-marks"); let cut = ""; for (const [i, line] of [...document.querySelectorAll(".home-marks li")].entries()) line.style.setProperty("--i", String(i));
-  function cutMarks(w) { const key = (w.here.name === "stairs" ? clamp(w.hold * 1.3) : w.i > order.stairs ? 1 : 0).toFixed(3); if (key === cut || !marks) return; cut = key; marks.style.setProperty("--drawn", key); }
+  const marks = document.querySelector(".home-marks"); let marksAt = [0, 1], cut = ""; for (const [i, line] of [...document.querySelectorAll(".home-marks li")].entries()) line.style.setProperty("--i", String(i));
+  // Beside the picture they all stand there from the beginning, under it they come up one by one, and each is cut as it does.
+  function cutMarks(w, scrolled) { const key = (upright ? clamp((scrolled + window.innerHeight * 0.94 - marksAt[0]) / marksAt[1]) : w.here.name === "stairs" ? clamp(w.hold * 2.2) : w.i > order.stairs ? 1 : 0).toFixed(3); if (key === cut || !marks) return; cut = key; marks.style.setProperty("--drawn", key); }
 
   // ---- the frame --------------------------------------------------------------------------------------------------------------------
   let scroll = window.scrollY, time = 0, last = 0, opened = 0, w = null;
@@ -174,24 +189,23 @@ export function startTour(canvas, giveUp) {
     sharpen(); const dt = clamp((now - last) / 1000, 0, 0.1), moves = !still && document.body.dataset.motion !== "off", before = scroll; last = now; if (moves) time += dt; shared.uTime.value = time;
     const target = window.scrollY; scroll = !jumped(target, moves) && moves && Math.abs(target - scroll) > 0.2 ? scroll + (target - scroll) * (1 - Math.exp(-dt * 9)) : target; w = where(stops, scroll); w.order = order;
     const follow = moves && pointer.here ? 1 : 0, ease = moves ? 1 - Math.exp(-dt * 4) : 1; pointer.sx += (pointer.nx * follow - pointer.sx) * ease; pointer.sy += (pointer.ny * follow - pointer.sy) * ease;
-    aim(looking(w, dt, moves), pointer.sx, pointer.sy); if (follow) { reach(-1.8, spot); pointer.speed = lastX === null || !dt ? 0 : (spot.x - lastX) / dt; lastX = spot.x; } else { pointer.speed = 0; lastX = null; }
+    edge = opening(stops, target, vh, deep); aim(looking(w, dt, moves), pointer.sx, pointer.sy); if (follow) { reach(-1.8, spot); pointer.speed = lastX === null || !dt ? 0 : (spot.x - lastX) / dt; lastX = spot.x; } else { pointer.speed = 0; lastX = null; }
 
-    // The dots let go of the face from the first scroll on and have all landed a little way into the second stop.
-    const [sky, home] = stops, begins = sky.from + vh * 0.04, fall = clamp((scroll - begins) / Math.max(1, home.from + (home.to - home.from) * 0.3 - begins));
-    light(w, fall, dt, moves); darken(w, dt); moveLid(w); openDoor(target); cutMarks(w); layLinks(w, fall);
-    const near = shared.uWindow.value.y / (2 * TAN); for (const u of [night.lamps, face?.uniforms, glow?.uniforms, vapour?.uniforms]) if (u) u.uHighAtOne.value = near;
-    if (face) {
-      const u = face.uniforms; u.uGather.value = moves ? clamp((now - opened) / 2300) : 1; u.uFall.value = fall; face.points.visible = fall < 1; u.uTurn.value.w = pointer.sx * 0.2;
-      if (follow && face.points.visible) { reach(FACE.z + FACE.deep * 0.5, spot); const p = u.uPointer.value, k = p.x > 90 ? 1 : 1 - Math.exp(-dt * 12); p.x += (spot.x - p.x) * k; p.y += (spot.y - p.y) * k; }
-      u.uPush.value += ((follow && now - pointer.moved < 2600 ? 1 : 0) - u.uPush.value) * (1 - Math.exp(-dt * 5));
-    }
+    // The dots let go of the face from the first scroll on and have all landed when the second stop is there.
+    const [sky, home] = stops, begins = sky.from + vh * 0.04, fall = clamp((scroll - begins) / Math.max(1, home.from + (home.to - home.from) * 0.04 - begins));
+    light(w, fall, dt, moves); fadeWords(target); darken(w, dt, moves); moveEdge(); openDoor(target); cutMarks(w, target); sink(target); coverFoot(target); layLinks(w, fall, target);
+    const high = (shared.uWindow.value.y * vh) / deep, near = high / (2 * TAN); for (const u of [night.lamps, face.uniforms, glow?.uniforms, vapour?.uniforms]) if (u) u.uHighAtOne.value = near;
+    const dots = face.uniforms; dots.uGather.value = moves ? clamp((now - opened) / 2300) : 1; dots.uFall.value = fall; face.points.visible = fall < 1; dots.uTurn.value.w = pointer.sx * 0.2;
+    if (follow && face.points.visible) { reach(FACE.z + FACE.deep * 0.5, spot); const p = dots.uPointer.value, k = p.x > 90 ? 1 : 1 - Math.exp(-dt * 12); p.x += (spot.x - p.x) * k; p.y += (spot.y - p.y) * k; }
+    dots.uPush.value += ((follow && now - pointer.moved < 2600 ? 1 : 0) - dots.uPush.value) * (1 - Math.exp(-dt * 5));
     if (house) {
       const [left, right, bottom, top] = shows(at, 0, vw, vh), inside = at.z < 0.6;
-      life.update({ dt, now, time, w, moves, pointer, rooms }); house.leaves.update({ dt, moves, pointer, reach }); shared.uRooms.value[GARAGE].x = rooms[GARAGE].lamp; shared.uRooms.value[GARAGE].y = rooms[GARAGE].screen;
+      life.update({ dt, now, time, w, moves, pointer, rooms }); house.leaves.update({ dt, moves, pointer, reach }); house.lights.update(dt, moves); shared.uRooms.value[GARAGE].x = rooms[GARAGE].lamp; shared.uRooms.value[GARAGE].y = rooms[GARAGE].screen;
       for (const mesh of house.group.children) { const front = EVERYWHERE.has(mesh.name) ? null : FRONTS[mesh.userData.room]; mesh.visible = !mesh.userData.off && (!front || (inside ? at.x > front[0] && at.x < front[1] && at.y > front[2] && at.y < front[3] : front[1] > left && front[0] < right && front[3] > bottom && front[2] < top)); }
-      if (cat) { cat.update({ dt, time, now, w, moves, pointer, rooms, reach, watch: life.watch, hairs, unseen }); const on = Boolean(follow) && cat.under(reach); if (on !== touching) { touching = on; document.body.classList.toggle("home-hand", on); } }
+      if (cat) { cat.update({ dt, time, now, w, moves, pointer, rooms, reach, watch: life.watch, hairs, unseen, high }); const on = Boolean(follow) && cat.under(reach); if (on !== touching) { touching = on; document.body.classList.toggle("home-hand", on); } }
     }
-    renderer.render(scene, camera); return moves || scroll !== before;
+    // At the foot of a page beside the picture nothing is left to be seen of it.
+    if (sunk !== "100%") renderer.render(scene, camera); return moves || scroll !== before;
   }
   let running = false, resting = false;
   const frame = (now) => { if (!running) return; requestAnimationFrame(frame); const since = now - last; if (!pace.due(since)) return; const moving = draw(now);
@@ -201,30 +215,39 @@ export function startTour(canvas, giveUp) {
   const go = () => { if (running || resting || document.hidden) return; running = true; last = performance.now(); requestAnimationFrame(frame); };
   document.addEventListener("visibilitychange", () => { if (document.hidden) running = false; else if (opened) go(); });
 
-  measure(); sharpen(); readTheme(); window.addEventListener("resize", measure);
+  measure(); sharpen(); readTheme(); window.addEventListener("resize", measure); document.fonts.addEventListener("loadingdone", () => { names = null; });
   new MutationObserver(readTheme).observe(document.body, { attributes: true, attributeFilter: ["data-theme"] });
   // The guest book grows when its comments arrive, and moves everything under it.
   new ResizeObserver(() => { if (document.documentElement.scrollHeight !== tall) measure(); }).observe(document.querySelector("main"));
 
   // ---- first the face, then the house, then the cat -------------------------------------------------------------------------------
-  const photo = new Image(); photo.src = `${files}images/face-dots.webp`;
-  const faceReady = photo.decode().then(async () => { face = faceOfDots(photo, FACE, shared); scene.add(face.points); measure(); readTheme(); await warm(renderer, camera, scene); opened = performance.now(); document.body.classList.add("home-live"); measure(); go(); });
-  Promise.all([loadHouse(`${files}models/home/`, shared, renderer), fontsForHouse(), faceReady]).then(async ([built]) => {
-    const art = await pictures(built.parts, renderer); await face.land(built); life = bringToLife(built, art, shared, reach); glow = bulbs([...built.table.glows, ...built.table.marks.filter((m) => m.what === "glow").map((m) => [...m.at, m.size, m.room, 0])], shared); vapour = steam(built.table.marks, shared); readTheme();
+  // All their files are on their way already (home.js). What needs none of the large ones is got ready meanwhile: shaders, painted pictures, and on a thread of its own the cat's coat.
+  let over = false;
+  // The shaders are handed to the driver before anything else, his face and the sky first: it takes a good half second for them and works on several at once.
+  scene.add(face.points); const faceDressed = warm(renderer, camera, scene), faceReady = Promise.all([get("face-dots.webp").then((file) => createImageBitmap(file)).then(face.fill), faceDressed]).then(() => { opened = performance.now(); document.body.classList.add("home-live"); measure(); go(); });
+  const planned = get("house.json").then((file) => file.text()).then((table) => planHouse(JSON.parse(table), shared)), painted = Promise.all([planned, fontsForHouse()]).then(([{ parts }]) => pictures(parts, renderer));
+  const dressed = planned.then(async ({ group, table }) => {
+    glow = bulbs([...table.glows, ...table.marks.filter((m) => m.what === "glow").map((m) => [...m.at, m.size, m.room, 0])], shared); vapour = steam(table.marks, shared); readTheme();
+    for (const things of [group, glow.points, vapour.points]) await shadersOf(renderer, camera, things, scene); await painted; await picturesOf(renderer, group);
+  }), filled = planned.then((house) => fillHouse(house, get, shared, renderer, day)), landed = Promise.all([filled, faceReady]).then(([built]) => face.land(built));
+  const housed = Promise.all([filled, painted, dressed, landed]).then(async ([built, art]) => {
+    await shadersOf(renderer, camera, built.leaves.mesh, scene); if (over) return; life = bringToLife(built, art, shared, reach);
     const list = built.parts.todoList; readList().then(async (items) => { renderer.initTexture(art.hang(list, await paintList(items, list.userData.length))); }).catch((problem) => { console.error("The list for the fridge could not be read:", problem); });
-    for (const group of [built.group, built.leaves.mesh, glow.points, vapour.points]) await warm(renderer, camera, group, scene); scene.add(built.group, built.leaves.mesh, glow.points, vapour.points); house = built; document.body.classList.add("home-built");
+    built.lights.rest.catch((problem) => { if (!over) console.error("The light of the sky could not be loaded, so it stays even:", problem); });
+    scene.add(built.group, built.leaves.mesh, glow.points, vapour.points); house = built; document.body.classList.add("home-built");
     window.addEventListener("keydown", (e) => { if (!resting && life.key(e, w)) cat?.call(); });
     const book = document.querySelector("[data-comments]"); book?.addEventListener("input", () => { const [name, words] = ["author_name", "body"].map((field) => book.querySelector(`[name="${field}"]`)?.value || ""); life.write(name, words); });
     const mail = document.querySelector('.home-street a[href^="mailto:"]'); for (const on of ["pointerenter", "focus"]) mail?.addEventListener(on, () => life.flag(true)); for (const off of ["pointerleave", "blur"]) mail?.addEventListener(off, () => life.flag(false));
-    cat = await bringCat({ scene, shared, folder: `${files}models/home/`, sounds: `${files}sounds/cassie/`, renderer, camera, slapped, redraw: () => { if (!resting) draw(performance.now()); } });     // the page may have gone back to its words while she was on her way, and then nothing may be laid over it any more
-    pace.start(levelFor(cat.needs, vw, vh, window.devicePixelRatio || 1, finer()));
-  }).catch((problem) => { giveUp(); console.error("The house could not be finished:", problem); });
+  });
+  // The page may have gone back to its words while she was on her way, and then nothing may be laid over it any more.
+  const catReady = bringCat({ scene, shared, get, sounds: `${files}sounds/cassie/`, renderer, camera, slapped, after: planned, high: () => vh * Math.min(window.devicePixelRatio || 1, LEVELS[0][0] * finer()), redraw: () => { if (!resting) draw(performance.now()); } });
+  Promise.all([catReady, housed]).then(([came]) => { if (over) return; cat = came; pace.start(levelFor(cat.needs, vw, vh, window.devicePixelRatio || 1, finer())); }).catch((problem) => { if (over) return; giveUp(); console.error("The house could not be finished:", problem); });
 
   // A measurement seam, off unless asked for by hand: ?scene-debug hands the scene to the tools that check the page.
-  if (/[?&]scene-debug\b/.test(location.search)) window.homeHouse = { scene, camera, renderer, shared, rooms, draw, measure, pace, go, stop: () => { running = false; }, stops: () => stops, at: (s, px = 0, py = 0) => aim(lookFrom(where(stops, s)), px, py), get life() { return life; }, get w() { return w; }, get flying() { return Boolean(fly); }, get house() { return house; }, get face() { return face; }, get cat() { return cat; } };
+  if (/[?&]scene-debug\b/.test(location.search)) window.homeHouse = { scene, camera, renderer, shared, rooms, draw, measure, pace, go, stop: () => { running = false; }, stops: () => stops, at: (s, px = 0, py = 0) => { edge = opening(stops, s, vh, deep); aim(lookFrom(where(stops, s)), px, py); moveEdge(); }, get life() { return life; }, get w() { return w; }, get flying() { return Boolean(fly); }, get house() { return house; }, get face() { return face; }, get cat() { return cat; } };
 
   // The rooms' names go back into their row: only the house had moved them.
-  function rest() { resting = true; running = touching = false; laid = lid = door = ""; fly = null; document.body.classList.remove("home-hand", "home-flying"); for (const name of ["--lid", "--door", "--door-taps"]) tell([canvas, shade, first], name, ""); for (const { link } of links) link.removeAttribute("style"); }
+  function rest() { resting = true; running = touching = false; laid = reaches = door = sunk = ""; fly = null; document.body.classList.remove("home-hand", "home-flying", "home-foot"); footed = false; for (const one of words) { one.there = ""; tell([one.element], "--there", ""); } for (const name of ["--reaches", "--sunk", "--door", "--door-taps"]) tell([canvas, shade, first], name, ""); for (const { link } of links) link.removeAttribute("style"); }
   // end: for good. The graphics card gets back what the house took.
-  return { rest, wake() { if (!resting) return; resting = false; measure(); if (opened) go(); }, end() { rest(); renderer.dispose(); renderer.forceContextLoss(); } };
+  return { rest, wake() { if (!resting) return; resting = false; measure(); if (opened) go(); }, end() { over = true; rest(); renderer.dispose(); renderer.forceContextLoss(); } };
 }

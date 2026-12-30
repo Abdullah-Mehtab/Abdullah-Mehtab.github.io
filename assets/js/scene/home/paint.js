@@ -1,7 +1,7 @@
 // ABOUTME: What is written and drawn on things in the house: the plan with the way in, the letter, posters, screens, the endless list, the guest book.
 // ABOUTME: Whatever is also on a page is read from that page, so changing the page changes the house.
 import * as THREE from "../../../vendor/three/three.module.min.js";
-import { breather } from "./warm.js";
+import { turn } from "./warm.js";
 
 const HAND = '"Gloria Hallelujah", "Segoe Print", cursive';
 const MONO = '"IBM Plex Mono", Consolas, monospace';
@@ -20,6 +20,18 @@ function scribble(pen, x, y, w, colour, wide = 2, seed = 1) {
 
 // The way in, along the plan, in parts of its width and height.
 const WAY = [[0.955, 0.9], [0.955, 0.72], [0.86, 0.72], [0.74, 0.72], [0.74, 0.55], [0.56, 0.55], [0.56, 0.34], [0.38, 0.34], [0.38, 0.2], [0.2, 0.2]];
+// So much of it, corner by corner, in the dots of a plan so large.
+function wayIn(drawn, w, h) {
+  const points = WAY.map(([x, y]) => [x * w, y * h]), way = [points[0]]; let left = drawn * points.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - points[i][0], y - points[i][1]), 0);
+  for (let i = 1; i < points.length && left > 0; i++) { const [[x0, y0], [x1, y1]] = [points[i - 1], points[i]], long = Math.hypot(x1 - x0, y1 - y0), k = Math.min(1, left / long); way.push([x0 + (x1 - x0) * k, y0 + (y1 - y0) * k]); left -= long; } return way;
+}
+// From so much of the way the note about the window is on the plan.
+const NOTED = 0.985;
+// What of the plan changes when the way gets from one length to another: left, top, width, height. Nothing when that is not a small part of it.
+export function planChange(from, to) {
+  if (from < 0 || (from > NOTED) !== (to > NOTED)) return null; const [w, h] = PICTURES.plan, [less, more] = [Math.min(from, to), Math.max(from, to)].map((d) => wayIn(d, w, h)), new_ = [less[less.length - 1], ...more.slice(less.length - 1)], [x, y] = [0, 1].map((k) => new_.map((p) => p[k])), ROUND = 14, left = Math.max(0, Math.floor(Math.min(...x) - ROUND)), top = Math.max(0, Math.floor(Math.min(...y) - ROUND));
+  return [left, top, Math.min(w, Math.ceil(Math.max(...x) + ROUND)) - left, Math.min(h, Math.ceil(Math.max(...y) + ROUND)) - top];
+}
 function plan(pen, w, h, { drawn = 0 }) {
   fill(pen, "#ece5d3", w, h);
   for (let i = 0; i < w; i += 24) line(pen, [[i, 0], [i, h]], "rgba(47,84,134,.13)", 1); for (let i = 0; i < h; i += 24) line(pen, [[0, i], [w, i]], "rgba(47,84,134,.13)", 1);
@@ -30,10 +42,8 @@ function plan(pen, w, h, { drawn = 0 }) {
   line(pen, [at(0.9, 0.665), at(0.9, 0.775)], "#7fa3cf", 4); // the window
   pen.strokeStyle = BLUE; pen.lineWidth = 3; pen.strokeRect(...at(0.125, 0.155), 0.09 * w, 0.1 * h); pen.beginPath(); pen.arc(...at(0.17, 0.205), 0.018 * w, 0, 7); pen.stroke();
   for (const [x, y] of [[0.12, 0.7], [0.12, 0.8], [0.4, 0.75], [0.52, 0.75], [0.74, 0.2]]) pen.strokeRect(...at(x, y), 0.08 * w, 0.055 * h);
-  const lengths = WAY.slice(1).map((p, i) => Math.hypot((p[0] - WAY[i][0]) * w, (p[1] - WAY[i][1]) * h)); let left = drawn * lengths.reduce((a, b) => a + b, 0); const way = [at(...WAY[0])];
-  for (let i = 0; i < lengths.length && left > 0; i++) { const k = Math.min(1, left / lengths[i]); way.push(at(WAY[i][0] + (WAY[i + 1][0] - WAY[i][0]) * k, WAY[i][1] + (WAY[i + 1][1] - WAY[i][1]) * k)); left -= lengths[i]; }
-  if (drawn > 0.001) { line(pen, way, RED, 6); pen.fillStyle = RED; pen.beginPath(); pen.arc(...way[way.length - 1], 10, 0, 7); pen.fill(); }
-  if (drawn > 0.985) { pen.strokeStyle = RED; pen.lineWidth = 6; pen.beginPath(); pen.arc(...at(0.9, 0.72), 34, 0.3, 6.5); pen.stroke(); pen.fillStyle = "#ece5d3"; pen.fillRect(0.335 * w, 0.795 * h, 0.55 * w, 0.108 * h); text(pen, "lock this window", 0.875 * w, 0.875 * h, `44px ${HAND}`, RED, "right"); }
+  if (drawn > 0.001) { const way = wayIn(drawn, w, h); line(pen, way, RED, 6); pen.fillStyle = RED; pen.beginPath(); pen.arc(...way[way.length - 1], 10, 0, 7); pen.fill(); }
+  if (drawn > NOTED) { pen.strokeStyle = RED; pen.lineWidth = 6; pen.beginPath(); pen.arc(...at(0.9, 0.72), 34, 0.3, 6.5); pen.stroke(); pen.fillStyle = "#ece5d3"; pen.fillRect(0.335 * w, 0.795 * h, 0.55 * w, 0.108 * h); text(pen, "lock this window", 0.875 * w, 0.875 * h, `44px ${HAND}`, RED, "right"); }
 }
 
 const paper = (pen, w, h) => fill(pen, PAPER, w, h);
@@ -98,21 +108,23 @@ function certificate(pen, w, h, title) {
 }
 
 // The old PC. It starts when the visitor gets there and ends at the prompt of a Kali machine. on: how far it has started, 0 to 1. said: the lines above the
-// prompt, { typed } or { out }. typed: what stands at the prompt.
-const START = ["Memory test: 262144K OK", "Primary disk: found", "", "Starting ..."];
+// prompt, { typed } or { out }. typed: what stands at the prompt. Hands back where the cursor blinks.
+const START = ["Memory test: 262144K OK", "Primary disk: found", "", "Starting ..."], STARTED = 0.55;
+// How many of the lines it says while it starts are there: none while it is off, one more than there are once it has started.
+export const startLines = (on) => (on <= 0 ? 0 : on < STARTED ? 1 + Math.floor((on / STARTED) * START.length) : START.length + 1);
 const [GLASS, LINE, WIDEST] = ["#0b1420", 38, 30];
 // The K in a ring between a user and a machine in Kali's prompt. It is drawn, because no font of the page has it and the browser would search all of the system's for it: a sixth of a second of standstill on a slow machine.
 const RING = "\u327f"; function ring(pen, x, y, colour) { pen.strokeStyle = colour; pen.lineWidth = 2; pen.beginPath(); pen.arc(x + 13, y - 9, 10.5, 0, 7); pen.stroke(); text(pen, "K", x + 13, y - 3.2, `700 16px ${SANS}`, colour, "center"); return 26; }
 function run(pen, pieces, x, y, font) { for (const [words, colour] of pieces) for (const part of words.split(RING).flatMap((w, i) => (i ? [RING, w] : [w]))) if (part === RING) x += ring(pen, x, y, colour); else { text(pen, part, x, y, font, colour); x += pen.measureText(part).width; } return x; }
 function oldScreen(pen, w, h, { on = 0, said = [], typed = "", blink = true }) {
-  fill(pen, on > 0 ? GLASS : "#0a0d11", w, h); if (on <= 0) return; const mono = `600 27px ${MONO}`; pen.textBaseline = "alphabetic";
-  if (on < 0.55) START.slice(0, 1 + Math.floor((on / 0.55) * START.length)).forEach((row, i) => text(pen, row, 24, 54 + i * LINE, mono, "#c9d6e2"));
+  let cursor = null; fill(pen, on > 0 ? GLASS : "#0a0d11", w, h); if (on <= 0) return cursor; const mono = `600 27px ${MONO}`; pen.textBaseline = "alphabetic";
+  if (on < STARTED) START.slice(0, startLines(on)).forEach((row, i) => text(pen, row, 24, 54 + i * LINE, mono, "#c9d6e2"));
   else {
     const [green, blue, white] = ["#4fbf9f", "#6fa4ff", "#eef3f8"], ask = (words) => { const rows = []; let left = words; do { rows.push(left.slice(0, WIDEST - 4)); left = left.slice(WIDEST - 4); } while (left); return [[["┌──(", green], [`kali${RING}kali`, blue], [")-[", green], ["~", white], ["]", green]], ...rows.map((row, i) => [[i ? "    " : "└─", green], [i ? "" : "$ ", blue], [row, white]])]; };
     const rows = [...said.flatMap((l) => (l.typed === undefined ? (l.out.match(new RegExp(`.{1,${WIDEST - 1}}(?= |$)|.{1,${WIDEST - 1}}`, "g")) || [""]).map((row) => [[row.trimStart(), "#c9d6e2"]]) : ask(l.typed))), ...ask(typed)].slice(-9); let end = 0; rows.forEach((row, i) => { end = run(pen, row, 24, 54 + i * LINE, mono); });
-    if (blink) { pen.fillStyle = white; pen.fillRect(end + 3, 32 + (rows.length - 1) * LINE, 15, 27); }
+    cursor = [Math.floor(end) + 3, 32 + (rows.length - 1) * LINE, 15, 27]; if (blink) { pen.fillStyle = white; pen.fillRect(...cursor); }
   }
-  const dim = pen.createRadialGradient(w / 2, h / 2, h * 0.35, w / 2, h / 2, h * 0.95); dim.addColorStop(0, "rgba(0,0,0,0)"); dim.addColorStop(1, "rgba(0,0,0,.55)"); pen.fillStyle = dim; pen.fillRect(0, 0, w, h);
+  const dim = pen.createRadialGradient(w / 2, h / 2, h * 0.35, w / 2, h / 2, h * 0.95); dim.addColorStop(0, "rgba(0,0,0,0)"); dim.addColorStop(1, "rgba(0,0,0,.55)"); pen.fillStyle = dim; pen.fillRect(0, 0, w, h); return cursor;
 }
 
 // The list, word for word from its own page: the open items first, one crossed out here and there, over and over down the paper.
@@ -123,11 +135,10 @@ export async function readList() {
   return mixed;
 }
 export async function paintList(items, long, wide = 0.5) {
-  const breathe = breather();
   const w = 352, h = Math.round((w * long) / wide); const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; const pen = canvas.getContext("2d", ON_PAPER);
   fill(pen, "#f2ecdd", w, h); text(pen, "Never-Ending", w / 2, 58, `38px ${HAND}`, RED, "center"); text(pen, "List", w / 2, 102, `38px ${HAND}`, RED, "center");
   let y = 156; for (let n = 0; y < h - 30; n++) {
-    await breathe(); pen.font = `22px ${HAND}`;
+    await turn(); pen.font = `22px ${HAND}`;
     const item = items[n % items.length], rows = []; let row = ""; for (const word of item.words.split(" ")) { if (pen.measureText(row + word).width > w - 82 && row) { rows.push(row.trim()); row = ""; } row += word + " "; } rows.push(row.trim());
     pen.strokeStyle = INK; pen.lineWidth = 2; pen.strokeRect(22, y - 17, 17, 17); if (item.done) line(pen, [[24, y - 9], [31, y - 2], [44, y - 24]], RED, 3.4);
     for (const r of rows) { text(pen, r, 54, y, `22px ${HAND}`, item.done ? "#8b8577" : INK); if (item.done) line(pen, [[52, y - 7], [58 + pen.measureText(r).width, y - 9]], "#8b8577", 2.4); y += 30; } y += 13;
@@ -135,15 +146,24 @@ export async function paintList(items, long, wide = 0.5) {
   return canvas;
 }
 
+// Draws a picture again. part: all of it that has changed, if that is known (left, top, width, height). Then only this much is drawn and goes to the graphics card: a whole picture is a megabyte or more, and at every step of a line on the plan that was half
+// of what a slow computer has time for (measured 2026-12-28).
+function again(renderer, map, pen, draw, part) {
+  const held = part && renderer.properties.get(map).__webglTexture; pen.setTransform(1, 0, 0, 1, 0, 0); if (!held) { draw(); map.needsUpdate = true; return; }
+  const [x, y, w, h] = part, gl = renderer.getContext(); pen.save(); pen.beginPath(); pen.rect(x, y, w, h); pen.clip(); draw(); pen.restore();
+  renderer.state.bindTexture(gl.TEXTURE_2D, held); for (const [name, value] of [[gl.UNPACK_FLIP_Y_WEBGL, true], [gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false], [gl.UNPACK_ALIGNMENT, 4]]) gl.pixelStorei(name, value);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, x, pen.canvas.height - y - h, gl.RGBA, gl.UNSIGNED_BYTE, pen.getImageData(x, y, w, h)); gl.generateMipmap(gl.TEXTURE_2D);
+}
+
 export async function pictures(parts, renderer) {
-  const made = {}, breathe = breather(); const finest = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const made = {}, finest = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const hang = (mesh, canvas) => { const map = new THREE.CanvasTexture(canvas); Object.assign(map, { colorSpace: THREE.SRGBColorSpace, anisotropy: finest, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); mesh.material.uniforms.uPicture.value = map; return map; };
   const shared = {};
   for (const mesh of Object.values(parts)) {
     const name = mesh.userData.paint; if (!name || !PICTURES[name]) continue;
-    if (shared[name]) { mesh.material.uniforms.uPicture.value = shared[name].map; continue; } await breathe();
+    if (shared[name]) { mesh.material.uniforms.uPicture.value = shared[name].map; continue; } await turn();
     const [w, h, draw] = PICTURES[name]; const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; const pen = canvas.getContext("2d", ON_PAPER); draw(pen, w, h, {});
-    const map = hang(mesh, canvas); shared[name] = made[name] = { map, again(state) { pen.setTransform(1, 0, 0, 1, 0, 0); draw(pen, w, h, state); map.needsUpdate = true; } };
+    const map = hang(mesh, canvas); shared[name] = made[name] = { map, mark: null, again(state, part) { again(renderer, map, pen, () => { this.mark = draw(pen, w, h, state) || null; }, part); } };
   }
   return { ...made, hang };
 }

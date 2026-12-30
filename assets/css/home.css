@@ -16,21 +16,24 @@ body.home { --home-side: clamp(24px, 5.2vw, 104px); }
 body[data-theme="light"] .home-rooms span, body[data-theme="paper"] .home-rooms span { background: color-mix(in srgb, var(--bg) 88%, transparent); }
 body[data-theme="light"] .home-rooms a:hover span, body[data-theme="light"] .home-rooms a:focus-visible span, body[data-theme="paper"] .home-rooms a:hover span, body[data-theme="paper"] .home-rooms a:focus-visible span { background: var(--text); color: var(--bg); }
 
-.home-marks { list-style: none; margin: 0; padding: 0 0 0 26px; position: relative; line-height: 1.2; }
+.home-marks { --air: 5px; list-style: none; margin: 0; padding: 0 0 0 26px; position: relative; line-height: 1.2; }
 .home-marks::before { content: ""; position: absolute; left: 0; top: -0.3em; bottom: -0.3em; width: 8px; border-radius: 2px; background: linear-gradient(90deg, #6d4a30, #8a6242 45%, #5b3d28); }
-.home-marks li { position: relative; display: grid; grid-template-columns: 10.8em 1fr; gap: 0.9em; padding: 5px 0; }
-/* The marks on the wood are cut one after another while the visitor goes down the stairs: --drawn runs from 0 to 1, --i counts the lines. */
-.home-marks li::before { content: ""; position: absolute; left: -26px; top: 50%; width: 20px; height: 1.5px; background: var(--text); transform: scaleX(clamp(0, calc(var(--drawn, 99) * 24 - var(--i, 0)), 1)); transform-origin: left; }
-.home-marks li:nth-child(odd)::before { width: 15px; }
+.home-marks li { position: relative; display: grid; grid-template-columns: 10.8em 1fr; gap: 0.9em; padding: var(--air) 0; }
+/* The marks on the wood are cut one after another while the visitor goes down the stairs: --drawn runs from 0 to 1, --i counts the lines. Each is level with its date, however many lines its text has. */
+.home-marks li::before { content: ""; position: absolute; left: -26px; top: calc(var(--air) + 0.6em - 1px); width: 17px; height: 2px; background: var(--text); transform: scaleX(clamp(0, calc(var(--drawn, 99) * 24 - var(--i, 0)), 1)); transform-origin: left; }
 .home-marks time { color: var(--muted); font-variant-numeric: tabular-nums; }
-.home-marks span { font-weight: 600; }
+.home-marks span { font-weight: 500; }
+/* His jobs and his schools stand out from the projects. */
+.home-marks .home-post span { font-weight: 750; }
 
 /* The guest book is the site's own comments, without their frame and their heading. */
 .home .comment-shell { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
 .home .comment-shell h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.home .comment-form input:not(.hidden-field), .home .comment-form textarea { background: color-mix(in srgb, var(--bg-deep) 55%, transparent); border: 1px solid rgba(var(--edge-rgb), 0.24); }
+.home .comment-form input:not(.hidden-field), .home .comment-form textarea { background: color-mix(in srgb, var(--bg-deep) 80%, transparent); border: 1px solid rgba(var(--edge-rgb), 0.24); }
 /* Without the grip for dragging it larger: drawing that for the first time holds Chrome up for a tenth of a second, in the middle of the way from the garage to the hall. */
 .home .comment-form textarea { min-height: 104px; resize: none; }
+.home .comment-note { text-wrap: balance; }
+.home .comment-form .button { font-family: var(--font-controls, inherit); }
 
 /* ---- an ordinary page ---- */
 .home-canvas, .home-shade, .home-moving { display: none; }

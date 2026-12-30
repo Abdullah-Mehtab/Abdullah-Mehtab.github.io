@@ -13,7 +13,7 @@ in_blender() { "${BLENDER:-blender}" --background --factory-startup --python-exi
 # Every face, laid out and shown on the page in place of the finished house for as long as it takes to find those a visitor can ever see.
 rm -f "$HOUSE_WORK/seen.json"
 in_blender lay "$HOUSE_WORK/all"
-mkdir -p "$HOUSE_WORK/before" && cp "$models"/house* "$models/light.webp" "$HOUSE_WORK/before/"
+mkdir -p "$HOUSE_WORK/before" && cp "$models"/house* "$models"/light-* "$HOUSE_WORK/before/"
 "$python" $here/tools/put.py "$HOUSE_WORK/all" "$models"
 found=0; node $here/tools/seen.mjs "$HOUSE_WORK/all" "$HOUSE_WORK/seen.json" || found=$?
 cp "$HOUSE_WORK/before/"* "$models/"

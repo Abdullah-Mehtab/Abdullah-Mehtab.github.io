@@ -12,18 +12,19 @@ body.home main { z-index: 2; }
 .home-no-pointer, .home-no-pointer * { cursor: none !important; }
 .home-knocked { position: fixed; left: -11px; top: -2px; z-index: 60; width: 26px; height: 30px; pointer-events: none; will-change: transform; }
 .home-knocked svg { display: block; overflow: visible; }
-body.home .site-header, body.home .site-header.is-scrolled { z-index: 30; border-bottom: 0; box-shadow: none; color: var(--text); background: linear-gradient(180deg, color-mix(in srgb, var(--bg-deep) 92%, transparent) 0, color-mix(in srgb, var(--bg-deep) 74%, transparent) 55%, transparent); backdrop-filter: none; }
+body.home .site-header, body.home .site-header.is-scrolled { z-index: 30; border-bottom: 0; box-shadow: none; color: var(--text); background: linear-gradient(180deg, color-mix(in srgb, var(--bg-deep) 94%, transparent) 0, color-mix(in srgb, var(--bg-deep) 85%, transparent) 60%, transparent); backdrop-filter: none; }
 body.home .site-header .nav-links a { color: var(--muted); }
 body.home .site-header .nav-links a:hover, body.home .site-header .nav-links a.active { color: var(--text); background: rgba(var(--veil-rgb), 0.08); }
 body.home .site-header .nav-links a[href="play/"] { color: var(--muted); }
 body.home :is(.style-toggle, .nav-toggle) { border-color: var(--line); color: var(--text); background: rgba(var(--veil-rgb), 0.06); font-family: inherit; }
 
-.home-shade { display: block; position: fixed; inset: 0; z-index: 1; pointer-events: none; --dusk: var(--bg-deep); }
+.home-shade { display: block; position: fixed; inset: 0; z-index: 1; pointer-events: none; --dusk: var(--bg-deep); background: color-mix(in srgb, var(--dusk) var(--sunk, 0%), transparent); }
 .home-shade::before, .home-shade::after { content: ""; position: absolute; inset: 0; }
 .home-shade::before { opacity: calc(var(--left, 0) * var(--thick, 1)); background: linear-gradient(90deg, var(--dusk) 0, color-mix(in srgb, var(--dusk) 94%, transparent) 26%, color-mix(in srgb, var(--dusk) var(--inner, 70%), transparent) 38%, transparent 58%); }
 .home-shade::after { opacity: calc(var(--right, 0) * var(--thick, 1)); background: linear-gradient(270deg, var(--dusk) 0, color-mix(in srgb, var(--dusk) 96%, transparent) calc(26% + 11% * var(--wide, 0)), color-mix(in srgb, var(--dusk) var(--inner, 70%), transparent) calc(38% + 6% * var(--wide, 0)), transparent 58%); }
-/* By day the bricks behind the words are bright, and dark words need more of the page's own colour under them than light words need by night. */
-body[data-theme="light"] .home-shade, body[data-theme="paper"] .home-shade { --dusk: var(--bg); --thick: 1.6; --inner: 84%; }
+/* By day the bricks behind the words are bright, and dark words need more of the page's own colour under them than light words need by night. A whole side of the window in it would look like fog, so most of it lies right behind the words. */
+@media (min-aspect-ratio: 1000/1000) { body:is([data-theme="light"], [data-theme="paper"]) .home-stop:not(.home-door, .home-map, .home-street) .home-words::before { content: ""; position: absolute; z-index: -1; inset: -34px max(-48px, calc(-0.8 * var(--home-side))); border-radius: 48px; background: var(--bg); opacity: 0.94; filter: blur(30px); } }
+body[data-theme="light"] .home-shade, body[data-theme="paper"] .home-shade { --dusk: var(--bg); --thick: 0.55; --inner: 52%; }
 
 /* The site keeps 82px free over whatever a link jumps to; a stop has to land with its own top at the window's. */
 .home-stop { position: relative; scroll-margin-top: -82px; }
@@ -34,11 +35,12 @@ body[data-theme="light"] .home-shade, body[data-theme="paper"] .home-shade { --d
 .home-stairs { min-height: 200vh; }
 .home-pin { position: sticky; top: 0; min-height: 100vh; display: flex; align-items: center; padding: 84px var(--home-side) 36px; }
 .home-right .home-pin { justify-content: flex-end; }
-.home-words { max-width: none; width: min(31vw, 520px); position: relative; }
+.home-words { max-width: none; width: min(31vw, 520px); position: relative; isolation: isolate; }
 .home-door .home-words { width: min(44vw, 680px); }
 .home-moving { display: inline; }
-/* While the camera flies to another room the words of that room wait. */
-.home-live .home-words { transition: opacity 450ms ease; }
+/* The words are there while the camera is: tour.js takes them away (--there) on the way from one stop to the next. While it flies to another room the words of that room wait. */
+.home-words { opacity: var(--there, 1); }
+.home-live .home-words { transition: opacity 260ms ease; }
 .home-flying .home-words { opacity: 0; transition: none; }
 
 /* The list's name stays on one line where a theme's letters are wide: it may reach a little past its column. */
@@ -59,13 +61,16 @@ body[data-theme="paper"].home .home-words :is(h1, h2, h3, p) { translate: none !
 .home-street .home-words { width: min(27vw, 480px); }
 /* The name of the courtyard hangs on its stairs and not on its floor, where the bed stands. */
 .home-rooms [data-room="stairs"] span { position: relative; bottom: 27%; }
+/* That of the garage hangs a little lower than the others, or it would hide the car's lamps. */
+.home-rooms [data-room="garage"] span { transform: translateY(88%); }
 
 .home-stairs .home-words { width: min(42vw, 640px); }
 /* The heading and all the lines have to stand in a short laptop window too. */
 .home-stairs .home-pin { padding-block: 72px 18px; }
 .home-stairs .home-line { margin-bottom: clamp(0.4em, 2.2vh, 0.7em); font-size: clamp(1.2rem, min(2.35vw, 3.9vh), 2.5rem); }
 .home-marks { font-size: clamp(0.76rem, min(1.02vw, 1.72vh), 1.02rem); }
-.home-marks li { grid-template-columns: 11.5em 1fr; padding: clamp(1px, calc(0.9vh - 4.4px), 5px) 0; }
+.home-marks { --air: clamp(1px, calc(0.9vh - 4.4px), 5px); }
+.home-marks li { grid-template-columns: 11.5em 1fr; }
 
 /* The guest book stands beside the open book in the hall. */
 .home-hall .home-pin { align-items: flex-start; padding-top: 108px; }
@@ -74,52 +79,67 @@ body[data-theme="paper"].home .home-words :is(h1, h2, h3, p) { translate: none !
 
 /* The truck's road and the foot of the page stand on the page's own colour, in front of the scene. */
 body.home .loop-wrapper, body.home .site-footer { position: relative; z-index: 2; }
-body.home .loop-wrapper, body.home .site-footer { background: var(--bg-deep); }
-body[data-theme="light"].home :is(.loop-wrapper, .site-footer), body[data-theme="paper"].home :is(.loop-wrapper, .site-footer) { background: var(--bg); }
+body.home { --ground: var(--bg-deep); }
+body[data-theme="light"].home, body[data-theme="paper"].home { --ground: var(--bg); }
+body.home .loop-wrapper, body.home .site-footer { background: var(--ground); }
+/* The night does not end at a line. */
+body.home .loop-wrapper { box-shadow: 0 -40px 56px 40px var(--ground); }
+body.home-foot .site-header, body.home-foot .site-header.is-scrolled { background: var(--ground); }
 
 /* ---- a window taller than it is wide: a phone held upright ---- */
-/* The picture is the upper part of the window. The words come up from below, stay under it for a while and go away behind its lower edge. Heights are in svh, the window as it is with the browser's own bars, so nothing jumps when those come and go. */
+/* The picture is the upper part of the window. The words come up from below, stay under it for a while and go away behind its lower edge. On the way to the next stop the picture opens to the foot of the window (--reaches, from tour.js), until the next words
+   push it up again. Heights are in svh, the window as it is with the browser's own bars, so nothing jumps when those come and go; only the canvas is as high as the window can get. */
 @media (max-aspect-ratio: 999/1000) {
   /* The words need 230px. --under: where words stand that have arrived; a link to a stop lands there, and tour.js reads the camera's stops from that. */
   body.home { --picture: clamp(46svh, calc(100svh - 230px), 72svh); --under: calc(var(--picture) + 20px); --dusk: var(--bg-deep); touch-action: pan-y pinch-zoom; }
   body[data-theme="light"].home, body[data-theme="paper"].home { --dusk: var(--bg); }
-  .home-canvas { --layout: upright; bottom: auto; height: var(--picture); z-index: 3; clip-path: inset(0 0 var(--lid, 0px) 0); }
+  .home-canvas { --layout: upright; bottom: auto; height: 100lvh; z-index: 3; clip-path: inset(0 0 calc(100lvh - var(--reaches, var(--picture))) 0); }
+  /* Nothing of a room shows through behind the site's name and its two buttons. */
+  body.home .site-header, body.home .site-header.is-scrolled { background: linear-gradient(180deg, var(--bg-deep) 0, color-mix(in srgb, var(--bg-deep) 93%, transparent) 62%, transparent); }
+  body[data-theme="light"].home .site-header, body[data-theme="paper"].home .site-header { background: linear-gradient(180deg, var(--bg) 0, color-mix(in srgb, var(--bg) 93%, transparent) 62%, transparent); }
   /* The picture ends in the page's own colour, and a little further down so do the words that go away under it. */
-  .home-shade { bottom: auto; height: var(--picture); z-index: 3; transform: translateY(calc(var(--lid, 0px) * -1)); }
-  .home-shade::before { opacity: 1; background: linear-gradient(0deg, var(--dusk) 0, color-mix(in srgb, var(--dusk) 62%, transparent) 34px, transparent 104px); }
+  .home-shade { bottom: auto; height: var(--picture); z-index: 3; transform: translateY(calc(var(--reaches, var(--picture)) - var(--picture))); }
+  .home-shade::before { opacity: 1; background: linear-gradient(0deg, var(--dusk) 0, color-mix(in srgb, var(--dusk) 60%, transparent) 26px, transparent 78px); }
   .home-shade::after { inset: 100% 0 auto; height: 20px; opacity: 1; background: linear-gradient(180deg, var(--dusk), transparent); }
-  body.home main { z-index: auto; background: var(--dusk); }
+  /* While a theme's letters are still on their way a line may be longer than the window for a moment, and nothing may make the page wider than that. */
+  body.home main { z-index: auto; overflow-x: clip; background: var(--dusk); }
 
   /* A stop is as long as its words, the time they stay, and the way to the next one. */
-  .home-stop { min-height: 0; padding-bottom: 38svh; scroll-margin-top: calc(var(--under) - var(--cut, 0px) - 82px); }
+  .home-stop { min-height: 0; padding-bottom: 46svh; scroll-margin-top: calc(var(--under) - var(--cut, 0px) - 82px); }
   .home-stop .home-pin { display: block; position: static; min-height: 0; padding: 0 22px; }
   .home-stop .home-pin::after { content: ""; display: block; height: 58svh; }
   .home-map .home-pin::after { height: 92svh; }
-  .home-stop .home-words { position: sticky; top: var(--under); width: auto; max-width: 40rem; }
+  .home-stop .home-words { position: sticky; top: calc(var(--under) - var(--cut, 0px)); width: auto; max-width: 40rem; }
   /* What is longer than the room under the picture goes by at the finger's own pace, and takes a piece of the picture's foot as well (--cut). */
   .home-stairs { --cut: clamp(0px, calc(var(--picture) - 290px), 84px); }
   .home-hall { --cut: clamp(0px, calc(var(--picture) - 270px), 104px); }
   :is(.home-stairs, .home-hall) .home-words { position: static; }
   :is(.home-stairs, .home-hall) .home-pin::after { display: none; }
-  .home-street { padding-bottom: 14svh; }
+  /* At the end the house lies wide before the visitor, with not too much of the night over it. */
+  .home-street { --cut: clamp(0px, calc(var(--picture) - 290px), 84px); padding-bottom: 14svh; }
   /* There are more words on the first screen. They stand over the dark foot of the picture and are gone before they get to the face: tour.js says how much of them is left. */
   .home-door .home-pin { display: flex; align-items: flex-end; min-height: 100svh; padding-bottom: 16px; }
   .home-door .home-pin::after { display: none; }
   .home-door .home-words { position: relative; top: 0; z-index: 4; opacity: var(--door, 1); pointer-events: var(--door-taps, auto); }
   .home-live .home-door .home-words { transition: none; }
+  .home-door .home-words::before { content: ""; position: absolute; z-index: -1; inset: -46px -22px -20px; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--dusk) 88%, transparent) 46px, var(--dusk) 84px); }
 
   /* On a phone the first of each pair counts, on a tablet the letters grow with the window. */
   .home h1 { font-size: min(10.6vw, 4.6rem); letter-spacing: -0.03em; }
   .home-stop .home-line { margin: 0 0 0.45em; font-size: clamp(1.5rem, 3.6vw, 2.1rem); }
   .home-door .home-line { font-size: clamp(1.2rem, 3vw, 1.75rem); }
-  .home-stop .home-facts { max-width: none; margin-bottom: 1em; font-size: clamp(1rem, 2.3vw, 1.3rem); line-height: 1.42; }
+  .home-stop .home-facts br { display: none; }
+  .home-stop .home-facts { max-width: none; text-wrap: balance; margin-bottom: 1em; font-size: clamp(1rem, 2.3vw, 1.3rem); line-height: 1.42; }
   .home-door .home-facts { font-size: clamp(0.95rem, 2.1vw, 1.2rem); }
   .home-doors { flex-wrap: nowrap; gap: 8px; margin-bottom: 0.9em; }
   .home-doors .button { flex: 1 1 auto; padding-inline: 6px; font-size: clamp(0.78rem, 3.6vw, 0.95rem); white-space: nowrap; }
   .home-hint { font-size: 0.92rem; }
   #kitchen .home-line { margin-right: 0; }
   .home-stairs .home-marks { font-size: clamp(0.86rem, 2vw, 1.05rem); }
-  .home-stairs .home-marks li { grid-template-columns: 9.9em 1fr; gap: 0.6em; padding: 5px 0; }
+  .home-stairs .home-marks { --air: 5px; }
+  .home-stairs .home-marks li { grid-template-columns: 9.9em 1fr; gap: 0.6em; }
+  /* On a phone each date stands over its line: beside it, the long ones left the words half the width. */
+  @media (max-width: 560px) { .home-stairs .home-marks li { grid-template-columns: 1fr; gap: 1px; } .home-marks time { font-size: 0.9em; } }
   .home-marks time { white-space: nowrap; }
   .home .comment-list { max-height: none; overflow: visible; }
 
@@ -127,4 +147,9 @@ body[data-theme="light"].home :is(.loop-wrapper, .site-footer), body[data-theme=
   .home-rooms { position: fixed; z-index: 4; }
   .home-rooms span { padding: 3px 7px 4px; font-size: clamp(0.66rem, 3vw, 1rem); }
   body.home .loop-wrapper, body.home .site-footer { z-index: 5; }
+  .home .site-footer-inner { grid-template-columns: 1fr 1fr; gap: 6px 20px; width: calc(100% - 44px); }
+  .home .site-footer-inner > :first-child { grid-column: 1 / -1; margin-bottom: 16px; }
+  .home .footer-section { gap: 0; }
+  .home .footer-section a { display: flex; align-items: center; width: auto; min-height: 44px; }
+  .home .footer-note a { white-space: nowrap; }
 }

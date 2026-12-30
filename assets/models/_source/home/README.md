@@ -11,7 +11,7 @@ served.
   battlements, `things.py` the furniture, and each room, the courtyard, the roof and the street have a script of their own.
   `palette.json` names the colours. `build.py` is the entry point. The car in the garage is read from the model that the
   driving page loads, and that model is not changed.
-- `tools/build.sh`: from the scripts to `house.json`, `house.bin.gz`, `house-leaves.bin.gz` and `light.webp`.
+- `tools/build.sh`: from the scripts to `house.json`, `house.bin.gz`, `house-leaves.bin.gz` and the four `light-*.webp`.
 - `tools/cat-light.sh`: `cat-light.json`, how much of each lamp reaches the cat at every step of her way.
 
 There are no `.blend` files. The scripts make everything.

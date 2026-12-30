@@ -1,7 +1,7 @@
 // ABOUTME: Grows Cassie's coat: where each of some hundred thousand hairs has its root in each of her poses, which way it lies, what colour it is, and what her lids and her lips do to it. Only sums, no picture (coat.js draws it).
 // ABOUTME: It takes a second or more, so grow-aside.js does it on a thread of its own while the page goes on moving. Shape: "Fripouille" by guillaume.bolis (CC BY 4.0); what is in the files is in assets/models/_source/home/README.md.
 import * as THREE from "../../../vendor/three/three.core.min.js";
-import { breather } from "./warm.js";
+import { turn } from "./warm.js";
 
 export const UNIT = 0.0029;                 // one of the body's own units, in the measure of her poses
 export const LONGEST = 48;                  // a hair, in those units
@@ -40,8 +40,8 @@ export class Skeleton {
   solve(turns, sizes, root) {
     for (let i = 0; i < this.count; i += 1) { const p = this.parents[i]; this.local.compose(p < 0 ? root : this.offset[i], turns[i], this.size.setScalar(sizes[i])); if (p < 0) this.world[i].copy(this.local); else this.world[i].multiplyMatrices(this.world[p], this.local); }
   }
-  // How each bone has moved since the pose the skin was made in: three rows to a bone.
-  moved(pose, out) { for (let i = 0; i < this.count; i += 1) { const e = this.product.multiplyMatrices(this.world[i], this.poses[pose].undo[i]).elements; for (let r = 0; r < 3; r += 1) out[i * 3 + r].set(e[r], e[4 + r], e[8 + r], e[12 + r]); } }
+  // How each bone has moved since the pose the skin was made in: three rows of four numbers to a bone.
+  moved(pose, out) { for (let i = 0; i < this.count; i += 1) { const e = this.product.multiplyMatrices(this.world[i], this.poses[pose].undo[i]).elements; for (let r = 0; r < 3; r += 1) for (let k = 0; k < 4; k += 1) out[i * 12 + r * 4 + k] = e[k * 4 + r]; } }
 }
 
 const fold = (x, y, z, out, at) => { const s = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1; let [a, b] = [x / s, y / s]; if (z < 0) [a, b] = [(1 - Math.abs(b)) * (a >= 0 ? 1 : -1), (1 - Math.abs(a)) * (b >= 0 ? 1 : -1)]; out[at] = Math.round(a * 127); out[at + 1] = Math.round(b * 127); };
@@ -105,8 +105,9 @@ function whiskers(front) {
   } const strands = list.slice(0, WHISKERS); for (const s of [1, -1]) for (let k = 0; k < MOUTH.length - 1; k += 1) { const [a, b] = [MOUTH[k], MOUTH[k + 1]].map(([y, z]) => [front(y, z * s) + 0.5, y, z * s]), way = b.map((v, i) => v - a[i]); strands.push({ from: a, way, long: (Math.hypot(...way) * 1.6) / 2.3, mouth: true, mouthEnd: k / (MOUTH.length - 2), exact: true }); } return strands;
 }
 
-// All of it as plain lists of numbers. What each means to the picture is said where coat.js hands them over. breathe: called between small pieces of the work, to let the page move; a thread of its own does not need that.
-export async function growCoat(table, buffer, breathe = breather()) {
+// All of it as plain lists of numbers. What each means to the picture is said where coat.js hands them over. share: how many of her hairs to grow, up to 1 for all of them; they are thinned out evenly. breathe: called between small pieces of the work,
+// to let the page move; a thread of its own does not need that.
+export async function growCoat(table, buffer, share = 1, breathe = turn) {
   const f = unpackCat(buffer, table), bones = new Skeleton(table), n = table.corners, m = table.triangles; const v3 = () => new THREE.Vector3(); await breathe();
   // ---- the skin in each pose, with the way it faces
   const skins = []; for (const [p, name] of POSES.entries()) { await breathe(); const { low, span } = bones.poses[name], at = new Float32Array(n * 3), out = new Float32Array(n * 3); for (let i = 0; i < n; i += 1) { at[i * 3] = f.places[p][0][i] / 65535 * span + low.x; at[i * 3 + 1] = f.places[p][1][i] / 65535 * span + low.y; at[i * 3 + 2] = f.places[p][2][i] / 65535 * span + low.z; }
@@ -120,13 +121,15 @@ export async function growCoat(table, buffer, breathe = breather()) {
   const fur = new Uint8Array(n * 4), kind = new Uint8Array(n * 4), skinFace = new Uint8Array(n * 4), skinLid = new Uint8Array(n * 4); for (let i = 0; i < n; i += 1) { if (!(i & 1023)) await breathe(); fur.set([f.dark[i], f.white[i], f.pink[i], 255 * chin(plain[i * 3], plain[i * 3 + 1], plain[i * 3 + 2])], i * 4); faceOf(plain[i * 3], plain[i * 3 + 1], plain[i * 3 + 2], skinFace, skinLid, i * 4); kind.set([f.bare[i], f.leather[i], f.thinness[i], 0], i * 4); }
 
   // ---- the hairs: spread over each triangle by the same sum that coloured them (coat.py)
-  const front = (y, z) => { let x = 400, near = Infinity; for (let i = 0; i < n; i += 1) { if (plain[i * 3] < 418) continue; const d = (plain[i * 3 + 1] - y) ** 2 + (plain[i * 3 + 2] - z) ** 2; if (d < near) { near = d; x = plain[i * 3]; } } return x; }, extra = [...whiskers(front), ...lashes(table)], total = table.hairs + extra.length, roots = POSES.map(() => new Uint16Array(total * 4)), ways = POSES.map(() => new Int8Array(total * 4)), hairBone = new Uint8Array(total * 4), hairShare = new Uint8Array(total * 4), look = new Uint8Array(total * 4), more = new Uint8Array(total * 4), faces = new Uint8Array(total * 4), lidded = new Uint8Array(total * 4);
+  const front = (y, z) => { let x = 400, near = Infinity; for (let i = 0; i < n; i += 1) { if (plain[i * 3] < 418) continue; const d = (plain[i * 3 + 1] - y) ** 2 + (plain[i * 3 + 2] - z) ** 2; if (d < near) { near = d; x = plain[i * 3]; } } return x; }, extra = [...whiskers(front), ...lashes(table)], many = Math.min(table.hairs, Math.ceil(table.hairs * share)), total = many + extra.length, roots = POSES.map(() => new Uint16Array(total * 4)), ways = POSES.map(() => new Int8Array(total * 4)), hairBone = new Uint8Array(total * 4), hairShare = new Uint8Array(total * 4), look = new Uint8Array(total * 4), more = new Uint8Array(total * 4), faces = new Uint8Array(total * 4), lidded = new Uint8Array(total * 4);
   let stride = Math.floor(table.hairs * 0.6180339887) | 1; const common_ = (a, b) => (b ? common_(b, a % b) : a); while (common_(stride, table.hairs) !== 1) stride += 2;
   const signed = Int8Array.from(f.way[0]), signed1 = Int8Array.from(f.way[1]), signed2 = Int8Array.from(f.way[2]), clamp = (v) => Math.min(255, Math.max(0, v)); let hair = 0;
   for (let t = 0; t < m; t += 1) {
     if (!(t & 63)) await breathe(); const [A, B, C] = [f.ids[t * 3], f.ids[t * 3 + 1], f.ids[t * 3 + 2]], count = f.each[t]; if (!count) continue; const s = skins[0].at, e = [s[B * 3] - s[A * 3], s[B * 3 + 1] - s[A * 3 + 1], s[B * 3 + 2] - s[A * 3 + 2]], h = [s[C * 3] - s[A * 3], s[C * 3 + 1] - s[A * 3 + 1], s[C * 3 + 2] - s[A * 3 + 2]], ee = e[0] ** 2 + e[1] ** 2 + e[2] ** 2, hh = h[0] ** 2 + h[1] ** 2 + h[2] ** 2, eh = e[0] * h[0] + e[1] * h[1] + e[2] * h[2], det = ee * hh - eh * eh || 1e-12;
     for (let k = 0; k < count; k += 1, hair += 1) {
-      let a = fract(0.5 + (k + 1) * 0.7548776662466927 + t * 0.6180339887498949), c = fract(0.5 + (k + 1) * 0.5698402909980532 + t * 0.7548776662466927); if (a + c > 1) { a = 1 - a; c = 1 - c; } const o = 1 - a - c, j = extra.length + ((hair * stride) % table.hairs), q = j * 4, near = o >= a && o >= c ? A : a >= c ? B : C, mixed = (l) => l[A] * o + l[B] * a + l[C] * c;
+      // Neighbours on her body are far apart in the list, so its beginning is a thinner coat all over.
+      const place = (hair * stride) % table.hairs; if (place >= many) continue;
+      let a = fract(0.5 + (k + 1) * 0.7548776662466927 + t * 0.6180339887498949), c = fract(0.5 + (k + 1) * 0.5698402909980532 + t * 0.7548776662466927); if (a + c > 1) { a = 1 - a; c = 1 - c; } const o = 1 - a - c, j = extra.length + place, q = j * 4, near = o >= a && o >= c ? A : a >= c ? B : C, mixed = (l) => l[A] * o + l[B] * a + l[C] * c;
       const gx = mixed(signed), gy = mixed(signed1), gz = mixed(signed2), ge = gx * e[0] + gy * e[1] + gz * e[2], gh = gx * h[0] + gy * h[1] + gz * h[2], u = (ge * hh - gh * eh) / det, v = (gh * ee - ge * eh) / det;
       for (let p = 0; p < POSES.length; p += 1) {
         const { at, out } = skins[p], P = f.places[p], R = roots[p], W = ways[p]; R[q] = mixed(P[0]); R[q + 1] = mixed(P[1]); R[q + 2] = mixed(P[2]); R[q + 3] = mixed(f.shades[p]) * 257;
@@ -142,5 +145,5 @@ export async function growCoat(table, buffer, breathe = breather()) {
     for (let p = 0; p < POSES.length; p += 1) { const R = roots[p]; if (w.exact) { const { low, span, world } = bones.poses[POSES[p]]; turned.set(...w.from).sub(bones.joints[head]).applyMatrix4(world[head]).sub(low).multiplyScalar(65535 / span).toArray(R, q); } else for (let i = 0; i < 3; i += 1) R[q + i] = f.places[p][i][best]; R[q + 3] = 65535; turned.set(...w.way).normalize().transformDirection(bones.poses[POSES[p]].world[head]); fold(turned.x, turned.y, turned.z, ways[p], q); normal.fromArray(skins[p].out, best * 3); fold(normal.x, normal.y, normal.z, ways[p], q + 2); }
     hairBone[q] = head; hairShare[q] = 255; if (w.lid) { faceOf(...w.from, faces, lidded, q, 0.055); faces.set([0, 255, 158, w.lid === 2 ? 245 : 117], q); } look.set([w.mouth || w.lid ? 255 : 0, 255, clamp(w.long / LONGEST * 255), 255 * (w.thin ?? 0.55 + 0.45 * (w.mouthEnd ?? 0))], q); more.set([128, 128, 255, 0], q);
   }
-  return { ids: f.ids, shades: f.shades, skins, plain, boneOf, shareOf, fur, kind, skinFace, skinLid, roots, ways, hairBone, hairShare, look, more, faces, lidded, extras: extra.length };
+  return { ids: f.ids, shades: f.shades, skins, plain, boneOf, shareOf, fur, kind, skinFace, skinLid, roots, ways, hairBone, hairShare, look, more, faces, lidded, extras: extra.length, many };
 }

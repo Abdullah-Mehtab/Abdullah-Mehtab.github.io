@@ -8681,7 +8681,7 @@ async function checkHomeStory() {
   const cv = (await readFile(resolve(repoRoot, 'cv.html'), 'utf8')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   const first = home.match(/<section class="[^"]*\bhome-door\b[\s\S]*?<p class="home-facts">([^<]+)<\/p>/)?.[1].trim();
   const [, title, employer] = first?.match(/^(.+) at ([^,]+),/) ?? [];
-  const lines = [...home.matchAll(/<li><time>([^<]+)<\/time><span>([^<]+)<\/span><\/li>/g)].map(([, date, what]) => ({ date, what }));
+  const lines = [...home.matchAll(/<li(?: class="home-post")?><time>([^<]+)<\/time><span>([^<]+)<\/span><\/li>/g)].map(([, date, what]) => ({ date, what }));
   if (!title || lines.length < 10) {
     failures.push(`The home page's story could not be read: its first screen says "${first ?? 'nothing'}" where it names the job, and its timeline has ${lines.length} lines.`);
     return;
@@ -8726,7 +8726,8 @@ const HOUSE_SEEN_AT = [0.15, 0.95]; // of the time the camera stays with a stop
 const HOUSE_FRAMES = 150; // at most, for the camera to arrive: it glides after the scroll, and flies for up to two seconds after a jump
 const HOUSE_COLOURS_LEAST = 12; // with 32 steps to a channel, in a picture 144 by 90
 const HOUSE_FRAME_HELD_MS = 100;
-const HOUSE_FRAMES_TO_CAT = 80; // at most, from the house standing to the cat being in it: 29 with a graphics card, 40 on four slow threads, and 123 and 176 with pieces of 8 ms
+const HOUSE_FRAMES_TO_CAT = 80; // at most, from the start of the house to the cat being in it, because both are made at the same time: 27 to 30, with a graphics card and without, and 110 with one when the pieces stay small
+const CAT_JUMPS_LEAST = 20; // on her ways down the page and back up, 26 on 2026-12-28
 const HOUSE_PICKED = ['study', 'garage']; // the rooms that are picked with the mouse: one close to the picture of the house on the page, one far down it
 
 // Given to the page: goes to a place on it, waits for the camera, and says which stop that is and how many colours the picture has.
@@ -8804,6 +8805,98 @@ async function whereCamera(goal, most) {
   return { here: house.w.here.name, address: `${location.pathname}${location.hash}`, past: [...new Set(window.cameraPast)].filter((name) => !ends.includes(name)) };
 }
 
+// Every script and every large file of the house has to be asked for in home.js as soon as the page knows that it wants the house.
+//
+// A browser learns of a script only from the one that names it, and of a file only from the script that fetches it, and waits for the line each
+// time. On 2026-12-27 that was half of the time until the house stood: 7.0 seconds on a phone, 2.6 since they are all asked for at once. A name
+// that is missing in the list still comes, only late, and nobody notices.
+const HOUSE_SCRIPTS = 'assets/js/scene/home';
+async function checkHomeAsksForAll() {
+  const readText = (path) => readFile(resolve(repoRoot, path), 'utf8');
+  const home = await readText('assets/js/scene/home.js');
+  const list = (name) => {
+    const found = home.match(new RegExp(`\\b${name} = (\\[(?:[^;]|\\n)*?\\])(?:;|, [A-Z]+ =)`))?.[1];
+    if (!found) { failures.push(`assets/js/scene/home.js has no list called ${name} any more, so what the house asks for early was not compared with what it needs.`); return []; }
+    return JSON.parse(found.replace(/\bFACE\b/g, '"face-dots.webp"'));
+  };
+  const asked = new Set([...list('SCRIPTS').map((name) => `${HOUSE_SCRIPTS}/${name}.js`), ...list('LIBRARY').map((name) => `assets/vendor/three/${name}`)]);
+  const needed = new Set();
+  const follow = async (path) => {
+    if (needed.has(path)) return;
+    needed.add(path);
+    for (const [, other] of (await readText(path)).matchAll(/\b(?:import|from)\s*["'](\.[^"']+)["']/g)) await follow(toDisplayPath(resolve(repoRoot, dirname(path), other)));
+  };
+  await follow(`${HOUSE_SCRIPTS}/tour.js`);
+  for (const path of needed) if (!asked.has(path)) failures.push(`${path} is part of the house on the home page, but assets/js/scene/home.js does not ask for it early: a visitor waits for the line once more. Add it to SCRIPTS there.`);
+  for (const path of asked) if (!needed.has(path)) failures.push(`assets/js/scene/home.js asks for ${path}, which no part of the house uses.`);
+
+  const files = list('FILES').flat();
+  const there = (await readdir(resolve(repoRoot, 'assets/models/home'))).filter((name) => /\.(?:json|gz|webp)$/.test(name));
+  for (const name of there) if (!files.includes(name)) failures.push(`assets/models/home/${name} is published, but assets/js/scene/home.js does not ask for it: it comes late, or nobody needs it.`);
+  for (const name of files) if (name !== 'face-dots.webp' && !there.includes(name)) failures.push(`assets/js/scene/home.js asks for assets/models/home/${name}, which is not there.`);
+}
+
+// Moving the mouse must not send the browser through the style of the whole page.
+//
+// Until 2026-12-27 the pointer's place was written onto the page's root element, and everything on a page inherits from that. At each move the
+// style of every element was worked out anew: 28 of 45 ms a frame on a processor four times slower than this one, 22 pictures a second instead
+// of 60, on every page of the site and with every cursor.
+const MOUSE_MOST = 110; // elements in one go: 21 to 52 now, the trail and what the mouse passes over; 212 to 270 then
+const MOUSE_MOVES = 16;
+async function checkMouseIsCheap(baseUrl) {
+  const browser = await launchTestBrowser('plain');
+  try {
+    // The page with the most elements. The script that follows the pointer is the same on all of them.
+    const route = '/projects.html';
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    await openPage(page, `${baseUrl}${route}`);
+    for (const cursor of ['constellation', 'spotlight', 'reticle']) {
+      await page.evaluate((name) => { document.body.dataset.cursor = name; }, cursor);
+      await page.mouse.move(400, 300);
+      await page.evaluate(async () => { for (let i = 0; i < 20; i++) await new Promise((done) => requestAnimationFrame(done)); });
+      await page.tracing.start({ categories: ['devtools.timeline'] });
+      for (let i = 0; i < MOUSE_MOVES; i++) {
+        await page.mouse.move(420 + i * 17, 300 + i * 9);
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      }
+      const { traceEvents } = JSON.parse(new TextDecoder().decode(await page.tracing.stop()));
+      const counts = traceEvents.filter(({ name, args }) => name === 'UpdateLayoutTree' && args?.elementCount !== undefined).map(({ args }) => args.elementCount);
+      if (counts.length < MOUSE_MOVES / 2) { failures.push(`${route} had its style worked out ${counts.length} times while the mouse moved ${MOUSE_MOVES} times, so what a move costs was not measured.`); continue; }
+      const heavy = counts.filter((count) => count > MOUSE_MOST);
+      // One heavy moment may be the page's own doing. The same at every move is the mouse.
+      if (heavy.length > MOUSE_MOVES / 4) failures.push(`${route} with the cursor "${cursor}" works out the style of up to ${Math.max(...counts)} elements when the mouse moves, ${heavy.length} times in ${MOUSE_MOVES} moves, ceiling ${MOUSE_MOST}. See updatePointer in assets/js/portfolio-v2.js.`);
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+// Runs in the page. How far a hind foot of the cat gets over her hip while she pushes off, at every jump on her ways down the page and back up. Her clock is held and nothing is drawn, so a slow computer counts the same pictures of her as a fast one.
+async function watchTakeOffs() {
+  const { where } = await import('/assets/js/scene/home/way.js');
+  const { cat, rooms, stops: places, stop, w: { order } } = window.homeHouse;
+  const stops = places();
+  stop();
+  for (const draws of ['cast', 'comb', 'thin']) cat.coat[draws] = () => {};
+  const world = cat.mesh.matrixWorld.clone();
+  const high = (bone) => world.multiplyMatrices(cat.mesh.matrixWorld, cat.coat.bones.world[cat.coat.bones.at[bone]]).elements[13];
+  const jumps = [];
+  let time = 60;
+  for (const { name, from, to } of [...stops.slice(1), ...stops.slice(0, -1).reverse()]) {
+    const w = { ...where(stops, from + (to - from) * 0.4), order };
+    let jump = null;
+    for (let i = 0; i < 1800 && !(i > 30 && cat.me.seat === name && cat.me.seated === 1); i++) {
+      time += 1 / 60;
+      cat.update({ dt: 1 / 60, time, now: time * 1000, w, moves: true, pointer: { here: false, speed: 0 }, rooms, reach: () => {}, watch: () => null, hairs: 1, unseen: () => false, high: 900 });
+      if (cat.me.doing !== 'fly' || cat.me.t > 0.15) { jump = null; continue; }
+      if (!jump) jumps.push(jump = { to: name, over: -Infinity });
+      for (const side of ['L', 'R']) jump.over = Math.max(jump.over, high(`foot${side}`) - high(`thigh${side}`));
+    }
+  }
+  return jumps;
+}
+
 async function checkHomeRunsClean(baseUrl) {
   const browser = await launchTestBrowser('scene');
   try {
@@ -8862,6 +8955,11 @@ async function checkHomeRunsClean(baseUrl) {
     if (empty) failures.push(`The house on the home page leaves the canvas empty for ${empty} frame${empty === 1 ? '' : 's'} when its picture gets lighter or better: a blink on a slow computer. See sharpen in assets/js/scene/home/tour.js.`);
     if (asked.some((path) => path.endsWith('/home-house.webp'))) failures.push('The home page with its house also fetches home-house.webp, the still picture for windows without room for the house, which nobody sees there.');
 
+    const jumps = await page.evaluate(watchTakeOffs);
+    if (jumps.length < CAT_JUMPS_LEAST) failures.push(`On the home page the cat jumped ${jumps.length} times on her ways down the page and back up, floor ${CAT_JUMPS_LEAST}, so how she takes off was not measured.`);
+    const thrown = jumps.filter(({ over }) => !(over < 0));
+    if (thrown.length) failures.push(`On the home page the cat throws a hind leg over her back when she takes off on her way to "${thrown[0].to}": it gets ${(thrown[0].over * 100).toFixed(0)} cm over her hip. See walkOn in assets/js/scene/home/gait.js.`);
+
     await page.evaluateOnNewDocument((held) => {
       delete window.Worker;
       window.addEventListener('DOMContentLoaded', () => {
@@ -8872,7 +8970,7 @@ async function checkHomeRunsClean(baseUrl) {
       requestAnimationFrame(function hold() {
         if (window.homeHouse?.cat) return;
         requestAnimationFrame(hold);
-        if (!window.homeHouse?.house) return;
+        if (!window.homeHouse) return;
         window.framesToCat++;
         const over = performance.now() + held;
         while (performance.now() < over) { /* the frame is held up */ }
@@ -8885,7 +8983,7 @@ async function checkHomeRunsClean(baseUrl) {
     if (missingThere) failures.push(`The home page opened part of the way down never brought up its house with the cat in it (${missingThere}).`);
     else {
       const frames = await page.evaluate(() => window.framesToCat);
-      if (frames > HOUSE_FRAMES_TO_CAT) failures.push(`On the home page the cat takes ${frames} frames to be built where a frame takes ${HOUSE_FRAME_HELD_MS} ms, ceiling ${HOUSE_FRAMES_TO_CAT}: a slow computer waits minutes for her. See breather in assets/js/scene/home/warm.js.`);
+      if (frames > HOUSE_FRAMES_TO_CAT) failures.push(`On the home page the cat takes ${frames} frames to be built where a frame takes ${HOUSE_FRAME_HELD_MS} ms, ceiling ${HOUSE_FRAMES_TO_CAT}: a slow computer waits minutes for her. See turn in assets/js/scene/home/warm.js.`);
       await look(hall, 0.5, 'opened');
     }
 
@@ -8922,8 +9020,8 @@ const CAT_SLOWEST = 20; // seconds for the longest way in the house, all of it s
 const CAT_LATE = 9.5; // seconds after the visitor until she sits where they are: 8.9 on the way down the stairs of the whole house, 2 to 5 in the rooms
 const CAT_SCROLLS = [400, 1400, 6000]; // px a second: an unhurried wheel, a quick one, and somebody racing through
 const CAT_FRAME = 1 / 60;
-const HOUSE_WINDOWS = [{ name: '', size: [1440, 900] }, { name: ' on a phone', size: [393, 434], upright: true }]; // on a phone: the picture alone
-const HOUSE_PHONE = { stays: 385, travels: 420 }; // px of scroll a stop lasts there, and the way to the next one
+const HOUSE_WINDOWS = [{ name: '', size: [1440, 900], deep: 900 }, { name: ' on a phone', size: [393, 434], deep: 664, upright: true }]; // on a phone: the picture alone, and how far down it opens between two stops
+const HOUSE_PHONE = { stays: 385, travels: 475 }; // px of scroll a stop lasts there, and the way to the next one
 const HOUSE_SHARES = { sky: 0.52, house: 1, stairs: 0.5, street: 1 }; // data-share in index.html, 0.62 for the others
 const HOUSE_TALL = { sky: 1.12, house: 1.9, stairs: 2 }; // heights in home-house.css, in windows, 1.75 for the others
 
@@ -8959,7 +9057,7 @@ async function checkCassieWays() {
     else if (Math.hypot(...me.at.map((v, i) => v - seat.p[i])) > 0.001 || angle(me.turn, seat.turn) > 6) say(`does not sit on her seat at "${to}" when she comes from "${from}"`);
   }
 
-  for (const { name: where, size: [vw, vh], upright } of HOUSE_WINDOWS) for (const speed of CAT_SCROLLS) {
+  for (const { name: where, size: [vw, vh], deep, upright } of HOUSE_WINDOWS) for (const speed of CAT_SCROLLS) {
     let top = 0;
     const stops = way.layOut(names.map((name) => {
       const one = { name, top, height: (HOUSE_TALL[name] ?? 1.75) * vh, share: HOUSE_SHARES[name] ?? 0.62, ...(upright && { from: top, to: top + HOUSE_PHONE.stays }) };
@@ -8975,7 +9073,7 @@ async function checkCassieWays() {
         target += Math.sign(goal - target) * Math.min(Math.abs(goal - target), speed * CAT_FRAME);
         scroll += (target - scroll) * (1 - Math.exp(-CAT_FRAME * 9));
         const w = way.where(stops, scroll);
-        const camera = way.stand(way.lookFrom(w), 0, 0, vw, vh);
+        const camera = way.stand(way.lookFrom(w), 0, 0, vw, vh, way.opening(stops, target, vh, deep));
         const sees = ([x, y, z], round) => way.sees(camera, [x, y + 0.3, z], round, vw, vh);
         const before = watched(me);
         move(CAT_FRAME, w.going > 0.12 ? w.next.name : w.here.name, { hidden: ([x, y, z]) => way.hides(camera, [x, y + 0.3, z], 0.3, vw, vh) });
@@ -9207,7 +9305,7 @@ async function checkHomeWithoutHouse(baseUrl) {
 // go wrong there is not to be seen on a desktop: words that rest behind the picture or under the window's edge, a page wider than the window, a
 // finger that does less than a mouse (an iPhone tells of no click where there is no link), and a part of the house that asks the graphics card for
 // more than every phone has. Such a part is simply missing there, while a computer has four times that and says nothing.
-const PHONES = [{ name: 'a small phone', width: 360, height: 560 }, { name: 'a phone', width: 393, height: 664 }, { name: 'a tablet held upright', width: 820, height: 1100 }];
+const PHONES = [{ name: 'a small phone', width: 360, height: 546 }, { name: 'a phone', width: 393, height: 664 }, { name: 'a tablet held upright', width: 820, height: 1100 }];
 const PHONE_STEP = 48; // px of scroll between two looks
 const PHONE_FLOWS = ['sky', 'stairs', 'hall']; // whose words go by without a stay: the first screen, the timeline, the guest book
 // What every device with WebGL 2 has at least, by its specification: numbers for the corners and for the dots of a shader, what it hands from one to the other, inputs, pictures.
@@ -9217,19 +9315,27 @@ const EVERY_CARD = { corners: 256, dots: 224, handed: 15, inputs: 16, pictures: 
 async function walkDownPhone(step, flows) {
   const house = window.homeHouse;
   const canvas = document.querySelector('.home-canvas');
+  // How far down the window the picture reaches: tour.js moves its lower edge.
+  const reaches = () => parseFloat(canvas.style.getPropertyValue('--reaches')) || canvas.getBoundingClientRect().bottom;
   const wrong = new Set();
   // The layout is the same with motion off, and the camera is there at once.
   const { motion } = document.body.dataset;
   document.body.dataset.motion = 'off';
   const frames = async (count) => { for (let i = 0; i < count; i++) await new Promise((done) => requestAnimationFrame(done)); };
-  const pieces = [...document.querySelectorAll('[data-stop] :is(h1, h2, p, time, li > span, .button, input:not([type="hidden"]):not(.hidden-field), textarea)')].filter((el) => el.checkVisibility() && !el.closest('.comment-note, .comment-list, .sr-only')).map((el) => ({ el, stop: el.closest('[data-stop]').dataset.stop, seen: false }));
-  const last = house.stops().at(-1).to;
-  for (let y = 0; y <= last + step; y += step) {
+  // The guest book only comes when a reader gets near it, and makes the page longer: what there is to read, and where the last stop ends, is asked anew at every step.
+  const pieces = new Map();
+  const collect = () => {
+    for (const el of document.querySelectorAll('[data-stop] :is(h1, h2, p, time, li > span, .button, button, input:not([type="hidden"]):not(.hidden-field), textarea)')) {
+      if (!pieces.has(el) && el.checkVisibility() && !el.closest('.comment-note, .comment-list, .sr-only')) pieces.set(el, { el, stop: el.closest('[data-stop]').dataset.stop, seen: false });
+    }
+  };
+  for (let y = 0; y <= house.stops().at(-1).to + step; y += step) {
     window.scrollTo(0, y);
     await frames(2);
-    const lid = canvas.getBoundingClientRect().bottom - (parseFloat(canvas.style.getPropertyValue('--lid')) || 0);
+    collect();
+    const lid = reaches();
     if (document.documentElement.scrollWidth > innerWidth + 1) wrong.add(`is ${document.documentElement.scrollWidth}px wide in a window of ${innerWidth}px`);
-    for (const piece of pieces) {
+    for (const piece of pieces.values()) {
       if (piece.seen) continue;
       const box = piece.el.getBoundingClientRect();
       // The first words stand on the picture, all the others go away behind it.
@@ -9237,14 +9343,15 @@ async function walkDownPhone(step, flows) {
       piece.seen = box.top >= top - 1 && box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= innerWidth + 1 && (piece.stop !== 'sky' || Number(getComputedStyle(piece.el.closest('.home-words')).opacity) > 0.9);
     }
   }
-  for (const { el, stop } of pieces.filter(({ seen }) => !seen)) wrong.add(`never shows "${(el.textContent.trim() || el.placeholder || el.name).slice(0, 40)}" at its stop "${stop}" whole`);
+  if (![...pieces.values()].some(({ el }) => el.matches('textarea'))) wrong.add('never brings up the guest book, so whether one can write into it was not measured');
+  for (const { el, stop } of [...pieces.values()].filter(({ seen, el: { isConnected } }) => !seen && isConnected)) wrong.add(`never shows "${(el.textContent.trim() || el.placeholder || el.name).slice(0, 40)}" at its stop "${stop}" whole`);
 
   for (const { name, from, to } of house.stops()) for (const share of name === 'house' ? [0.05, 0.35, 0.5, 0.65, 0.8, 0.95] : [0.05, 0.95]) {
     window.scrollTo(0, from + (to - from) * share);
     await frames(4);
     if (house.w.here.name !== name) { wrong.add(`has the camera at "${house.w.here.name}" while the words of "${name}" are there`); continue; }
     const words = document.querySelector(`[data-stop="${name}"] .home-words`).getBoundingClientRect();
-    const lid = canvas.getBoundingClientRect().bottom;
+    const lid = reaches();
     if (!flows.includes(name)) {
       if (words.top < lid) wrong.add(`has the words of "${name}" rest ${Math.round(lid - words.top)}px behind the picture`);
       if (words.bottom > innerHeight) wrong.add(`has the words of "${name}" rest ${Math.round(words.bottom - innerHeight)}px under the window's lower edge`);
@@ -9259,7 +9366,9 @@ async function walkDownPhone(step, flows) {
   }
 
   // His face hangs over the first words: they are gone by the time they get there.
-  window.scrollTo(0, canvas.clientHeight * 0.3);
+  window.scrollTo(0, 0);
+  await frames(4);
+  window.scrollTo(0, reaches() * 0.3);
   await frames(4);
   const left = Number(getComputedStyle(document.querySelector('.home-door .home-words')).opacity);
   if (left > 0.05) wrong.add(`still shows the first words at ${Math.round(left * 100)}% where they go over his face`);
@@ -9802,14 +9911,22 @@ const CHECKS = [
     fault: { breaks: 'the Forest theme respaces every film heading', file: 'assets/css/portfolio-v2.css', find: 'body[data-theme="forest"] {', replace: 'body[data-theme="forest"] h1 { letter-spacing: 0.3em !important; }\nbody[data-theme="forest"] {', says: 'sets its type differently under forest' } },
   { run: checkNoPageOpensBlank, served: true, guarantees: "On the four main pages, in windows from 1440x900 down to a zoomed small laptop's, nothing with words in it is still invisible once it has a quarter of the window, from the moment the page opens to its end.",
     fault: { breaks: 'a block is only ever asked for a share of itself, so the CV page opens with a title over nothing', file: 'assets/js/portfolio-v2.js', find: 'block.height > window.innerHeight ? seen.height >= window.innerHeight * 0.16 : share >= 0.16', replace: 'share >= 0.16', says: '/cv.html leaves a hole in a 1440x900 window: as it opens' } },
-  { run: checkHomeRunsClean, served: true, guarantees: "The home page brings up its house with the cat in it, shows every stop's own room on the way down and after a reload, goes straight to a room picked from the picture of the house and straight back, and throws nothing.",
+  { run: checkHomeAsksForAll, guarantees: "Every script and every file of the home page's house is asked for as soon as the page wants the house, and nothing else is.",
+    fault: [
+      { breaks: 'a script of the house is only found when another one names it', file: 'assets/js/scene/home.js', find: '"travel", ', replace: '', says: 'assets/js/scene/home/travel.js is part of the house' },
+      { breaks: 'a file of the house is only found when a script fetches it', file: 'assets/js/scene/home.js', find: '"light-sky.webp", ', replace: '', says: 'light-sky.webp is published' }
+    ] },
+  { run: checkMouseIsCheap, served: true, guarantees: "Moving the mouse over a page works out the style of what follows the pointer and not of the whole page.",
+    fault: { breaks: "the pointer's place is told to the whole page", file: 'assets/js/portfolio-v2.js', find: 'const follower = mode === "reticle" ? reticle : glowModes.has(mode) ? document.body : null;', replace: 'const follower = document.documentElement;', also: [{ file: 'assets/css/portfolio-v2.css', find: '@property --mouse-x {', replace: '@property --planted-x {' }, { file: 'assets/css/portfolio-v2.css', find: '@property --mouse-y {', replace: '@property --planted-y {' }], says: 'when the mouse moves' } },
+  { run: checkHomeRunsClean, served: true, guarantees: "The home page brings up its house with the cat in it, shows every stop's own room on the way down and after a reload, goes straight to a room picked from the picture of the house and straight back, keeps the cat's legs under her when she jumps, and throws nothing.",
     fault: [
       { breaks: 'something in the garage throws on every frame', file: 'assets/js/scene/home/life.js', find: 'rooms[GARAGE].lamp *= since', replace: 'rooms.garage.lamp *= since', says: 'The home page throws while it runs' },
       { breaks: 'the cat does not arrive', missing: 'assets/models/home/cat.json', says: 'never brought up its house with the cat in it' },
-      { breaks: 'the cat is built 8 ms at a time however long a frame takes', file: 'assets/js/scene/home/warm.js', find: 'piece = Math.min(100, Math.max(8, since - now));', replace: '', says: 'frames to be built where a frame takes' },
+      { breaks: 'the cat is built 8 ms at a time however long a frame takes', file: 'assets/js/scene/home/warm.js', find: 'purse = Math.min(MOST, Math.max(LEAST, (now - last) * SHARE));', replace: 'purse = LEAST / 2;', says: 'frames to be built where a frame takes' },
       { breaks: 'a room leads to another page', file: 'index.html', find: 'data-room="study" href="#study"', replace: 'data-room="study" href="cv.html"', says: 'leads to cv.html and not to that room' },
       { breaks: 'the canvas is made anew after it was drawn on', file: 'assets/js/scene/home/tour.js', find: '[sharpest, hairs] = LEVELS[level]; }', replace: '[sharpest, hairs] = LEVELS[level]; sharpen(); }', says: 'leaves the canvas empty' },
       { breaks: 'the page glides to a room and the camera with it', file: 'assets/css/home-house.css', find: 'html:has(body.home) { scroll-behavior: auto; }', replace: '', says: 'other rooms on the way' },
+      { breaks: 'the cat takes a step to where she will land while she still pushes off', file: 'assets/js/scene/home/gait.js', find: 'if (!goes && !s.onto && ', replace: 'if (!goes && ', says: 'throws a hind leg over her back' },
       { breaks: 'the hall cannot be opened from the picture of the house', file: 'index.html', find: '<a data-room="hall" href="#hall"><span>Guest book</span></a>', replace: '', says: 'has 6 rooms to open' }
     ] },
   { run: checkHomeWithoutHouse, served: true, guarantees: "In a window with no room for it, without a script, without WebGL, without a graphics card, on one that is too slow, on a phone that saves data or when its files do not arrive, the home page shows every word, fits the window and fetches none of the house it does not draw.",
@@ -9842,7 +9959,7 @@ const CHECKS = [
       { breaks: 'the first words go over his face', file: 'assets/css/home-house.css', find: 'opacity: var(--door, 1);', replace: '', says: 'where they go over his face' },
       { breaks: 'names of rooms hang out of the window', file: 'assets/js/scene/home/tour.js', find: 'begins = clamp(from + (part - wide) / 2, 0, vw - wide);', replace: 'begins = (x0 - left) * across;', says: "off at the window's edge" },
       { breaks: 'only a click counts', file: 'assets/js/scene/home/tour.js', find: '< 12) poke(e); lifted(); });', replace: '< 12) lifted(); });', says: 'does not answer a finger' },
-      { breaks: 'her body asks for more numbers than a phone has room for', file: 'assets/js/scene/home/coat.js', find: 'uniform vec4 uTo[BONES * 3];', replace: 'uniform vec4 uTo[BONES * 3]; uniform vec4 uMore[60];', also: [{ file: 'assets/js/scene/home/coat.js', find: 'r0 = r1 = r2 = vec4(0.0);', replace: 'r0 = r1 = r2 = uMore[b.x % 60] * 0.0;' }], says: 'a phone need not have more than 256' }
+      { breaks: 'her body asks for more numbers than a phone has room for', file: 'assets/js/scene/home/coat.js', find: 'uniform highp sampler2D uBones; uniform float uMix;', replace: 'uniform highp sampler2D uBones; uniform float uMix; uniform vec4 uPlanted[250];', also: [{ file: 'assets/js/scene/home/coat.js', find: 'r0 = SHARED(b); b += 1;', replace: 'r0 = SHARED(b) + uPlanted[b.x % 250] * 0.0; b += 1;' }], says: 'a phone need not have more than 256' }
     ] },
   { run: checkHomeMotionOff, served: true, guarantees: "The home page's house moves by default and stands still under OS reduced motion or Motion Off.",
     fault: { breaks: 'the house does not hear the Motion menu', file: 'assets/js/scene/home/tour.js', find: 'document.body.dataset.motion !== "off"', replace: 'true', says: 'keeps moving' } },

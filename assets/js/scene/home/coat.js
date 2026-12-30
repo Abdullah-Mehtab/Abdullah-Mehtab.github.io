@@ -6,6 +6,7 @@ import { HINGE, LONGEST, POSES, Skeleton, UNIT, ease } from "./grow.js";
 
 const [SEGMENTS, TWINS] = [3, 2];
 const WIDE = 0.0020, SAMPLE = 72000;
+const ROW = 512;                 // so many strands lie side by side in the pictures that COMB_FRAGMENT makes of them
 
 const BLANK = Object.assign(new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1), { needsUpdate: true });
 // ---- light and fur, the same for skin and hair --------------------------------------------------------------------------------------------
@@ -16,19 +17,20 @@ vec3 air(vec3 n) { return max(uAir[0] + uAir[1] * n.x + uAir[2] * n.y + uAir[3] 
 vec3 outline(vec3 n, float facing) { return uEdge * pow(1.0 - facing, 3.0) * clamp(dot(n, vec3(0.28, 0.62, -0.73)) * 0.75 + 0.45, 0.0, 1.0); }
 const vec3 SILVER = vec3(0.480, 0.458, 0.424), BLACK = vec3(0.040, 0.037, 0.036), SNOW = vec3(0.860, 0.835, 0.795), SKIN = vec3(0.62, 0.350, 0.315);
 `;
+// A direction kept as two numbers.
+const UNFOLD = /* glsl */`vec3 unfold(vec2 e) { vec3 v = vec3(e, 1.0 - abs(e.x) - abs(e.y)); if (v.z < 0.0) v.xy = (1.0 - abs(v.yx)) * vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0); return normalize(v); }`;
 const MOVE = /* glsl */`
-attribute vec4 aBones; attribute vec4 aShare; uniform vec4 uFrom[BONES * 3]; uniform vec4 uTo[BONES * 3]; uniform float uMix;
+attribute vec4 aBones; attribute vec4 aShare; uniform highp sampler2D uBones; uniform float uMix;
+// How each of her bones has moved, three rows of numbers to a bone: since the pose she comes from in the first line of the picture, since the one she goes to in the second.
+#define BONE(i) texelFetch(uBones, ivec2(i, line), 0)
+#define SHARED(b) (BONE(b.x) * aShare.x + BONE(b.y) * aShare.y + BONE(b.z) * aShare.z + BONE(b.w) * aShare.w)
 // Which bones: whole numbers handed over as shares of 255, because plain bytes would make some graphics drivers build the whole shader again on the first frame.
-void gather(const bool to, out vec4 r0, out vec4 r1, out vec4 r2) {
-  ivec4 b = ivec4(aBones * 255.0 + 0.5) * 3; r0 = r1 = r2 = vec4(0.0);
-  if (to) { r0 = uTo[b.x] * aShare.x + uTo[b.y] * aShare.y + uTo[b.z] * aShare.z + uTo[b.w] * aShare.w; r1 = uTo[b.x + 1] * aShare.x + uTo[b.y + 1] * aShare.y + uTo[b.z + 1] * aShare.z + uTo[b.w + 1] * aShare.w; r2 = uTo[b.x + 2] * aShare.x + uTo[b.y + 2] * aShare.y + uTo[b.z + 2] * aShare.z + uTo[b.w + 2] * aShare.w; }
-  else { r0 = uFrom[b.x] * aShare.x + uFrom[b.y] * aShare.y + uFrom[b.z] * aShare.z + uFrom[b.w] * aShare.w; r1 = uFrom[b.x + 1] * aShare.x + uFrom[b.y + 1] * aShare.y + uFrom[b.z + 1] * aShare.z + uFrom[b.w + 1] * aShare.w; r2 = uFrom[b.x + 2] * aShare.x + uFrom[b.y + 2] * aShare.y + uFrom[b.z + 2] * aShare.z + uFrom[b.w + 2] * aShare.w; }
-}
+void gather(const bool to, out vec4 r0, out vec4 r1, out vec4 r2) { ivec4 b = ivec4(aBones * 255.0 + 0.5) * 3; int line = to ? 1 : 0; r0 = SHARED(b); b += 1; r1 = SHARED(b); b += 1; r2 = SHARED(b); }
 vec3 put(vec4 r0, vec4 r1, vec4 r2, vec3 p) { vec4 q = vec4(p, 1.0); return vec3(dot(r0, q), dot(r1, q), dot(r2, q)); }
 vec3 lead(vec4 r0, vec4 r1, vec4 r2, vec3 d) { return vec3(dot(r0.xyz, d), dot(r1.xyz, d), dot(r2.xyz, d)); }
 // Her lower jaw turns about its hinge. share: 0 above her lips, 1 on her chin.
 uniform vec4 uJaw; uniform vec3 uJawAxis; uniform vec4 uEyes[2]; uniform mat3 uHead; uniform vec2 uUp; uniform vec2 uShut; attribute vec4 aFace; attribute vec4 aLid;
-vec3 unfold(vec2 e) { vec3 v = vec3(e, 1.0 - abs(e.x) - abs(e.y)); if (v.z < 0.0) v.xy = (1.0 - abs(v.yx)) * vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0); return normalize(v); }
+${UNFOLD}
 vec3 swung(vec3 p, float a) { float c = cos(a), s = sin(a); return p * c + cross(uJawAxis, p) * s + uJawAxis * dot(uJawAxis, p) * (1.0 - c); }
 // How much light gets behind a foreleg that is off the ground (uUp: how far each is): pale fur all round throws it from one side to the other.
 float behind() { return aFace.y > 0.0 ? 0.0 : 0.72 * aLid.y * max(uUp.x * smoothstep(0.42, 0.55, aLid.z), uUp.y * smoothstep(0.58, 0.45, aLid.z)); }
@@ -47,7 +49,7 @@ uniform sampler2D uShade; uniform mat4 uShadeFrom; uniform float uShadeDeep; uni
 // How much of the first lamp gets here past her own body.
 float open(vec3 at, vec3 n, float slack) {
   vec4 p = uShadeFrom * vec4(at + n * slack, 1.0); vec3 q = p.xyz / p.w * 0.5 + 0.5; if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) return 1.0; float s = 0.0;
-  for (int i = 0; i < 8; i++) { float a = float(i) * 2.399963, r = sqrt((float(i) + 0.5) / 8.0) * 0.011; float d = texture2D(uShade, q.xy + r * vec2(cos(a), sin(a))).r; s += smoothstep(-uShadeDeep, 0.0, d - q.z); } return 1.0 - (1.0 - s / 8.0) * uShadeLoud;
+  for (int i = 0; i < 8; i++) { float a = float(i) * 2.399963, r = sqrt((float(i) + 0.5) / 8.0) * 0.011; float d = textureLod(uShade, q.xy + r * vec2(cos(a), sin(a)), 0.0).r; s += smoothstep(-uShadeDeep, 0.0, d - q.z); } return 1.0 - (1.0 - s / 8.0) * uShadeLoud;
 }
 `;
 
@@ -71,58 +73,127 @@ uniform vec4 uGlass;
 #endif
 `;
 
-const HAIR_VERTEX = /* glsl */`${GLASS}
-attribute vec4 aRootFrom; attribute vec4 aRootTo; attribute vec4 aWayFrom; attribute vec4 aWayTo; attribute vec4 aLook; attribute vec4 aMore;
-uniform vec3 uLowFrom; uniform vec3 uLowTo; uniform vec2 uSpan; uniform float uHighAtOne; uniform float uWide; uniform float uTime; uniform float uCatSize;
-varying vec4 vCol; varying vec3 vWay; varying vec3 vOut; varying vec3 vAt; varying vec4 vHow;
-${MOVE}${LIGHT}${SHADE}
+// What a place on a hair looks like. c: its colour; way: which way the hair goes there; out: which way the skin under it faces; how: how far out on the hair, how much light gets in between the hairs there, how much of the first lamp, and how thin the skin is
+// (an ear) or, below 0, that it is a painted line and no hair; eye: from where one looks.
+const FUR = /* glsl */`
+vec3 onHair(vec3 c, vec3 way, vec3 out_, vec3 at, vec4 how, vec3 eye) {
+  vec3 T = normalize(way), N = normalize(out_), V = normalize(eye - at); if (how.w < -0.5) return c * (air(N) + 0.13 * uKeyTint[0]);          // the line of her mouth and of her closed lids: dark skin, no fur that could catch a light
+  float deep = mix(0.60, 1.0, smoothstep(0.0, 0.80, how.x)) * mix(0.38, 1.0, how.y), tv = dot(T, V), sv = sqrt(max(1.0 - tv * tv, 0.0)), facing = clamp(dot(N, V), 0.0, 1.0); vec3 sum = c * air(normalize(N + 0.25 * V)) * deep;
+  for (int i = 0; i < 2; i++) {
+    vec3 L = uKeyWay[i]; float past = i == 0 ? how.z : 1.0, tl = dot(T, L), sl = sqrt(max(1.0 - tl * tl, 0.0)), n = dot(N, L), wrap = clamp(n * 0.62 + 0.38, 0.0, 1.0); wrap *= wrap * 0.4 + 0.6; vec3 soft = mix(vec3(1.0, 0.70, 0.52), vec3(1.0), smoothstep(0.05, 0.62, wrap)); float along = sl * sv - tl * tv;
+    float gloss = 0.070 * pow(max(along, 0.0), 70.0), sheen = 0.105 * pow(max(along, 0.0), 14.0), through = 0.55 * pow(clamp(-dot(V, L), 0.0, 1.0), 3.0) * pow(1.0 - facing, 2.0) * smoothstep(0.2, 1.0, how.x);
+    sum += uKeyTint[i] * mix(0.26, 1.0, past) * deep * (c * soft * wrap * mix(1.0, sl, 0.35) + (vec3(0.8) * gloss + sqrt(c) * sheen) * clamp(n * 0.8 + 0.35, 0.0, 1.0)) + uKeyTint[i] * through * (c * 0.8 + 0.06) * mix(0.35, 1.0, past);
+    // Light behind an ear shines through it; and all round her outline the fur catches what comes from behind, like velvet.
+    sum += uKeyTint[i] * (how.w * vec3(0.46, 0.18, 0.12) * clamp(-n * 0.9 + 0.1, 0.0, 1.0) * 0.55 + (c * 0.7 + 0.05) * pow(1.0 - facing, 3.5) * clamp(0.65 - 0.65 * dot(V, L) + 0.2 * n, 0.0, 1.0) * mix(0.4, 1.0, past) * 0.50 * smoothstep(0.1, 0.6, how.x) * smoothstep(0.25, 0.95, how.y));
+  }
+  return sum + outline(N, facing) * (c * 0.7 + 0.10) * smoothstep(0.1, 0.6, how.x) * smoothstep(0.25, 0.95, how.y);
+}`;
+// From light to what the screen shows, as three.js does it at the end of a shader that draws on the screen. For one that draws into a picture it leaves half of that out.
+const SHOWN = `${THREE.ShaderChunk.tonemapping_pars_fragment.replace("uniform float toneMappingExposure;", "const float toneMappingExposure = 1.0;")}
+vec3 shown(vec3 c) { return sRGBTransferOETF(vec4(AgXToneMapping(c), 1.0)).rgb; }`;
+
+// Every strand is worked out once a frame, as two dots in a picture full of whole numbers: in the left half where it grows and how it bends, in the right half how wide it is and what it looks like in the light at four places from its root to its tip. The eight
+// corners it is drawn with only look that up. Each corner used to work out all of it again and every dot of it the light, and that was two thirds of what a whole picture of the page cost the graphics card (measured 2026-12-28).
+// One picture and not several at once: for several, the graphics driver under Chrome and Edge on Windows builds the whole shader a second time on the first frame, and everything stands still for 0.4 s (measured 2026-12-28).
+// The mirror shows her from another side, so there the light is worked out for every dot, from a picture of its own that only a strand's colours and the way its skin faces are written into (MIRROR).
+// A strand is a curve from its root over a point to its tip. kind: 0 a hair, 1 a whisker, 2 a piece of the line of her mouth or of her closed lids.
+const COMB_VERTEX = "void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }";
+// How far her hairs grow from the point she stands on at the most, in metres, and how many times as wide as usual one is at the most.
+const NUMBERS = "const float SPREAD = 2.0, WIDEST = 4.0;";
+const COMB_FRAGMENT = /* glsl */`
+precision highp usampler2D; precision highp isampler2D;
+layout(location = 0) out highp uvec4 strand_;
+uniform usampler2D uRootFrom; uniform usampler2D uRootTo; uniform isampler2D uWayFrom; uniform isampler2D uWayTo; uniform sampler2D uHairBones; uniform sampler2D uHairShare; uniform sampler2D uLook; uniform sampler2D uMore; uniform sampler2D uFace; uniform sampler2D uLid;
+uniform vec3 uLowFrom; uniform vec3 uLowTo; uniform vec2 uSpan; uniform float uTime; uniform float uCatSize; uniform vec3 uEye; uniform mat4 uPlace; ${NUMBERS}
+${MOVE.replace(/attribute vec4 (\w+);/g, "vec4 $1;")}${LIGHT}${SHADE}${FUR}
+${SHOWN}
 vec3 chance(int n) { uvec3 v = uvec3(uint(n)) * uvec3(1597334677u, 3812015801u, 2798796415u); v = (v.x ^ v.y ^ v.z) * uvec3(1597334677u, 3812015801u, 2798796415u); return vec3(v) / 4294967295.0; }
+uint bytes(vec4 v) { uvec4 b = uvec4(clamp(v, 0.0, 1.0) * 255.0 + 0.5); return b.x | b.y << 8 | b.z << 16 | b.w << 24; }
+uint low(uint pair) { return pair & 65535u; }
+vec2 folded(vec3 v) { v /= abs(v.x) + abs(v.y) + abs(v.z); return v.z >= 0.0 ? v.xy : (1.0 - abs(v.yx)) * vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0); }
 void main() {
-  vec3 dice = chance(gl_InstanceID + 11), dice2 = chance(gl_InstanceID + 700001); vec4 r0, r1, r2; gather(false, r0, r1, r2);
+  // Two strands to a hair, side by side.
+  ivec2 here = ivec2(gl_FragCoord.xy); bool second = here.x >= ${ROW}; if (second) here.x -= ${ROW}; ivec2 hair = ivec2(here.x / ${TWINS}, here.y); int strand = here.y * ${ROW} + here.x; aBones = texelFetch(uHairBones, hair, 0); aShare = texelFetch(uHairShare, hair, 0); aFace = texelFetch(uFace, hair, 0); aLid = texelFetch(uLid, hair, 0);
+  vec4 aLook = texelFetch(uLook, hair, 0), aMore = texelFetch(uMore, hair, 0), aRootFrom = vec4(texelFetch(uRootFrom, hair, 0)) / 65535.0, aWayFrom = max(vec4(texelFetch(uWayFrom, hair, 0)) / 127.0, -1.0);
+  vec3 dice = chance(strand + 11), dice2 = chance(strand + 700001); vec4 r0, r1, r2; gather(false, r0, r1, r2);
   vec3 root = put(r0, r1, r2, aRootFrom.xyz * uSpan.x + uLowFrom), n = lead(r0, r1, r2, unfold(aWayFrom.xy)), g = lead(r0, r1, r2, unfold(aWayFrom.zw)); float shade = aRootFrom.w;
-  if (uMix > 0.001) { gather(true, r0, r1, r2); root = mix(root, put(r0, r1, r2, aRootTo.xyz * uSpan.y + uLowTo), uMix); n = mix(normalize(n), normalize(lead(r0, r1, r2, unfold(aWayTo.xy))), uMix); g = mix(normalize(g), normalize(lead(r0, r1, r2, unfold(aWayTo.zw))), uMix); shade = mix(shade, aRootTo.w, uMix); }
+  if (uMix > 0.001) { vec4 aRootTo = vec4(texelFetch(uRootTo, hair, 0)) / 65535.0, aWayTo = max(vec4(texelFetch(uWayTo, hair, 0)) / 127.0, -1.0); gather(true, r0, r1, r2); root = mix(root, put(r0, r1, r2, aRootTo.xyz * uSpan.y + uLowTo), uMix); n = mix(normalize(n), normalize(lead(r0, r1, r2, unfold(aWayTo.xy))), uMix); g = mix(normalize(g), normalize(lead(r0, r1, r2, unfold(aWayTo.zw))), uMix); shade = mix(shade, aRootTo.w, uMix); }
   vec3 laid = n; float jaw = aFace.x, over = face(root, n); if (aMore.z > 0.9) n = laid; else g -= n * dot(g, n) * step(0.001, over); if (uJaw.w != 0.0 && jaw > 0.0) g = swung(g, uJaw.w * jaw);
-  mat3 turn = mat3(modelMatrix) / uCatSize; root = (modelMatrix * vec4(root, 1.0)).xyz; n = normalize(turn * n); g = normalize(turn * g);
+  mat3 turn = mat3(uPlace) / uCatSize; root = (uPlace * vec4(root, 1.0)).xyz; n = normalize(turn * n); g = normalize(turn * g);
   if (aMore.z < 0.9) { vec3 across = cross(n, g); root += (across * (dice2.x - 0.5) + g * (dice.z - 0.5)) * uCatSize * 0.0125; }
   shade = max(max(shade, behind()), mix(0.92 * aFace.y, lit, closed));          // the shade was worked out with her eyes open, when her lids lie in the dark
-  float t = position.y, s = 1.0 - t, reach = aLook.z * ${(LONGEST * UNIT).toFixed(4)} * uCatSize, wide = uWide * uCatSize; bool whisker = aMore.z > 0.9; vec3 at, way;
-  if (whisker) {   // stiff, long, a little bent down by its own weight
-    reach *= 2.3; float free = 1.0 - aLook.x; vec3 bend = (vec3(0.0, -0.20, 0.0) - g * 0.34) * free; float sway = 0.012 * sin(uTime * 1.3 + dice.x * 6.3) * free; root += g * (1.0 - free) * uCatSize * 0.004; at = root + reach * (n * t + (bend + sway) * t * t); way = normalize(n + 2.0 * (bend + sway) * t); wide *= mix(1.55 * (1.0 - 0.78 * t), (1.9 + 1.2 * aFace.y) * (1.0 - 0.62 * aLook.w * aLook.w), aLook.x);
+  float long_ = aLook.z * ${(LONGEST * UNIT).toFixed(4)}, reach = long_ * uCatSize, wide = uCatSize, kind = 0.0; vec3 bow, tip;
+  if (aMore.z > 0.9) {   // stiff, long, a little bent down by its own weight
+    kind = aLook.x > 0.5 ? 2.0 : 1.0; reach *= 2.3; float free = 1.0 - aLook.x; vec3 bend = (vec3(0.0, -0.20, 0.0) - g * 0.34) * free; float sway = 0.012 * sin(uTime * 1.3 + dice.x * 6.3) * free; root += g * (1.0 - free) * uCatSize * 0.004; bow = reach * n * 0.5; tip = reach * (n + bend + sway);
+    wide *= mix(1.55, (1.9 + 1.2 * aFace.y) * (1.0 - 0.62 * aLook.w * aLook.w), aLook.x);
   } else {
     // Combed along the skin, neighbours leaning the same way, no two alike.
     vec3 b = cross(n, g); float a = (aMore.x * 2.0 - 1.0) * 0.62 + (dice.x - 0.5) * 0.44; g = g * cos(a) + b * sin(a); reach *= 0.66 + 0.62 * dice.y; float up = aLook.w * (0.75 + 0.7 * dice.z) + (aMore.y * 2.0 - 1.0) * 0.12;
-    vec3 first = normalize(g + n * (0.42 + up * 1.15)), last = normalize(g + n * (up * 0.42 - 0.06) + vec3(0.0, -0.10, 0.0) + (dice2 - 0.5) * 0.26); vec3 p1 = root + first * reach * 0.40, p2 = p1 + last * reach * 0.64;
-    at = root * s * s + p1 * 2.0 * s * t + p2 * t * t; way = normalize((p1 - root) * s + (p2 - p1) * t); wide *= (0.72 + 0.56 * dice2.x) * (1.0 - 0.88 * pow(t, 1.7)) * mix(0.62, 1.0, smoothstep(0.02, 0.09, aLook.z * ${(LONGEST * UNIT).toFixed(4)}));
+    bow = normalize(g + n * (0.42 + up * 1.15)) * reach * 0.40; tip = bow + normalize(g + n * (up * 0.42 - 0.06) + vec3(0.0, -0.10, 0.0) + (dice2 - 0.5) * 0.26) * reach * 0.64; wide *= (0.72 + 0.56 * dice2.x) * mix(0.62, 1.0, smoothstep(0.02, 0.09, long_));
   }
   if (aFace.y <= 0.0 && aLid.x > 0.5) wide *= 1.0 - smoothstep(0.02, 0.10, -uJaw.w);          // nothing grows inside her mouth
   wide *= 1.0 - aFace.y * (1.0 - smoothstep(0.35, 0.95, over));                          // nor on a lid that is still under the eye
-  vec4 seen = viewMatrix * vec4(at, 1.0); vec3 w = (viewMatrix * vec4(way, 0.0)).xyz; vec2 side = normalize(vec2(-w.y, w.x) + 1e-5); float px = uHighAtOne / max(-seen.z, 0.05), full = wide * px, drawn = max(full, 1.1);
-  seen.xy += side * position.x * drawn * 0.5 / px; gl_Position = projectionMatrix * seen; ${IN_GLASS}
   // Black hairs, silver hairs, white ones, and among the silver always a few that are neither: that is what makes grey fur look like fur.
-  float dark = aLook.x, white = aLook.y; if (!whisker) { dark = max(dark * (1.0 - 0.80 * closed), 0.96 * over * smoothstep(0.55, 0.95, aLid.w)); white = mix(white, max(white, 0.60), closed); } float mixed = (1.0 - abs(2.0 * dark - 1.0)) * 0.42 + 0.08 * (1.0 - white); dark = clamp(dark + (dice2.y - 0.5) * mixed, 0.0, 1.0); dark = mix(dark, 0.0, step(0.97, dice2.z) * 0.5);
-  vec3 pale = mix(SILVER, SNOW, white), tip = mix(pale * (0.90 + 0.20 * dice2.z), BLACK, smoothstep(0.02, 0.92, dark)), foot = mix(pale * 1.05, mix(SILVER * 0.55, BLACK, 0.45), dark); vec3 c = mix(foot, tip, smoothstep(0.05, 0.55, t)); c = mix(c, SKIN * 0.9, aMore.w * 0.45); if (whisker) c = mix(vec3(0.92, 0.90, 0.87), mix(vec3(0.105, 0.058, 0.052), vec3(0.036, 0.025, 0.023), aFace.y), aLook.x);
-  vCol = vec4(c, clamp(full / drawn, 0.0, 1.0) * (whisker ? mix(1.0 - 0.55 * t, 0.70 + 0.25 * aFace.y, aLook.x) : mix(1.0, 0.72, t))); vWay = way; vOut = n; vAt = at; vHow = vec4(whisker && aLook.x > 0.5 ? 1.0 : t, whisker ? 1.0 : shade, max(open(root, n, reach * 0.35), 0.75 * behind()), whisker ? (aLook.x > 0.5 ? -1.0 : 0.0) : aMore.z * 2.0);
+  float dark = aLook.x, white = aLook.y; if (kind < 0.5) { dark = max(dark * (1.0 - 0.80 * closed), 0.96 * over * smoothstep(0.55, 0.95, aLid.w)); white = mix(white, max(white, 0.60), closed); } float mixed = (1.0 - abs(2.0 * dark - 1.0)) * 0.42 + 0.08 * (1.0 - white); dark = clamp(dark + (dice2.y - 0.5) * mixed, 0.0, 1.0); dark = mix(dark, 0.0, step(0.97, dice2.z) * 0.5);
+  vec3 pale = mix(SILVER, SNOW, white), end = mix(pale * (0.90 + 0.20 * dice2.z), BLACK, smoothstep(0.02, 0.92, dark)), foot = mix(pale * 1.05, mix(SILVER * 0.55, BLACK, 0.45), dark), pink = SKIN * 0.9; end = mix(end, pink, aMore.w * 0.45); foot = mix(foot, pink, aMore.w * 0.45);
+  if (kind > 0.5) end = foot = mix(vec3(0.92, 0.90, 0.87), mix(vec3(0.105, 0.058, 0.052), vec3(0.036, 0.025, 0.023), aFace.y), aLook.x);
+  float thin = aMore.z * 2.0; if (kind > 0.5) { shade = 1.0; thin = kind > 1.5 ? -1.0 : 0.0; }
+#ifdef MIRROR
+  strand_ = uvec4(bytes(vec4(sqrt(foot), shade)), bytes(vec4(sqrt(end), 0.0)), packSnorm2x16(folded(n)), bytes(vec4(aMore.z)));          // colours as roots, because eight bits are too coarse for the dark ones
+#else
+  // Her roots lie within SPREAD of the point she stands on, so 16 bits are enough for each of the three numbers.
+  if (!second) { vec3 at = (root - uPlace[3].xyz) / SPREAD; strand_ = uvec4(packSnorm2x16(at.xy), low(packSnorm2x16(at.zz)) | packHalf2x16(bow.xx) << 16, packHalf2x16(bow.yz), packHalf2x16(tip.xy)); return; }
+  float lamp = max(open(root, n, reach * 0.35), 0.75 * behind()); uint seen[4];
+  for (int i = 0; i < (second ? 4 : 0); i++) { float t = float(i) / 3.0; seen[i] = bytes(vec4(shown(onHair(mix(foot, end, smoothstep(0.05, 0.55, t)), (1.0 - 2.0 * t) * bow + t * tip, n, root + 2.0 * t * (1.0 - t) * bow + t * t * tip, vec4(kind > 1.5 ? 1.0 : t, shade, lamp, thin), uEye)), 0.0)); }
+  strand_ = uvec4(low(packHalf2x16(tip.zz)) | uint(clamp(sqrt(wide / uCatSize / WIDEST), 0.0, 1.0) * 255.0 + 0.5) << 16 | uint(kind < 1.5 ? kind : 2.0 + aFace.y * 253.0) << 24, seen[0] | seen[1] << 24, seen[1] >> 8 | seen[2] << 16, seen[2] >> 16 | seen[3] << 8);
+#endif
+}`;
+
+const HAIR_VERTEX = /* glsl */`${GLASS}
+uniform highp usampler2D uComb; uniform mat4 uPlace; uniform float uCatSize; uniform float uHighAtOne; uniform float uWide; ${NUMBERS}
+varying vec4 vCol;
+vec4 shares(uint b) { return vec4(b & 255u, (b >> 8) & 255u, (b >> 16) & 255u, b >> 24) / 255.0; }
+#ifdef MIRROR
+uniform highp usampler2D uCombTurned; varying vec3 vWay; varying vec3 vOut; varying vec3 vAt; varying vec4 vHow;
+${UNFOLD}
+#else
+uniform float uGone;
+__SKY__
+#endif
+void main() {
+  ivec2 strand = ivec2(gl_InstanceID % ${ROW}, gl_InstanceID / ${ROW}); uvec4 a = texelFetch(uComb, strand, 0), b = texelFetch(uComb, strand + ivec2(${ROW}, 0), 0);
+  vec3 root = uPlace[3].xyz + SPREAD * vec3(unpackSnorm2x16(a.x), unpackSnorm2x16(a.y).x), bow = vec3(unpackHalf2x16(a.y >> 16).x, unpackHalf2x16(a.z)), tip = vec3(unpackHalf2x16(a.w), unpackHalf2x16(b.x).x); float kind = float(b.x >> 24), t = position.y, broad = float((b.x >> 16) & 255u) / 255.0;
+  // How much of what is behind it a hair lets through, from its root to its tip.
+  float wide = uWide * uCatSize * WIDEST * broad * broad * (kind < 0.5 ? 1.0 - 0.88 * pow(t, 1.7) : kind < 1.5 ? 1.0 - 0.78 * t : 1.0), there = kind < 0.5 ? mix(1.0, 0.72, t) : kind < 1.5 ? mix(1.0, 0.45, t) : 0.70 + 0.25 * (kind - 2.0) / 253.0;
+#ifdef MIRROR
+  root.z = 2.0 * uGlass.z - root.z; bow.z = -bow.z; tip.z = -tip.z;
+#endif
+  vec3 at = root + 2.0 * t * (1.0 - t) * bow + t * t * tip, way = (1.0 - 2.0 * t) * bow + t * tip;
+  vec4 seen = viewMatrix * vec4(at, 1.0); vec3 w = (viewMatrix * vec4(way, 0.0)).xyz; vec2 side = normalize(vec2(-w.y, w.x) + 1e-7); float px = uHighAtOne / max(-seen.z, 0.05), full = wide * px, drawn = max(full, 1.1), much = clamp(full / drawn, 0.0, 1.0) * there;
+  seen.xy += side * position.x * drawn * 0.5 / px; gl_Position = projectionMatrix * seen; ${IN_GLASS}
+#ifdef MIRROR
+  uvec4 c = texelFetch(uCombTurned, strand, 0); vec4 foot = shares(c.x), end = shares(c.y); vOut = unfold(unpackSnorm2x16(c.z)); vOut.z = -vOut.z; vWay = way; vAt = at; vCol = vec4(mix(foot.rgb * foot.rgb, end.rgb * end.rgb, smoothstep(0.05, 0.55, t)), much); vHow = vec4(kind > 1.5 ? 1.0 : t, foot.a, 1.0, kind < 0.5 ? shares(c.w).x * 2.0 : kind > 1.5 ? -1.0 : 0.0);
+#else
+  int place = int(t * 3.0 + 0.5); vCol = vec4(shares(place == 0 ? b.y : place == 1 ? b.y >> 24 | b.z << 8 : place == 2 ? b.z >> 16 | b.w << 16 : b.w >> 8).rgb, much); if (uGone > 0.0) vCol.rgb = mix(vCol.rgb, skyAt((gl_Position.xy / gl_Position.w * 0.5 + 0.5) * uWindow), uGone);
+#endif
 }`;
 const HAIR_FRAGMENT = /* glsl */`${GLASS}
-uniform float uGone; varying vec4 vCol; varying vec3 vWay; varying vec3 vOut; varying vec3 vAt; varying vec4 vHow;
-${LIGHT}
+varying vec4 vCol;
+#ifdef MIRROR
+uniform float uGone; varying vec3 vWay; varying vec3 vOut; varying vec3 vAt; varying vec4 vHow;
+${LIGHT}${FUR}
 __SKY__
 void main() { ${THROUGH_GLASS}
-  vec3 T = normalize(vWay), N = normalize(vOut), V = normalize(cameraPosition - vAt), c = vCol.rgb; float deep = mix(0.60, 1.0, smoothstep(0.0, 0.80, vHow.x)) * mix(0.38, 1.0, vHow.y), tv = dot(T, V), sv = sqrt(max(1.0 - tv * tv, 0.0)), facing = clamp(dot(N, V), 0.0, 1.0); vec3 sum = c * air(normalize(N + 0.25 * V)) * deep; bool ink = vHow.w < -0.5; if (ink) sum = c * (air(N) + 0.13 * uKeyTint[0]);       // the line of her mouth and of her closed lids: dark skin, no fur that could catch a light
-  for (int i = 0; i < 2 && !ink; i++) {
-    vec3 L = uKeyWay[i]; float past = i == 0 ? vHow.z : 1.0, tl = dot(T, L), sl = sqrt(max(1.0 - tl * tl, 0.0)), n = dot(N, L), wrap = clamp(n * 0.62 + 0.38, 0.0, 1.0); wrap *= wrap * 0.4 + 0.6; vec3 soft = mix(vec3(1.0, 0.70, 0.52), vec3(1.0), smoothstep(0.05, 0.62, wrap)); float along = sl * sv - tl * tv;
-    float gloss = 0.070 * pow(max(along, 0.0), 70.0), sheen = 0.105 * pow(max(along, 0.0), 14.0), through = 0.55 * pow(clamp(-dot(V, L), 0.0, 1.0), 3.0) * pow(1.0 - facing, 2.0) * smoothstep(0.2, 1.0, vHow.x);
-    sum += uKeyTint[i] * mix(0.26, 1.0, past) * deep * (c * soft * wrap * mix(1.0, sl, 0.35) + (vec3(0.8) * gloss + sqrt(c) * sheen) * clamp(n * 0.8 + 0.35, 0.0, 1.0)) + uKeyTint[i] * through * (c * 0.8 + 0.06) * mix(0.35, 1.0, past);
-    // Light behind an ear shines through it; and all round her outline the fur catches what comes from behind, like velvet.
-    sum += uKeyTint[i] * (vHow.w * vec3(0.46, 0.18, 0.12) * clamp(-n * 0.9 + 0.1, 0.0, 1.0) * 0.55 + (c * 0.7 + 0.05) * pow(1.0 - facing, 3.5) * clamp(0.65 - 0.65 * dot(V, L) + 0.2 * n, 0.0, 1.0) * mix(0.4, 1.0, past) * 0.50 * smoothstep(0.1, 0.6, vHow.x) * smoothstep(0.25, 0.95, vHow.y));
-  }
-  if (!ink) sum += outline(N, facing) * (c * 0.7 + 0.10) * smoothstep(0.1, 0.6, vHow.x) * smoothstep(0.25, 0.95, vHow.y);
+  vec3 sum = onHair(vCol.rgb, vWay, vOut, vAt, vHow, cameraPosition);
   ${GLASS_TINT}
   gl_FragColor = vec4(sum, vCol.a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   gl_FragColor.rgb = mix(gl_FragColor.rgb, skyAt(gl_FragCoord.xy), uGone);
-}`;
+}
+#else
+void main() { gl_FragColor = vCol; }
+#endif`;
 
 const SKIN_VERTEX = /* glsl */`${GLASS}
 attribute vec3 aOutFrom; attribute vec3 aTo; attribute vec3 aOutTo; attribute vec2 aShades; attribute vec4 aFur; attribute vec3 aKind; attribute vec3 aPlain; uniform float uCatSize;
@@ -201,21 +272,25 @@ void main() { ${THROUGH_GLASS}
 
 const CAST_VERTEX = /* glsl */`uniform mat4 uShadeFrom; attribute vec3 aOutFrom; attribute vec3 aTo; ${MOVE} void main() { vec4 r0, r1, r2; gather(false, r0, r1, r2); vec3 at = put(r0, r1, r2, position); if (uMix > 0.001) { gather(true, r0, r1, r2); at = mix(at, put(r0, r1, r2, aTo), uMix); } gl_Position = uShadeFrom * modelMatrix * vec4(at, 1.0); }`;
 
-// grown: what growCoat (grow.js) worked out from the same table.
-export function buildCoat(table, grown, sky) {
-  const { skins, plain, boneOf, shareOf, fur, kind, skinFace, skinLid, roots, ways, hairBone, hairShare, look, more, faces, lidded, extras } = grown, bones = new Skeleton(table), n = table.corners, head = bones.at.head, BONES = bones.count, v3 = () => new THREE.Vector3();
-  const common = { uFrom: { value: Array.from({ length: BONES * 3 }, () => new THREE.Vector4()) }, uTo: { value: Array.from({ length: BONES * 3 }, () => new THREE.Vector4()) }, uMix: { value: 0 }, uCatSize: { value: 1 }, uGone: { value: 0 }, uTime: { value: 0 }, uJaw: { value: new THREE.Vector4() }, uJawAxis: { value: v3().set(0, 0, 1) }, uEyes: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uHead: { value: new THREE.Matrix3() }, uUp: { value: new THREE.Vector2() }, uShut: { value: new THREE.Vector2() }, uKeyWay: { value: [v3().set(-0.4, 0.8, 0.45).normalize(), v3().set(0.6, 0.4, -0.7).normalize()] }, uKeyTint: { value: [new THREE.Color(1, 1, 1), new THREE.Color(0, 0, 0)] }, uAir: { value: [v3().setScalar(0.4), v3(), v3().setScalar(0.1), v3()] }, uEdge: { value: new THREE.Color(0, 0, 0) }, uShade: { value: BLANK }, uShadeFrom: { value: new THREE.Matrix4() }, uShadeDeep: { value: 0.012 }, uShadeLoud: { value: 1 }, ...sky.uniforms };
+// Her bones, her shaders and everything that moves them. Her shape and her hairs come later, with fill(): they take a while to grow, and meanwhile the shaders can be got ready.
+export function buildCoat(table, sky) {
+  const bones = new Skeleton(table), n = table.corners, head = bones.at.head, BONES = bones.count, v3 = () => new THREE.Vector3(); let poseShape = [], poseHair = [], poseShade = [], extras = 0, most = 1; const moved = new THREE.DataTexture(new Float32Array(BONES * 3 * 4 * 2), BONES * 3, 2, THREE.RGBAFormat, THREE.FloatType), [sinceFrom, sinceTo] = [0, 1].map((line) => moved.image.data.subarray(line * BONES * 12, (line + 1) * BONES * 12)); moved.needsUpdate = true;
+  const common = { uBones: { value: moved }, uMix: { value: 0 }, uCatSize: { value: 1 }, uGone: { value: 0 }, uTime: { value: 0 }, uJaw: { value: new THREE.Vector4() }, uJawAxis: { value: v3().set(0, 0, 1) }, uEyes: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uHead: { value: new THREE.Matrix3() }, uUp: { value: new THREE.Vector2() }, uShut: { value: new THREE.Vector2() }, uKeyWay: { value: [v3().set(-0.4, 0.8, 0.45).normalize(), v3().set(0.6, 0.4, -0.7).normalize()] }, uKeyTint: { value: [new THREE.Color(1, 1, 1), new THREE.Color(0, 0, 0)] }, uAir: { value: [v3().setScalar(0.4), v3(), v3().setScalar(0.1), v3()] }, uEdge: { value: new THREE.Color(0, 0, 0) }, uShade: { value: BLANK }, uShadeFrom: { value: new THREE.Matrix4() }, uShadeDeep: { value: 0.012 }, uShadeLoud: { value: 1 }, ...sky.uniforms };
   const say = (text) => text.replace("__SKY__", sky.code), group = new THREE.Group();
-  const skinShape = new THREE.BufferGeometry(); skinShape.setIndex(new THREE.BufferAttribute(grown.ids, 1)); const poseShape = skins.map(({ at, out }) => ({ at: new THREE.BufferAttribute(at, 3), out: new THREE.BufferAttribute(out, 3) })); skinShape.boundingSphere = new THREE.Sphere(v3(), Infinity);
-  skinShape.setAttribute("aBones", new THREE.BufferAttribute(boneOf, 4, true)); skinShape.setAttribute("aShare", new THREE.BufferAttribute(shareOf, 4, true)); const quad = (list, size) => { const b = new THREE.InterleavedBuffer(list, 4); return new THREE.InterleavedBufferAttribute(b, size, 0, true); }; skinShape.setAttribute("aFur", quad(fur, 4)); skinShape.setAttribute("aFace", new THREE.BufferAttribute(skinFace, 4, true)); skinShape.setAttribute("aLid", new THREE.BufferAttribute(skinLid, 4, true)); skinShape.setAttribute("aKind", quad(kind, 3)); skinShape.setAttribute("aPlain", new THREE.BufferAttribute(plain, 3)); const shades = new THREE.BufferAttribute(new Uint8Array(n * 4), 4, true); skinShape.setAttribute("aShades", shades);
+  const skinShape = new THREE.BufferGeometry(), shades = new THREE.BufferAttribute(new Uint8Array(n * 4), 4, true); skinShape.boundingSphere = new THREE.Sphere(v3(), Infinity);
   const skin = new THREE.Mesh(skinShape, new THREE.ShaderMaterial({ vertexShader: SKIN_VERTEX, fragmentShader: say(SKIN_FRAGMENT), uniforms: common, defines: { BONES } })); skin.frustumCulled = false; group.add(skin);
 
   const strip = new THREE.InstancedBufferGeometry(), edge = [], ids = []; for (let i = 0; i <= SEGMENTS; i += 1) { edge.push(-1, i / SEGMENTS, 0, 1, i / SEGMENTS, 0); if (i < SEGMENTS) { const a = i * 2; ids.push(a, a + 1, a + 3, a, a + 3, a + 2); } } strip.setAttribute("position", new THREE.BufferAttribute(new Float32Array(edge), 3)); strip.setIndex(ids); strip.boundingSphere = new THREE.Sphere(v3(), Infinity);
   // Her whiskers and her mouth come first in the list and are drawn once more at the end, or the hairs of her cheeks would be painted over them.
-  const over = new THREE.InstancedBufferGeometry(); over.setAttribute("position", strip.attributes.position); over.setIndex(ids); over.boundingSphere = strip.boundingSphere; over.instanceCount = extras * TWINS; const few = new THREE.InstancedBufferGeometry(); few.setAttribute("position", strip.attributes.position); few.setIndex(ids); few.boundingSphere = strip.boundingSphere; const both = (name, list) => { for (const shape of [strip, over, few]) shape.setAttribute(name, list); };
-  const each_ = (list, whole) => new THREE.InstancedBufferAttribute(list, 4, whole, TWINS), put = (name, list, whole) => both(name, each_(list, whole)); put("aBones", hairBone, true); put("aShare", hairShare, true); put("aLook", look, true); put("aMore", more, true); put("aFace", faces, true); put("aLid", lidded, true); const poseHair = POSES.map((_, p) => ({ root: each_(roots[p], true), way: each_(ways[p], true) }));
-  const hairUniforms = { ...common, uLowFrom: { value: v3() }, uLowTo: { value: v3() }, uSpan: { value: new THREE.Vector2(1, 1) }, uHighAtOne: { value: 1000 }, uWide: { value: WIDE } };
-  const hairs = new THREE.Mesh(strip, new THREE.ShaderMaterial({ vertexShader: HAIR_VERTEX, fragmentShader: say(HAIR_FRAGMENT), uniforms: hairUniforms, defines: { BONES }, side: THREE.DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true })); hairs.frustumCulled = false; const whiskersOver = new THREE.Mesh(over, hairs.material); whiskersOver.frustumCulled = false; whiskersOver.renderOrder = 1; group.add(hairs, whiskersOver);
+  const like = () => { const shape = new THREE.InstancedBufferGeometry(); shape.setAttribute("position", strip.attributes.position); shape.setIndex(ids); shape.boundingSphere = strip.boundingSphere; return shape; }, over = like(), few = like();
+  const hairUniforms = { ...common, uPlace: { value: new THREE.Matrix4() }, uComb: { value: null }, uHighAtOne: { value: 1000 }, uWide: { value: WIDE } };
+  const hairs = new THREE.Mesh(strip, new THREE.ShaderMaterial({ vertexShader: say(HAIR_VERTEX), fragmentShader: say(HAIR_FRAGMENT), uniforms: hairUniforms, side: THREE.DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true })); hairs.frustumCulled = false; const whiskersOver = new THREE.Mesh(over, hairs.material); whiskersOver.frustumCulled = false; whiskersOver.renderOrder = 1; group.add(hairs, whiskersOver);
+  // The comb: one triangle over the whole picture. aside: the one for the mirror, which is only drawn while she is seen in there.
+  const combUniforms = { ...common, ...Object.fromEntries(["uRootFrom", "uRootTo", "uWayFrom", "uWayTo", "uHairBones", "uHairShare", "uLook", "uMore", "uFace", "uLid"].map((name) => [name, { value: null }])), uLowFrom: { value: v3() }, uLowTo: { value: v3() }, uSpan: { value: new THREE.Vector2(1, 1) }, uEye: { value: v3() }, uPlace: hairUniforms.uPlace };
+  const whole = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)), anywhere = new THREE.Camera(), comber = (wide, defines) => {
+    const mesh = new THREE.Mesh(whole, new THREE.ShaderMaterial({ vertexShader: COMB_VERTEX, fragmentShader: COMB_FRAGMENT, glslVersion: THREE.GLSL3, uniforms: combUniforms, defines: { BONES, ...defines }, blending: THREE.NoBlending, depthTest: false, depthWrite: false, toneMapped: false })); mesh.frustumCulled = false;
+    return { mesh, picture: new THREE.WebGLRenderTarget(wide, 1, { format: THREE.RGBAIntegerFormat, internalFormat: "RGBA32UI", type: THREE.UnsignedIntType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false }) };
+  }, combing = comber(ROW * 2, {}); let aside = null; hairUniforms.uComb.value = combing.picture.texture;
 
   // ---- her eyes, on the bone of her head
   const glint = { value: 1 }, ball = new THREE.SphereGeometry(1, 48, 32).rotateZ(Math.PI / 2), eyes = [1, -1].map((side) => { const uniforms = { ...common, uWideOpen: { value: 0.55 }, uLids: { value: 1 }, uBack: { value: 0 }, uGaze: { value: new THREE.Vector2() }, uSide: { value: side }, uGlint: glint }; const mesh = new THREE.Mesh(ball, new THREE.ShaderMaterial({ vertexShader: EYE_VERTEX, fragmentShader: say(EYE_FRAGMENT), uniforms })); mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; mesh.userData.at = new THREE.Matrix4().makeTranslation(...[0, 1, 2].map((i) => table.eye[i] * (i === 2 ? side : 1) - table.joints[head][i])).multiply(new THREE.Matrix4().makeRotationY(-side * table.eyeTurn)).scale(v3().setScalar(table.eyeRadius)); group.add(mesh); return mesh; });
@@ -234,21 +309,22 @@ export function buildCoat(table, grown, sky) {
     licking.compose(place.set(438 + 5.5 * out - table.joints[head][0], 351.2 - 4.5 * out - table.joints[head][1], 0), lean.setFromAxisAngle(size.set(0, 0, 1), -0.75), size.set(3.0 + 5.2 * out, 1.5, 4.3)); tongue.matrix.multiplyMatrices(world, licking); tongue.matrixWorldNeedsUpdate = true;
   }
 
-  const wideFor = (share) => WIDE / Math.sqrt(share) ** 0.92;
+  // inGlass: how many of the strands the mirror shows when so many are drawn of her outside.
+  const wideFor = (share) => WIDE / Math.sqrt(share) ** 0.92, inGlass = (drawn = Infinity) => extras * TWINS + Math.round(Math.min(table.hairs * TWINS * 0.05, drawn * 0.5));
   // ---- what the mirror in the hall shows of her: the same skin, hairs and eyes, with lamps and light turned round as well
   function reflection(glass) {
-    const turned = { uKeyWay: { value: [v3(), v3()] }, uAir: { value: [v3(), v3(), v3(), v3()] }, uEdge: { value: new THREE.Color(0, 0, 0) }, uShade: { value: BLANK }, uShadeLoud: { value: 0 }, uGlass: glass, uWide: { value: WIDE } }, other = new THREE.Group(), round = new THREE.Matrix4().makeScale(1, 1, -1).setPosition(0, 0, 2 * glass.value.z); other.matrixAutoUpdate = false; other.visible = false;
+    const turned = { uKeyWay: { value: [v3(), v3()] }, uAir: { value: [v3(), v3(), v3(), v3()] }, uEdge: { value: new THREE.Color(0, 0, 0) }, uShade: { value: BLANK }, uShadeLoud: { value: 0 }, uGlass: glass, uWide: { value: WIDE }, uCombTurned: { value: null } }, other = new THREE.Group(), round = new THREE.Matrix4().makeScale(1, 1, -1).setPosition(0, 0, 2 * glass.value.z); other.matrixAutoUpdate = false; other.visible = false; aside = comber(ROW, { MIRROR: 1 }); aside.picture.setSize(ROW, Math.ceil(inGlass() / ROW)); turned.uCombTurned.value = aside.picture.texture;
     for (const mesh of [skin, hairs, ...eyes]) { const { vertexShader, fragmentShader, uniforms, defines, side, transparent, depthWrite, forceSinglePass } = mesh.material, twin = new THREE.Mesh(mesh === hairs ? few : mesh.geometry, new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...uniforms, ...turned }, defines: { ...defines, MIRROR: 1 }, side, transparent, depthWrite, forceSinglePass })); twin.matrixAutoUpdate = false; twin.matrix = mesh.matrix; twin.frustumCulled = false; if (transparent) twin.renderOrder = -1; other.add(twin); }
     // She is small in there, and hardly anybody looks: a few of her hairs will do, each as much wider. To be called when the rest of her is ready to be drawn. seen: whether she is anywhere near the glass.
-    return { group: other, show(seen) { other.visible = seen; if (!seen) return; const some = Math.min(table.hairs * TWINS * 0.05, strip.instanceCount * 0.5); few.instanceCount = extras * TWINS + Math.round(some); turned.uWide.value = wideFor(some / (table.hairs * TWINS)); other.matrix.multiplyMatrices(round, group.matrixWorld); other.updateMatrixWorld(true); const [from, to] = [common, turned]; from.uKeyWay.value.forEach((way, i) => to.uKeyWay.value[i].copy(way).setZ(-way.z)); from.uAir.value.forEach((part, i) => to.uAir.value[i].copy(part).multiplyScalar(i === 3 ? -1 : 1)); } };
+    return { group: other, ready: (renderer) => combReady(renderer, aside), show(seen) { other.visible = aside.wanted = seen && other.parent !== null; if (!other.visible) return; few.instanceCount = inGlass(strip.instanceCount); turned.uWide.value = wideFor((few.instanceCount - extras * TWINS) / (table.hairs * TWINS)); other.matrix.multiplyMatrices(round, group.matrixWorld); other.updateMatrixWorld(true); const [from, to] = [common, turned]; from.uKeyWay.value.forEach((way, i) => to.uKeyWay.value[i].copy(way).setZ(-way.z)); from.uAir.value.forEach((part, i) => to.uAir.value[i].copy(part).multiplyScalar(i === 3 ? -1 : 1)); } };
   }
 
   // ---- which pose she goes from and to, and how far she is on the way
   let pair = ""; function wear(from, to) {
-    if (pair === from + to) return; pair = from + to; const [a, b] = [POSES.indexOf(from), POSES.indexOf(to)]; skinShape.setAttribute("position", poseShape[a].at); skinShape.setAttribute("aOutFrom", poseShape[a].out); skinShape.setAttribute("aTo", poseShape[b].at); skinShape.setAttribute("aOutTo", poseShape[b].out); both("aRootFrom", poseHair[a].root); both("aWayFrom", poseHair[a].way); both("aRootTo", poseHair[b].root); both("aWayTo", poseHair[b].way);
-    for (let i = 0; i < n; i += 1) { shades.array[i * 4] = grown.shades[a][i]; shades.array[i * 4 + 1] = grown.shades[b][i]; } shades.needsUpdate = true; hairUniforms.uLowFrom.value.copy(bones.poses[from].low); hairUniforms.uLowTo.value.copy(bones.poses[to].low); hairUniforms.uSpan.value.set(bones.poses[from].span, bones.poses[to].span);
+    if (pair === from + to) return; pair = from + to; const [a, b] = [POSES.indexOf(from), POSES.indexOf(to)]; skinShape.setAttribute("position", poseShape[a].at); skinShape.setAttribute("aOutFrom", poseShape[a].out); skinShape.setAttribute("aTo", poseShape[b].at); skinShape.setAttribute("aOutTo", poseShape[b].out); combUniforms.uRootFrom.value = poseHair[a].root; combUniforms.uWayFrom.value = poseHair[a].way; combUniforms.uRootTo.value = poseHair[b].root; combUniforms.uWayTo.value = poseHair[b].way;
+    for (let i = 0; i < n; i += 1) { shades.array[i * 4] = poseShade[a][i]; shades.array[i * 4 + 1] = poseShade[b][i]; } shades.needsUpdate = true; combUniforms.uLowFrom.value.copy(bones.poses[from].low); combUniforms.uLowTo.value.copy(bones.poses[to].low); combUniforms.uSpan.value.set(bones.poses[from].span, bones.poses[to].span);
   }
-  function pose(from, to, mix, turns, sizes, root) { wear(from, to); bones.solve(turns, sizes, root); bones.moved(from, common.uFrom.value); common.uMix.value = mix; if (mix > 0.001) bones.moved(to, common.uTo.value); common.uHead.value.setFromMatrix4(bones.world[head]); eyes.forEach((e, i) => { e.matrix.multiplyMatrices(bones.world[head], e.userData.at); e.matrixWorldNeedsUpdate = true; common.uEyes.value[i].setFromMatrixPosition(e.matrix); common.uEyes.value[i].w = e.matrix.getMaxScaleOnAxis(); }); }
+  function pose(from, to, mix, turns, sizes, root) { wear(from, to); bones.solve(turns, sizes, root); bones.moved(from, sinceFrom); common.uMix.value = mix; if (mix > 0.001) bones.moved(to, sinceTo); moved.needsUpdate = true; common.uHead.value.setFromMatrix4(bones.world[head]); eyes.forEach((e, i) => { e.matrix.multiplyMatrices(bones.world[head], e.userData.at); e.matrixWorldNeedsUpdate = true; common.uEyes.value[i].setFromMatrixPosition(e.matrix); common.uEyes.value[i].w = e.matrix.getMaxScaleOnAxis(); }); }
   // Two cameras look at her once a frame: the first lamp's, so that what it cannot see lies in her shadow, and one from under the floor, for the dark right below her.
   const filmed = (size) => { const depth = new THREE.DepthTexture(size, size, THREE.UnsignedIntType); depth.minFilter = depth.magFilter = THREE.NearestFilter; return new THREE.WebGLRenderTarget(size, size, { depthTexture: depth, depthBuffer: true }); };     // a depth picture that is asked to blend its dots reads as nothing at all
   const [film, below] = [filmed(640), filmed(320)], stage = new THREE.Scene(), casts = { uShadeFrom: { value: new THREE.Matrix4() } }, [lampSees, floorSees] = [THREE.BackSide, THREE.FrontSide].map((side) => new THREE.ShaderMaterial({ vertexShader: CAST_VERTEX, fragmentShader: "void main() { gl_FragColor = vec4(1.0); }", uniforms: { ...common, ...casts }, defines: { BONES }, side })), caster = new THREE.Mesh(skinShape, lampSees), eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 10), middle = v3(); caster.frustumCulled = false; caster.matrixAutoUpdate = false; stage.add(caster);
@@ -258,22 +334,29 @@ export function buildCoat(table, grown, sky) {
   }
   // Hands her shape in every pose to the graphics card, a pose a frame. Otherwise each would travel there in the middle of a step, the first time she sits down or gets up. Nothing of it is drawn.
   async function carry(renderer, camera) {
-    const scene = new THREE.Scene(), shapes = [strip, over, few], many = shapes.map((shape) => shape.instanceCount), { autoClear } = renderer; scene.add(group); skinShape.setDrawRange(0, 0);
-    for (const name of [...POSES, "sit"]) { wear(name, name); for (const shape of shapes) shape.instanceCount = 0; renderer.autoClear = false; renderer.render(scene, camera); renderer.autoClear = autoClear; await nextFrame(); }
-    shapes.forEach((shape, i) => { shape.instanceCount = many[i]; }); skinShape.setDrawRange(0, Infinity); scene.remove(group);
+    const scene = new THREE.Scene(), { autoClear } = renderer; scene.add(group); skinShape.setDrawRange(0, 0); hairs.visible = whiskersOver.visible = false;
+    for (const name of [...POSES, "sit"]) { wear(name, name); comb(renderer, ROW, camera.position); renderer.autoClear = false; renderer.render(scene, camera); renderer.autoClear = autoClear; await nextFrame(); }
+    hairs.visible = whiskersOver.visible = true; skinShape.setDrawRange(0, Infinity); scene.remove(group);
   }
-  // How long this machine needs to draw a sample of her hairs (SAMPLE), in milliseconds, as large as she is where the page shows her largest. It is drawn on the page's own canvas and drawn over at once (redraw), so nobody sees it; the clock runs
+  // How long this machine needs to draw a sample of her hairs (SAMPLE), in milliseconds, as large as she is where the page shows her largest, in a picture so many dots high. It is drawn on the page's own canvas and drawn over at once (redraw), so nobody sees it; the clock runs
   // until the graphics card says that it is done.
-  async function sample(renderer, redraw) {
-    const gl = renderer.getContext(), scene = new THREE.Scene(), window_ = renderer.getDrawingBufferSize(new THREE.Vector2()), eye = new THREE.PerspectiveCamera(28, window_.x / window_.y, 0.1, 50), bare = new THREE.Mesh(strip, hairs.material); eye.position.set(0.1, 0.25, 3.9); eye.updateMatrixWorld(); bare.frustumCulled = false; bare.scale.setScalar(common.uCatSize.value); scene.add(bare);
-    hairUniforms.uHighAtOne.value = window_.y / (2 * Math.tan((14 * Math.PI) / 180)); const many = strip.instanceCount, wide = hairUniforms.uWide.value, { autoClear } = renderer; let best = Infinity;
+  async function sample(renderer, redraw, high) {
+    const gl = renderer.getContext(), scene = new THREE.Scene(), window_ = renderer.getDrawingBufferSize(new THREE.Vector2()), eye = new THREE.PerspectiveCamera(28, window_.x / high, 0.1, 50), bare = new THREE.Mesh(strip, hairs.material), large = common.uCatSize.value, there = new THREE.Matrix4().makeScale(large, large, large); eye.position.set(0.1, 0.25, 3.9); eye.setViewOffset(window_.x, high, 0, 0, window_.x, window_.y); eye.updateMatrixWorld(); bare.frustumCulled = false; scene.add(bare);
+    hairUniforms.uHighAtOne.value = high / (2 * Math.tan((14 * Math.PI) / 180)); const many = strip.instanceCount, wide = hairUniforms.uWide.value, { autoClear } = renderer; let best = Infinity;
     for (let go = 0; go < 3; go += 1) {
-      await nextFrame(); strip.instanceCount = SAMPLE; hairUniforms.uWide.value = wideFor(SAMPLE / (table.hairs * TWINS)); renderer.autoClear = false; const from = performance.now(); for (let k = 0; k < 4; k += 1) renderer.render(scene, eye); renderer.autoClear = autoClear; strip.instanceCount = many; hairUniforms.uWide.value = wide;
+      await nextFrame(); strip.instanceCount = SAMPLE; hairUniforms.uWide.value = wideFor(SAMPLE / (table.hairs * TWINS)); renderer.autoClear = false; const from = performance.now(); for (let k = 0; k < 4; k += 1) { comb(renderer, SAMPLE, eye.position, there); renderer.render(scene, eye); } renderer.autoClear = autoClear; strip.instanceCount = many; hairUniforms.uWide.value = wide;
       const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); redraw(); gl.flush(); while (gl.clientWaitSync(done, 0, 0) === gl.TIMEOUT_EXPIRED && performance.now() - from < 600) await new Promise((next) => setTimeout(next, 0)); gl.deleteSync(done); best = Math.min(best, performance.now() - from); if (best > 150) break;
     } return best;
   }
   // Both ways of filming her, made ready for the kind of picture they are drawn into.
-  async function ready(renderer) { for (const material of [lampSees, floorSees]) { caster.material = material; const was = renderer.getRenderTarget(); renderer.setRenderTarget(film); const warmed = warm(renderer, eye, stage); renderer.setRenderTarget(was); await warmed; } }
+  const into = (renderer, picture, things, camera) => { const was = renderer.getRenderTarget(); renderer.setRenderTarget(picture); const warmed = warm(renderer, camera, things); renderer.setRenderTarget(was); return warmed; }, combReady = (renderer, { picture, mesh }) => into(renderer, picture, mesh, anywhere);
+  const ready = (renderer) => Promise.all([...[lampSees, floorSees].map((material) => { caster.material = material; return into(renderer, film, stage, eye); }), combReady(renderer, combing)]);
+  // Works out so many strands for this frame, as they are seen from the eye, wherever she stands (place). What the pictures held before does not matter, and a phone need not fetch it for that.
+  function comb(renderer, count, from, place = group.matrixWorld) {
+    const was = renderer.getRenderTarget(), gl = renderer.getContext(), { autoClear } = renderer; combUniforms.uPlace.value.copy(place); combUniforms.uEye.value.copy(from); renderer.autoClear = false;
+    for (const [{ picture, mesh }, many] of aside?.wanted ? [[combing, count], [aside, few.instanceCount]] : [[combing, count]]) { picture.viewport.w = picture.scissor.w = Math.min(picture.height, Math.ceil(many / ROW)); renderer.setRenderTarget(picture); gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]); renderer.render(mesh, anywhere); }
+    renderer.autoClear = autoClear; renderer.setRenderTarget(was);
+  }
   const from = v3(), up = v3(), [Y, Z] = [v3().set(0, 1, 0), v3().set(0, 0, 1)];
   // wide: how much of the world round her the films show, in metres to each side. ground: the point under her. house: the values that house.js darkens the room with.
   function cast(renderer, wide, ground, house) {
@@ -281,7 +364,17 @@ export function buildCoat(table, grown, sky) {
     take(renderer, film, from.copy(way).multiplyScalar(wide * 2).add(middle), middle, Math.abs(way.y) > 0.95 ? Z : Y, wide, wide * 4, common.uShadeFrom.value); common.uShade.value = film.depthTexture; if (!house) return; caster.material = floorSees;
     take(renderer, below, from.set(middle.x, ground.y - 0.12, middle.z), up.copy(from).add(Y), Z, wide, wide * 2, house.uCatUnderFrom.value); house.uCatShade.value = film.depthTexture; house.uCatShadeFrom.value.copy(common.uShadeFrom.value); house.uCatUnder.value = below.depthTexture; house.uCatDeep.value.set(wide * 4, wide * 2, wide * 2, wide * 2); house.uCatSpot.value.set(middle.x, ground.y, middle.z, wide * 1.5);
   }
-  // Fewer hairs, each a little wider, when she is small in the window or the machine is slow.
-  function thin(share) { const some = Math.min(1, Math.max(0.03, share)); strip.instanceCount = extras * TWINS + Math.round(table.hairs * TWINS * some); hairUniforms.uWide.value = wideFor(some); }
-  thin(1); wear("sit", "sit"); return { group, bones, pose, mouth, shut, thin, ready, carry, sample, cast, reflection, eyes, skin, hairs, uniforms: common, hair: hairUniforms, count: table.hairs };
+  // Fewer hairs, each a little wider, when she is small in the window or the machine is slow. No more than have grown (most).
+  function thin(share) { const some = Math.min(most, Math.max(0.03, share)); strip.instanceCount = extras * TWINS + Math.round(table.hairs * TWINS * some); hairUniforms.uWide.value = wideFor(some); }
+  // grown: what growCoat (grow.js) worked out from the same table.
+  function fill({ ids, skins, plain, boneOf, shareOf, fur, kind, skinFace, skinLid, roots, ways, hairBone, hairShare, look, more, faces, lidded, ...grown }) {
+    skinShape.dispose(); for (const { value } of Object.values(combUniforms)) if (value?.isDataTexture && value !== moved) value.dispose(); for (const { root, way } of poseHair) { root.dispose(); way.dispose(); } pair = "";          // what the graphics card holds of an earlier, thinner coat
+    const each = (list, size, whole) => new THREE.BufferAttribute(list, size, whole), quad = (list, size) => new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(list, 4), size, 0, true); skinShape.setIndex(each(ids, 1)); poseShape = skins.map(({ at, out }) => ({ at: each(at, 3), out: each(out, 3) })); poseShade = grown.shades; extras = grown.extras; most = grown.many / table.hairs; over.instanceCount = extras * TWINS;
+    for (const [name, attribute] of Object.entries({ aBones: each(boneOf, 4, true), aShare: each(shareOf, 4, true), aFur: quad(fur, 4), aFace: each(skinFace, 4, true), aLid: each(skinLid, 4, true), aKind: quad(kind, 3), aPlain: each(plain, 3), aShades: shades })) skinShape.setAttribute(name, attribute);
+    // Everything about a hair is a dot in a picture, half as wide as a row of strands, because it has two of them.
+    const wide = ROW / TWINS, rows = Math.ceil((extras + grown.many) / wide), sheet = (list, format, type) => { const all = new list.constructor(wide * rows * 4); all.set(list); return Object.assign(new THREE.DataTexture(all, wide, rows, format, type), { needsUpdate: true }); };
+    for (const [name, list] of Object.entries({ uHairBones: hairBone, uHairShare: hairShare, uLook: look, uMore: more, uFace: faces, uLid: lidded })) combUniforms[name].value = sheet(list, THREE.RGBAFormat, THREE.UnsignedByteType); poseHair = POSES.map((_, p) => ({ root: sheet(roots[p], THREE.RGBAIntegerFormat, THREE.UnsignedShortType), way: sheet(ways[p], THREE.RGBAIntegerFormat, THREE.ByteType) }));
+    combing.picture.setSize(ROW * 2, rows); thin(1); wear("sit", "sit");
+  }
+  return { group, bones, fill, pose, mouth, shut, thin, ready, carry, sample, cast, comb: (renderer, from) => comb(renderer, strip.instanceCount, from), reflection, eyes, skin, hairs, uniforms: common, hair: hairUniforms, count: table.hairs, get most() { return most; } };
 }

@@ -1,6 +1,6 @@
 // ABOUTME: His face out of dots. They gather when the page opens, lean away from the pointer, and on the scroll they fall and land in the house.
 import * as THREE from "../../../vendor/three/three.module.min.js";
-import { breather } from "./warm.js";
+import { turn } from "./warm.js";
 
 const VERTEX = /* glsl */`
 attribute vec3 aLand; attribute vec4 aSeed; attribute float aTone;
@@ -56,14 +56,13 @@ const MIDDLE = 0.531;
 
 // Points on the house's own triangles that the visitor can see, more on what is bigger.
 async function landings(house, count) {
-  const breathe = breather();
   const { attributes, triangles, low, table } = house;
   const place = attributes.position.array, facing = attributes.aFacing.array, what = attributes.aWhat.array;
   const still = table.parts.find((p) => p.name === "house"); const list = [], areas = []; let sum = 0;
   const [a, b, c, e, f] = Array.from({ length: 5 }, () => new THREE.Vector3());
   const at = (v, i) => v.set(place[i * 3], place[i * 3 + 1], place[i * 3 + 2]).multiplyScalar(table.span / 65535).add(low);
   for (let t = still.start; t < still.start + still.count; t += 3) {
-    if (!((t / 3) & 2047)) await breathe();
+    if (!((t / 3) & 2047)) await turn();
     const [i, j, k] = [triangles.array[t], triangles.array[t + 1], triangles.array[t + 2]]; const room = what[i * 4 + 1];
     if (room === 9 || room === 0 || facing[i * 4 + 2] < -20) continue;
     at(a, i); at(b, j); at(c, k); const area = Math.min(e.subVectors(b, a).cross(f.subVectors(c, a)).length() / 2, 1.2) ** 0.75;
@@ -71,7 +70,7 @@ async function landings(house, count) {
   }
   const out = new Float32Array(count * 3);
   for (let n = 0; n < count; n++) {
-    if (!(n & 1023)) await breathe();
+    if (!(n & 1023)) await turn();
     const want = spread(n, 0) * sum; let [lo, hi] = [0, areas.length - 1]; while (lo < hi) { const m = (lo + hi) >> 1; if (areas[m] < want) lo = m + 1; else hi = m; }
     let [u, v] = [spread(n, 1), spread(n, 2)]; if (u + v > 1) [u, v] = [1 - u, 1 - v];
     at(a, triangles.array[list[lo]]); at(b, triangles.array[list[lo] + 1]); at(c, triangles.array[list[lo] + 2]);
@@ -80,22 +79,19 @@ async function landings(house, count) {
   return out;
 }
 
-// eye: from there every dot lies where it lies in the photo, however far it stands out.
-export function faceOfDots(image, { x, y, z, high, deep, eye }, shared) {
-  const canvas = document.createElement("canvas"); const [w, h] = [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
-  const pen = canvas.getContext("2d", { willReadFrequently: true }); pen.drawImage(image, 0, 0); const px = pen.getImageData(0, 0, w, h).data;
-  const [places, tones, seeds] = [[], [], []]; const cell = high / h;
-  for (let row = 0; row < h; row++) for (let col = 0; col < w; col++) {
-    const i = (row * w + col) * 4; if (px[i + 2] < 90) continue;
-    const n = places.length / 3, across = x + (col - w * MIDDLE + 0.5) * cell, up = y + (h / 2 - row) * cell, out = (px[i + 1] / 255) * deep, k = out / (eye[2] - z); places.push(across + (eye[0] - across) * k, up + (eye[1] - up) * k, z + out);
-    tones.push(px[i] / 255);
-    seeds.push(spread(n, 0), spread(n, 1), spread(n, 2), Math.min(1, Math.max(0, 1 - row / h + (spread(n, 3) - 0.5) * 0.35)));
+// eye: from there every dot lies where it lies in the photo, however far it stands out. The dots themselves come with fill(), when the photo is there; until then the shader can be got ready.
+export function faceOfDots({ x, y, z, high, deep, eye }, shared) {
+  const geometry = new THREE.BufferGeometry(), put = (name, list, size) => geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(list), size)); geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity); let count = 0;
+  const uniforms = { uFall: { value: 0 }, uGather: { value: 0 }, uTime: shared.uTime, uHighAtOne: { value: 1000 }, uPointer: { value: new THREE.Vector3(99, 99, 0) }, uPush: { value: 0 }, uTurn: { value: new THREE.Vector4(x, y, z + deep * 0.3, 0) }, uDay: { value: 0 }, uCell: { value: 1 }, uInk: { value: new THREE.Color() }, uSpark: { value: new THREE.Color() }, uLoud: { value: 1 } };
+  const points = new THREE.Points(geometry, new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms, transparent: true, depthWrite: false, toneMapped: false })); points.frustumCulled = false; points.renderOrder = 5;
+  function fill(photo) {
+    const canvas = document.createElement("canvas"), [w, h] = [canvas.width, canvas.height] = [photo.width, photo.height], pen = canvas.getContext("2d", { willReadFrequently: true }); pen.drawImage(photo, 0, 0); const px = pen.getImageData(0, 0, w, h).data, [places, tones, seeds] = [[], [], []], cell = uniforms.uCell.value = high / h;
+    for (let row = 0; row < h; row++) for (let col = 0; col < w; col++) {
+      const i = (row * w + col) * 4; if (px[i + 2] < 90) continue;
+      const n = places.length / 3, across = x + (col - w * MIDDLE + 0.5) * cell, up = y + (h / 2 - row) * cell, out = (px[i + 1] / 255) * deep, k = out / (eye[2] - z); places.push(across + (eye[0] - across) * k, up + (eye[1] - up) * k, z + out);
+      tones.push(px[i] / 255); seeds.push(spread(n, 0), spread(n, 1), spread(n, 2), Math.min(1, Math.max(0, 1 - row / h + (spread(n, 3) - 0.5) * 0.35)));
+    }
+    count = places.length / 3; put("position", places, 3); put("aTone", tones, 1); put("aSeed", seeds, 4); put("aLand", places, 3);
   }
-  const count = places.length / 3; const geometry = new THREE.BufferGeometry();
-  const put = (name, list, size) => geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(list), size));
-  put("position", places, 3); put("aTone", tones, 1); put("aSeed", seeds, 4); put("aLand", places, 3); geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
-  const uniforms = { uFall: { value: 0 }, uGather: { value: 0 }, uTime: shared.uTime, uHighAtOne: { value: 1000 }, uPointer: { value: new THREE.Vector3(99, 99, 0) }, uPush: { value: 0 }, uTurn: { value: new THREE.Vector4(x, y, z + deep * 0.3, 0) }, uDay: { value: 0 }, uCell: { value: cell }, uInk: { value: new THREE.Color() }, uSpark: { value: new THREE.Color() }, uLoud: { value: 1 } };
-  const material = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms, transparent: true, depthWrite: false, toneMapped: false });
-  const points = new THREE.Points(geometry, material); points.frustumCulled = false; points.renderOrder = 5;
-  return { points, uniforms, count, async land(house) { geometry.setAttribute("aLand", new THREE.BufferAttribute(await landings(house, count), 3)); } };
+  return { points, uniforms, fill, async land(house) { put("aLand", await landings(house, count), 3); } };
 }

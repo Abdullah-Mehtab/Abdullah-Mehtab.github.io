@@ -1,13 +1,13 @@
 // ABOUTME: Keeps the house moving smoothly on whatever machine it runs: from how long the frames take it decides how sharp the picture is and how many hairs the cat has, and when there is no point in going on.
 // ABOUTME: Plain sums that know nothing of the picture, so they can be run by themselves.
 
-// From the best picture to the lightest one: the most dots of the canvas to a dot of the window, and the share of her hairs. At three tenths of them nobody sees a difference, at a tenth she is a little shaggier. Then the picture gets softer; the words are
+// From the best picture to the lightest one: the most dots of the canvas to a dot of the window, and the share of her hairs. At three tenths of them nobody sees a difference, at a seventh she is a little shaggier. Then the picture gets softer; the words are
 // the page's own and stay sharp.
-export const LEVELS = [[1.75, 1], [1.5, 0.6], [1.25, 0.36], [1, 0.2], [1, 0.13], [0.85, 0.13], [0.7, 0.12], [0.55, 0.1]];
+export const LEVELS = [[1.75, 1], [1.5, 0.6], [1.25, 0.4], [1, 0.3], [1, 0.2], [0.85, 0.2], [0.7, 0.17], [0.55, 0.14]];
 
 // With which level a machine should begin, so that the first room is not where it finds out that it is too slow. took: how many milliseconds it needed for the sample of her hairs (coat.js), of which about four are spent on the way to the graphics card
-// and back. wide, high: the picture. ratio: the dots of the screen to one of the window. finer: how much sharper than the LEVELS say the picture is drawn. What the house costs for a million dots and her coat for a thousand hairs, in parts of that sample, was measured on 2026-12-27.
-const [ON_THE_WAY, HOUSE, HAIRS, THOUSANDS, ROOM] = [4, 0.12, 0.0034, 0.177, 12];
+// and back. wide, high: the picture. ratio: the dots of the screen to one of the window. finer: how much sharper than the LEVELS say the picture is drawn. What the house costs for a million dots and her coat for a thousand hairs, in parts of that sample, was measured on 2026-12-28.
+const [ON_THE_WAY, HOUSE, HAIRS, THOUSANDS, ROOM] = [4, 0.1, 0.003, 0.177, 12];
 export function levelFor(took, wide, high, ratio, finer = 1) {
   const card = Math.max(took - ON_THE_WAY, 0.3); const fits = LEVELS.findIndex(([sharp, hairs]) => { const r = Math.min(sharp * finer, ratio); return card * (HOUSE * ((wide * high * r * r) / 1e6) + HAIRS * THOUSANDS * high * r * hairs) < ROOM; }); return fits < 0 ? LEVELS.length - 1 : fits;
 }

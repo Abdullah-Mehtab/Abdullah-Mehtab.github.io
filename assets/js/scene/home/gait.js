@@ -59,8 +59,8 @@ export function mover(coat) {
   const swap = () => { for (const [l, r] of [[0, 2], [1, 3]]) { const keep = paws[l]; paws[l] = paws[r]; paws[r] = keep; } };
   function walkOn(s, hips) {
     if (s.turnedOver) swap(); if (!placed || s.fresh) { legs.forEach((leg, i) => { belongs(leg, s, paws[i].at); paws[i].step = 1; }); placed = true; } into.copy(s.world).invert(); const goes = s.pace > 0.35, swings = (1 - s.duty) / Math.max(s.often, 0.2);
-    // Standing: two paws that lie across from each other step at a time, and only when they have to.
-    if (!goes && s.airFore + s.airHind < 0.01 && !paws.some((p) => p.step < 1)) { calm = Math.abs(s.turning) < 0.3 ? calm + s.dt : 0; const need = [[0, 3], [2, 1]].map((pair) => [Math.max(...pair.map((i) => { belongs(legs[i], s, spot); return Math.hypot(spot.x - paws[i].at.x, spot.z - paws[i].at.z); })), pair]).sort((a, b) => b[0] - a[0])[0]; if (need[0] > (calm > 0.12 ? UNTIDY : ASTRAY)) for (const i of need[1]) { paws[i].from.copy(paws[i].at); paws[i].step = 0; paws[i].aims = true; } }
+    // Standing: two paws that lie across from each other step at a time, and only when they have to. Not when she pushes off: they belong where she will land by then, and a hind leg on its way there goes up over her back.
+    if (!goes && !s.onto && s.airFore + s.airHind < 0.01 && !paws.some((p) => p.step < 1)) { calm = Math.abs(s.turning) < 0.3 ? calm + s.dt : 0; const need = [[0, 3], [2, 1]].map((pair) => [Math.max(...pair.map((i) => { belongs(legs[i], s, spot); return Math.hypot(spot.x - paws[i].at.x, spot.z - paws[i].at.z); })), pair]).sort((a, b) => b[0] - a[0])[0]; if (need[0] > (calm > 0.12 ? UNTIDY : ASTRAY)) for (const i of need[1]) { paws[i].from.copy(paws[i].at); paws[i].step = 0; paws[i].aims = true; } }
     legs.forEach((leg, i) => {
       const p = paws[i], { target } = p, back = leg.hind ? 0.07 : 0.03; let bend = 0, toe = 0, lift = HIGH / s.size;
       if (goes) {

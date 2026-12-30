@@ -1,6 +1,7 @@
 // ABOUTME: What moves by itself in the house and what answers the visitor: fans, lamps that swing, the plan, the old PC, the robot, the train, the car, the truck.
 import * as THREE from "../../../vendor/three/three.module.min.js";
 import { BEDROOM, GARAGE, PLACE } from "./plan.js";
+import { planChange, startLines } from "./paint.js";
 import { answer } from "./shell.js";
 import { clamp, mix, robotLine, soft } from "./way.js";
 
@@ -14,7 +15,7 @@ export function bringToLife(house, art, shared, reach) {
   const frames = [1, 2, 3, 4, 5, 6].map((n) => p[`honour${n}`]).filter(Boolean).map((mesh) => ({ mesh, a: 0 }));
   const lights = ["rackLed0", "rackLed1", "rackLed2", "rackLed3", "piLed0", "piLed1"].map((n) => p[n]).filter(Boolean);
   const pressed = new Float32Array(80); const robot = new THREE.Vector3(...robotLine(0.1)), screenAt = p.oldScreen ? new THREE.Vector3(PLACE[BEDROOM][0] - 0.9, PLACE[BEDROOM][1] + 1.08, -3.1) : null;
-  const now_ = { drawn: -1, screen: "", tick: -1, way: 0.1, truck: 0, truckOn: false, car: 0, garage: false, garageSince: -9, typed: "", said: [], keys: 0, typedAt: -1e9, flag: 1, flagUp: false, pen: 0, writing: 0 };
+  const now_ = { drawn: -1, screen: "", blink: true, tick: -1, way: 0.1, truck: 0, truckOn: false, car: 0, garage: false, garageSince: -9, typed: "", said: [], keys: 0, typedAt: -1e9, flag: 1, flagUp: false, pen: 0, writing: 0 };
 
   // How far the visitor is with a stop: 0 before it, its own share while there, 1 after it.
   const progress = (w, name) => (w.here.name === name ? w.hold : w.order[name] < w.i ? 1 : 0);
@@ -38,7 +39,8 @@ export function bringToLife(house, art, shared, reach) {
     if (p.kite) spin(p.kite, 0, 0, 1, Math.sin(time * 0.9) * 0.09 + Math.sin(time * 2.3) * 0.03);
     if (p.lampStudy) spin(p.lampStudy, 0, 1, 0, moves ? pointer.sx * 0.35 : 0);
     if (p.flame) p.flame.scale.set(1, moves ? 1 + 0.16 * Math.sin(time * 17) + 0.1 * Math.sin(time * 31) : 1, 1);
-    for (const [i, mesh] of lights.entries()) mesh.userData.off = moves && some(Math.floor(time * (2.1 + i * 0.37)) + i * 13) < 0.3;
+    // The small lights in the workshop. From the street nobody sees them.
+    const close = nearby(w, "workshop"); for (const [i, mesh] of lights.entries()) mesh.userData.off = !close || (moves && some(Math.floor(time * (2.1 + i * 0.37)) + i * 13) < 0.3);
 
     // A lamp that the pointer brushes past swings on its wire until it comes to rest.
     for (const s of swings) {
@@ -53,13 +55,14 @@ export function bringToLife(house, art, shared, reach) {
     }
 
     // The way in is drawn on the plan while the visitor reads how the job goes.
-    const drawn = Math.round(clamp((progress(w, "study") - 0.12) / 0.55) * 60) / 60; if (drawn !== now_.drawn && art.plan) { now_.drawn = drawn; art.plan.again({ drawn }); }
+    const drawn = Math.round(clamp((progress(w, "study") - 0.12) / 0.55) * 60) / 60; if (drawn !== now_.drawn && art.plan) { art.plan.again({ drawn }, planChange(now_.drawn, drawn)); now_.drawn = drawn; }
 
     // The old PC starts as the visitor comes in. On the picture of the whole house it is already on.
     const inRoom = nearby(w, "bedroom"); let on = 1; if (w.here.name === "study") on = w.going ? 0.3 * soft((w.going - 0.6) / 0.4) : 0; else if (w.here.name === "bedroom") on = clamp(0.3 + w.hold * 1.5);
     // Until somebody types, it asks itself who is there.
     const self = "whoami", begun = Math.floor(clamp((on - 0.62) / 0.26) * self.length), first = now_.keys ? null : on < 0.95 ? { said: [], typed: self.slice(0, begun) } : { said: [{ typed: self }, { out: "guest" }], typed: "" };
-    const blink = !inRoom || !moves || Math.floor(now / 530) % 2 === 0, screen = `${on.toFixed(2)}|${now_.keys}|${blink}|${begun}`; if (screen !== now_.screen && art.oldScreen) { now_.screen = screen; art.oldScreen.again({ on, blink, ...(first || { said: now_.said, typed: now_.typed }) }); }
+    const blink = !inRoom || !moves || Math.floor(now / 530) % 2 === 0, screen = `${startLines(on)}|${now_.keys}|${begun}|${on < 0.95}`, same = screen === now_.screen;
+    if (art.oldScreen && !(same && blink === now_.blink)) { now_.screen = screen; now_.blink = blink; art.oldScreen.again({ on, blink, ...(first || { said: now_.said, typed: now_.typed }) }, same ? art.oldScreen.mark : null); }
     for (let i = 0; i < pressed.length; i += 1) { if (pressed[i] > 0) pressed[i] = Math.max(0, pressed[i] - dt * 6); shared.uPress.value[i] = pressed[i]; }
 
     // The workshop: the graph of alarms moves on, the robot follows its line, the train goes round through the walls.
@@ -80,7 +83,7 @@ export function bringToLife(house, art, shared, reach) {
     if (p.truck) {
       const outside = w.here.name === "street" || (w.next?.name === "street" && w.going > 0.7); if (outside) now_.truckOn = true; else if (w.i < w.order.hall) now_.truckOn = false;
       now_.truck = moves ? (now_.truckOn ? Math.min(1, now_.truck + dt / 5) : 0) : Number(now_.truckOn); const left = (1 - soft(now_.truck)) * 42;
-      p.truck.userData.off = now_.truck <= 0.001; p.truck.position.x = p.truck.userData.home.x - left;
+      p.truck.userData.off = now_.truck <= 0.001; p.truck.position.x = p.truck.userData.home.x - left; shared.uTruck.value.x = p.truck.userData.off ? -999 : p.truck.position.x; shared.uTruck.value.y = p.truck.position.z;
       for (const wheel of [p.truckWheel1, p.truckWheel2]) { wheel.userData.off = p.truck.userData.off; wheel.position.x = wheel.userData.home.x - left; spin(wheel, 0, 0, 1, left / 0.42); }
     }
     // The flag on the letter box goes up while the visitor is about to write.
