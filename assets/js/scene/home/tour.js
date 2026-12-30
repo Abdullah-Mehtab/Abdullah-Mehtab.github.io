@@ -164,10 +164,12 @@ export function startTour(canvas, giveUp, get) {
 
   // Beside the picture the words of a stop are there as long as the camera is. As the page is scrolled on they go, before they get under the page's header (room: how far that is), and the next ones come when the camera has nearly arrived: on the way there is
   // only the house. They are there or they are not, and the page's style fades them, so nobody stops at words that are half gone.
-  const words = sections.map((section) => ({ element: section.querySelector(".home-words"), pin: section.firstElementChild, room: 0, there: "" }));
+  const words = sections.map((section) => ({ element: section.querySelector(".home-words"), pin: section.firstElementChild, room: 0, there: "" })); let wordsAt = "";
   function fadeWords(scrolled) {
     const { i, here, going } = where(stops, scrolled), leaves = scrolled > here.to;          // after the last stop comes the foot of the page
     for (const [k, one] of words.entries()) { const there = upright || !leaves || k < i || k > i + 1 || (k === i ? scrolled - here.to < one.room * 0.4 : going > 0.84) ? "" : "0"; if (there === one.there) continue; one.there = there; tell([one.element], "--there", there); }
+    // "Play as Cassie" is told whose words are there: it steps aside for some of them.
+    const stop = leaves && going > 0.84 ? stops[i + 1].name : words[i].there === "" ? here.name : ""; if (stop !== wordsAt) { wordsAt = stop; offer?.standAt(stop); }
   }
 
   // On a phone the foot of the page, from the truck's road on, is longer than the window and goes by under the header, which hides it then.
@@ -262,7 +264,7 @@ export function startTour(canvas, giveUp, get) {
   });
   // The page may have gone back to its words while she was on her way, and then nothing may be laid over it any more.
   const catReady = bringCat({ scene, shared, get, sounds: `${files}sounds/cassie/`, renderer, camera, slapped, after: planned, high: () => vh * Math.min(window.devicePixelRatio || 1, LEVELS[0][0] * finer()), redraw: () => { if (!resting) draw(performance.now()); } });
-  Promise.all([catReady, housed]).then(([came]) => { if (over) return; cat = came; offer = handOver(hands); if (resting) offer.hide(true); pace.start(levelFor(cat.needs, vw, vh, window.devicePixelRatio || 1, finer())); }).catch((problem) => { if (over) return; giveUp(); console.error("The house could not be finished:", problem); });
+  Promise.all([catReady, housed]).then(([came]) => { if (over) return; cat = came; offer = handOver(hands); offer.standAt(wordsAt); if (resting) offer.hide(true); pace.start(levelFor(cat.needs, vw, vh, window.devicePixelRatio || 1, finer())); }).catch((problem) => { if (over) return; giveUp(); console.error("The house could not be finished:", problem); });
 
   // A measurement seam, off unless asked for by hand: ?scene-debug hands the scene to the tools that check the page.
   if (/[?&]scene-debug\b/.test(location.search)) window.homeHouse = { scene, camera, renderer, shared, rooms, draw, measure, pace, go, stop: () => { running = false; }, stops: () => stops, at: (s, px = 0, py = 0) => { edge = opening(stops, s, vh, deep); aim(lookFrom(where(stops, s)), px, py); moveEdge(); }, get life() { return life; }, get w() { return w; }, get flying() { return Boolean(fly); }, get house() { return house; }, get face() { return face; }, get cat() { return cat; }, get playing() { return playing; } };

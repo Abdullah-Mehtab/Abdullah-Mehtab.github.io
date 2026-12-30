@@ -31,5 +31,5 @@ export function handOver(hands) {
       });
     } catch (problem) { document.exitPointerLock?.(); says(FAILED, false); setTimeout(() => { if (button.textContent === FAILED) says("Play as Cassie", false); }, 4000); console.error("Cassie could not be handed over:", problem); }
   });
-  return { hide(away) { button.hidden = away; }, end() { over = true; button.remove(); } };
+  return { hide(away) { button.hidden = away; }, standAt(stop) { button.dataset.at = stop; }, end() { over = true; button.remove(); } };
 }

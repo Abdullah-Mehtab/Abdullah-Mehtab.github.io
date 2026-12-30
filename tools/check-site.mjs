@@ -9073,6 +9073,9 @@ const PLAYED_FAR = 0.3; // metres
 // Somebody walks up to something and asks for it with the key for walking still down, as most people do: the cup on the kitchen table, the string bed in the yard. x, y, z, which way, and the key.
 const PLAYED_ASKS = [{ what: 'her paw', at: [-6.2, 0.755, -1.42, 3.14], code: 'KeyF' }, { what: 'a nap', at: [6.62, 0.417, -13.62, 1.57], code: 'KeyE' }];
 const PLAYED_WIDE = { width: 1400, height: 700 }; // the drawn cat of the theme Cassie only sits in the corner of a window as wide as this
+// How far down words reach depends on the letters, and most themes take those the computer has. Cyber brings its own, wider than those of any system, so every machine that runs this sees the same. What the button lay on in these windows: the first screen's last line, one of its own buttons, the last dates of the timeline, the name of a room.
+const PLAYED_LETTERS = 'cyber';
+const PLAYED_SMALL = [{ width: 960, height: 600, stop: 'sky' }, { width: 932, height: 430, stop: 'sky' }, { width: 960, height: 740, stop: 'stairs' }, { width: 1093, height: 500, stop: 'house' }, { width: 932, height: 430, stop: 'house' }];
 
 // Given to the page: what the game changes and has to give back.
 function readPlayedPage() {
@@ -9089,14 +9092,17 @@ function readPlayedPage() {
   };
 }
 
-// Given to the page: at which stops the button lies on words, as they are when the camera has arrived.
-async function findButtonOnWords() {
+// Given to the page: at which stops the button lies on words, as they are when the camera has arrived. only: the one stop to look at, where the page is left then.
+async function findButtonOnWords(only) {
   const button = document.querySelector('.play-as');
   const house = window.homeHouse;
   const covered = [];
+  house.measure(); // or the stops would still be where they were in the window before this one
   for (const { name, from, to } of house.stops()) {
+    if (only && name !== only) continue;
     window.scrollTo(0, from + (to - from) * 0.5);
     for (let i = 0; i < 150 && !(i > 2 && house.w.here.name === name && !house.w.going && !house.flying); i++) await new Promise((done) => requestAnimationFrame(done));
+    await Promise.allSettled(button.getAnimations().map((move) => move.finished)); // in a low window it makes way for the first words
     if (Number(getComputedStyle(button).opacity) < 0.05) continue;
     const box = button.getBoundingClientRect();
     for (const el of document.querySelectorAll(`[data-stop="${name}"] :is(.home-words :is(h1, h2, p, li > *, .button, button, input:not([type="hidden"]), textarea), .home-rooms span)`)) {
@@ -9108,8 +9114,14 @@ async function findButtonOnWords() {
       }
     }
   }
-  window.scrollTo(0, 0);
+  if (!only) window.scrollTo(0, 0);
   return covered;
+}
+
+// Given to the page while the camera is at the whole house: which of the rooms' names lie on each other.
+function findNamesOnNames() {
+  const names = [...document.querySelectorAll('.home-rooms span')].filter((el) => el.checkVisibility({ visibilityProperty: true })).map((el) => ({ says: el.textContent.trim(), box: el.getBoundingClientRect() }));
+  return names.length < 2 ? null : names.flatMap((a, i) => names.slice(i + 1).filter((b) => Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left) > 1 && Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top) > 1).map((b) => `"${a.says}" and "${b.says}"`));
 }
 
 // Given to the page: in how many frames she does what she was asked for while somebody still pressed the key for walking.
@@ -9227,6 +9239,16 @@ async function checkHomePlayed(baseUrl) {
           if (keeps) failures.push(`After a click on "Play as Cassie" ${name} the button "${keeps}" has the keyboard when she is given back: the old computer in the bedroom does not hear anybody any more, and Enter begins the game again. See focus in assets/js/scene/home/handover.js.`);
           await page.setViewport({ ...PLAYED_WIDE, deviceScaleFactor: 1 });
           for (const thing of await page.evaluate(findOverGame)) failures.push(`While Cassie is played ${thing} lies over the picture. It belongs to the page: hide it under .home-playing in assets/css/home-play.css.`);
+          await page.evaluate((theme) => { const select = document.querySelector('[data-theme-select]'); select.value = theme; select.dispatchEvent(new Event('change', { bubbles: true })); }, PLAYED_LETTERS);
+          for (const { stop, ...size } of PLAYED_SMALL) {
+            await page.setViewport({ ...size, deviceScaleFactor: 1 });
+            await page.evaluate(async () => { document.body.getBoundingClientRect(); await document.fonts.ready; });
+            for (const words of await page.evaluate(findButtonOnWords, stop)) failures.push(`The button "Play as Cassie" ${name} of ${size.width} x ${size.height} lies on the words ${words} in the letters of the theme ${PLAYED_LETTERS}. See .play-as in assets/css/home-house.css.`);
+            if (stop !== 'house') continue;
+            const pairs = await page.evaluate(findNamesOnNames);
+            if (!pairs) failures.push(`The rooms have no names over the whole house ${name} of ${size.width} x ${size.height}, so whether they lie on each other was not looked at.`);
+            else for (const pair of pairs) failures.push(`The rooms' names ${pair} lie on each other ${name} of ${size.width} x ${size.height} in the letters of the theme ${PLAYED_LETTERS}. See .home-rooms span in assets/css/home-house.css.`);
+          }
         }
         if (errors.length) failures.push(`"Play as Cassie" ${name} throws ${errors.length} error${errors.length === 1 ? '' : 's'}, first "${errors[0]}".`);
       } finally {
@@ -10849,6 +10871,8 @@ const CHECKS = [
   { run: checkThemeLife, served: true, guarantees: "Each theme's life starts when picked, hands index.html and projects.html back exactly as written, and never loads on a film page.",
     fault: [
       { breaks: 'a theme is never stopped when the visitor picks another', file: 'assets/js/theme-life.js', find: 'running.stop();', replace: '', says: 'was not given back as it was after leaving' },
+      { breaks: 'Paper still moves the text when its letters arrive after it was left', file: 'assets/js/theme-life.js', find: 'if (!pending && !stopped) pending', replace: 'if (!pending) pending', says: 'before their letters had arrived' },
+      { breaks: 'Forest drops its first leaves after it was left', file: 'assets/js/theme-life.js', find: 'timers.push(window.setTimeout(dropLeaf, 150 + i * 250));', replace: 'window.setTimeout(dropLeaf, 150 + i * 250);', says: 'forest-leaf' },
       { breaks: 'no theme has a life any more, in either list', file: 'assets/js/portfolio-v2.js', find: 'const themesWithLife = new Set([', replace: 'const themesWithLife = new Set([]); const planted = new Set([', also: [{ file: 'assets/js/theme-life.js', find: 'const lives = {', replace: 'const lives = {}; const planted = {' }], says: 'No theme is listed as having a life' }
     ] },
   { run: checkFilmType, served: true, guarantees: "Every film page keeps identical fonts, sizes, case, spacing and text marks under every theme.",
@@ -10871,8 +10895,6 @@ const CHECKS = [
       { breaks: 'the cat does not arrive', missing: 'assets/models/home/cat.json', says: 'never brought up its house with the cat in it' },
       { breaks: 'the cat is built 8 ms at a time however long a frame takes', file: 'assets/js/scene/home/warm.js', find: 'purse = Math.min(MOST, Math.max(LEAST, (now - last) * SHARE));', replace: 'purse = LEAST / 2;', says: 'frames to be built where a frame takes' },
       { breaks: 'a room leads to another page', file: 'index.html', find: 'data-room="study" href="#study"', replace: 'data-room="study" href="cv.html"', says: 'leads to cv.html and not to that room' },
-      { breaks: 'Paper still moves the text when its letters arrive after it was left', file: 'assets/js/theme-life.js', find: 'if (!pending && !stopped) pending', replace: 'if (!pending) pending', says: 'before their letters had arrived' },
-      { breaks: 'Forest drops its first leaves after it was left', file: 'assets/js/theme-life.js', find: 'timers.push(window.setTimeout(dropLeaf, 150 + i * 250));', replace: 'window.setTimeout(dropLeaf, 150 + i * 250);', says: 'forest-leaf' },
       { breaks: 'the canvas is made anew after it was drawn on', file: 'assets/js/scene/home/tour.js', find: '[sharpest, hairs] = LEVELS[level]; }', replace: '[sharpest, hairs] = LEVELS[level]; sharpen(); }', says: 'leaves the canvas empty' },
       { breaks: 'the page glides to a room and the camera with it', file: 'assets/css/home-house.css', find: 'html:has(body.home) { scroll-behavior: auto; }', replace: '', says: 'other rooms on the way' },
       { breaks: 'whoever comes back from another tab has everything drawn once more', file: 'assets/js/scene/home/tour.js', find: 'cancelAnimationFrame(asked); ', replace: '', says: 'heavier with every change of tab' },
@@ -10962,6 +10984,10 @@ const CHECKS = [
       { breaks: 'the page keeps the lens of the game', file: 'assets/js/scene/home/tour.js', find: 'Object.assign(camera, { fov: FOV, near: 0.4, far: 260 });', replace: '', says: 'does not get its lens back' },
       { breaks: 'the paint of the game does not compile', file: 'assets/js/scene/home/house.js', find: 'float inTheWay() {', replace: 'float inTheWay() { planted;', says: 'throws' },
       { breaks: 'the button lies on the name of a room', file: 'assets/css/home-house.css', find: 'left: 0; right: 0; width: max-content; margin: 0 auto; bottom: clamp(14px, 2.6vh, 28px);', replace: 'right: clamp(14px, 2.2vw, 34px); bottom: 70px;', says: 'lies on the words "Guest book"' },
+      { breaks: 'in a low window the button does not make way for the first words', file: 'assets/css/home-house.css', find: '.play-as[data-at="sky"] { translate: calc(50% + 1.6vw); }', replace: '', says: 'at the stop "sky" in the letters of the theme cyber' },
+      { breaks: 'in a narrow window the button stays in the middle, on the last dates of the timeline', file: 'assets/css/home-house.css', find: '.play-as[data-at="stairs"] { translate: calc(1.6vw - 50%); }', replace: '', says: 'at the stop "stairs" in the letters of the theme cyber' },
+      { breaks: 'the button does not come back into the middle over the whole house', file: 'assets/css/home-house.css', find: '.play-as[data-at="stairs"] { translate', replace: '.play-as:not([data-at="sky"]) { translate', says: 'at the stop "house" in the letters of the theme cyber' },
+      { breaks: 'the names of the rooms keep their size over a small house', file: 'assets/css/home-house.css', find: ' .home-rooms span { padding: 0.25em 0.5em 0.32em; font-size: clamp(0.66rem, min(1.42vw, 2.65vh), 0.9rem); }', replace: '', says: 'lie on each other' },
       { breaks: 'the game begins on a page that rests', file: 'assets/js/scene/home/handover.js', find: 'return over || button.hidden;', replace: 'return over;', says: 'begins although the phone was turned' },
       { breaks: 'a second finger takes the stick away from the first', file: 'assets/js/scene/home/play/play.js', find: 'if (!stick.on) Object.assign(stick,', replace: 'Object.assign(stick,', says: 'and she does not go' },
       { breaks: 'the letters go by their place alone', file: 'assets/js/scene/home/play/play.js', find: 'SAYS[key?.toLowerCase()] ?? code', replace: 'code', says: 'on a French keyboard' },

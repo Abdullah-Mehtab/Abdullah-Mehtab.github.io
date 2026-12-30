@@ -63,6 +63,8 @@ body[data-theme="paper"].home .home-words :is(h1, h2, h3, p) { translate: none !
 .home-rooms [data-room="stairs"] span { position: relative; bottom: 27%; }
 /* That of the garage hangs a little lower than the others, or it would hide the car's lamps. */
 .home-rooms [data-room="garage"] span { transform: translateY(88%); }
+/* In a low or a narrow window the house is small and its names with it, or they would lie on each other. */
+@media (min-aspect-ratio: 1000/1000) and (max-height: 599px), (min-aspect-ratio: 1000/1000) and (max-width: 1149px) { .home-rooms span { padding: 0.25em 0.5em 0.32em; font-size: clamp(0.66rem, min(1.42vw, 2.65vh), 0.9rem); } }
 
 .home-stairs .home-words { width: min(42vw, 640px); }
 /* The heading and all the lines have to stand in a short laptop window too. */
@@ -91,8 +93,15 @@ body.home-foot .site-header, body.home-foot .site-header.is-scrolled { backgroun
 .play-as:hover, .play-as:focus-visible { border-color: var(--text); background: var(--bg-deep); }
 body:is([data-theme="light"], [data-theme="paper"]) .play-as { background: color-mix(in srgb, var(--bg) 90%, transparent); }
 .home-foot .play-as { opacity: 0; pointer-events: none; }
-/* In a low window the timeline reaches down to the lower edge. The button is smaller there and ends before the dates begin. */
-@media (max-height: 719px) { .play-as { left: auto; right: 48.4%; margin: 0; min-height: 40px; padding: 0 14px; font-size: 0.86rem; } }
+/* In a low or a narrow window two columns of words reach down to it, how far depends on the letters a computer has: the first ones, which end just before the middle, and the timeline, which begins just after it. The button is smaller there and steps aside for both
+   while they are there (data-at is the stop whose words are there, from tour.js). Not for good: over the whole house only the middle is free, with a room's name on either side. */
+@media (min-aspect-ratio: 1000/1000) and (max-height: 719px), (min-aspect-ratio: 1000/1000) and (max-width: 1199px) {
+  .play-as { min-height: 40px; padding: 0 14px; font-size: 0.86rem; transition: background 160ms ease, border-color 160ms ease, opacity 300ms ease, translate 300ms ease; }
+  .play-as[data-at="sky"] { translate: calc(50% + 1.6vw); }
+  .play-as[data-at="stairs"] { translate: calc(1.6vw - 50%); }
+}
+/* In a window as low as a phone's on its side the names of the rooms need the middle as well. */
+@media (min-aspect-ratio: 1000/1000) and (max-height: 419px) { .play-as[data-at="house"] { opacity: 0; pointer-events: none; } }
 
 /* ---- a window taller than it is wide: a phone held upright ---- */
 /* The picture is the upper part of the window. The words come up from below, stay under it for a while and go away behind its lower edge. On the way to the next stop the picture opens to the foot of the window (--reaches, from tour.js), until the next words
