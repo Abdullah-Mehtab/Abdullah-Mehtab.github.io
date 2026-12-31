@@ -118,8 +118,13 @@ export function strider(coat, size, solid) {
   };
   const held = [0, 0, 0, 0]; function posed(keys, k) { let n = 1; while (n < keys.length - 1 && keys[n][0] < k) n += 1; const l = keys[n - 1], r = keys[n], e = clamp((k - l[0]) / (r[0] - l[0])); for (let i = 0; i < 4; i += 1) held[i] = mix(l[i + 1], r[i + 1], e); return held; }
   const fromHip = (leg, q, s, to) => { local(q.at, s, to); to.y += leg.sole; return to.sub(leg.hip); };
-  // Before she goes off, a paw that was just on its way comes down first, her hind paws well under her.
-  function planted(s, leg, q, dt) { if (q.t >= 1) { q.fold = q.toe = q.hangs = 0; return; } const end = leg.hind ? s.hips : s.chest, ahead = leg.hind ? 0.05 : 0.01, w = 0.040 * leg.side, cy = Math.cos(s.turn), sy = Math.sin(s.turn); q.t = Math.min(1, q.t + dt / 0.075); spot.set(end.at[0] + ahead * cy + w * sy, end.at[1], end.at[2] - ahead * sy + w * cy); ground(spot, end.at); const k = 1 - Math.exp(-dt * 42); q.at.lerp(spot, q.t >= 1 ? 1 : k); q.way += wrap(s.turn - q.way) * k; q.fold *= 1 - k; q.toe *= 1 - k; q.hangs *= 1 - k; }
+  // Before she goes off, a paw that was just on its way comes down first, her hind paws well under her. When she crouches for longer (BIDES, seconds), because she pulls up or goes back a step first, a paw that she has left behind (LEFT, metres) steps after her, first one and then the other.
+  const BIDES = 0.10, LEFT = 0.13; function planted(s, leg, q, dt) {
+    const end = leg.hind ? s.hips : s.chest, ahead = leg.hind ? 0.05 : 0.01, w = 0.040 * leg.side, cy = Math.cos(s.turn), sy = Math.sin(s.turn); spot.set(end.at[0] + ahead * cy + w * sy, end.at[1], end.at[2] - ahead * sy + w * cy);
+    if (s.t <= BIDES) q.steps = false; else if (q.t >= 1 && Math.hypot(spot.x - q.at.x, spot.z - q.at.z) > LEFT && !paws.some((other, i) => legs[i].hind === leg.hind && other.t < 1)) { q.t = 0; q.steps = true; }
+    if (q.t >= 1) { q.fold = q.toe = q.hangs = 0; return; } const was = q.t; q.t = Math.min(1, q.t + dt / (q.steps ? 0.11 : 0.075)); ground(spot, end.at); if (q.steps) spot.y += 0.03 * Math.sin(Math.PI * q.t);
+    const k = q.steps ? (q.t - was) / (1 - was) : 1 - Math.exp(-dt * 42); q.at.lerp(spot, q.t >= 1 ? 1 : k); q.way += wrap(s.turn - q.way) * k; q.fold *= 1 - k; q.toe *= 1 - k; q.hangs *= 1 - k;
+  }
   const QUICK = 40;          // how fast a paw follows where the flight wants it: 1 / QUICK seconds to speed up and as long to slow down
   function inAir(s, dt) {
     const { doing, jump: j } = s; if (!j) return; const kind = j.kind, rises = s.chest.vy ?? 0, down = [s.chest, s.hips].map(({ at }) => { const f = doing === "fly" && rises < 0.4 ? solid.floor(at[0], at[1] + 0.1, at[2], 1.6) : null; return { f, left: f === null ? 9 : (at[1] - f) / Math.max(1.2, -rises) }; }), long = j.long ?? 0.5, throws = doing === "push", table = FLIGHT[j.hang || kind === "hook" ? "hooks" : kind === "fall" || kind === "down" ? "drops" : "leaps"], v = j.fast ?? 0;

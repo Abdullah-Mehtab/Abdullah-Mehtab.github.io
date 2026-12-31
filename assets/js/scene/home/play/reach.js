@@ -36,7 +36,7 @@ export function reacher(walker, solid) {
   function begin(place_, at, hit, begins = null) {
     let pressed = false; const c = Math.cos(place_.way), s = -Math.sin(place_.way); goal.set(...at); above.copy(goal).setY(goal.y + OVER).addScaledVector(rests[0].set(c, 0, s), -0.02); rests.forEach((rest, i) => edge(place_, at, (i ? -1 : 1) * ASIDE, rest));
     const [cx, , cz] = place_.close, one = (goal.x - cx) * -s + (goal.z - cz) * c >= 0 ? 0 : 1;          // the paw on the side it is on
-    stand.begin(place_, (t) => {
+    stand.begin({ ...place_, quick: true }, (t) => {
       const k = t - UP - LOOKS; paws.forEach((paw, i) => { paw.share = soft((t - 0.04) / (UP * 0.85)); paw.at.copy(rests[i]); paw.fold = -0.25; paw.toe = 0; paw.steep = 0.5; if (i !== one || k <= 0) return;
         if (k < LIFTS) { const e = soft(k / LIFTS); paw.at.lerpVectors(rests[i], above, e); paw.at.y += 0.03 * Math.sin(Math.PI * e); paw.fold = mix(-0.25, -0.7, e); } else if (k < LIFTS + PRESSES) { const e = (k - LIFTS) / PRESSES; paw.at.lerpVectors(above, goal, e); paw.fold = mix(-0.7, -0.35, e); } else { const e = soft((k - LIFTS - PRESSES) / BACK); paw.at.lerpVectors(goal, rests[i], e); paw.at.y += 0.03 * Math.sin(Math.PI * e); paw.fold = mix(-0.35, -0.25, e); }
       }); if (!pressed && k >= LIFTS + PRESSES) { pressed = true; paws[one].at.copy(goal); hit(); } return k >= LIFTS + PRESSES + BACK;

@@ -23,6 +23,12 @@ uniform vec4 uCatPat;     // where Cassie last patted the paper, and when
 flat varying vec3 vColour; flat varying int vKind; flat varying vec4 vRoom; flat varying float vGlow; flat varying int vOutside;
 #ifdef PLAYED
 flat varying float vAiry;          // 1 for what hangs loose and nobody meets: leaves, cloth
+// What is built in and has been hit rocks on the edge of its foot (play/answers.js). uRockAt: the middle of its foot, and how far it leans; uRockBox: half as wide as it is, its height, half as deep, and which way it leans. The leaves of a plant (uRockLeaves) go along, further than the pot does the higher they are, and the less the further out they hang.
+uniform vec4 uRockAt; uniform vec4 uRockBox; uniform float uRockLeaves;
+vec3 rocked(vec3 p) {
+  vec3 o = p - uRockAt.xyz; bool inside = abs(o.x) < uRockBox.x && abs(o.z) < uRockBox.z && o.y > 0.0 && o.y < uRockBox.y; float much = inside ? 1.0 : vAiry * uRockLeaves * step(0.0, o.y) * step(o.y, 1.6) * (1.0 - smoothstep(0.30, 0.75, length(o.xz))); if (much == 0.0) return p; if (vAiry * uRockLeaves > 0.5) much *= 1.0 + 1.4 * smoothstep(0.0, 0.45, o.y - uRockBox.y);
+  float a = uRockAt.w * much, c = cos(a), s = sin(a); vec2 way = vec2(cos(uRockBox.w), -sin(uRockBox.w)); float edge = sign(a) * dot(abs(way), uRockBox.xz) * 0.9, along = dot(o.xz, way) - edge; return p + vec3(way * (along * c + o.y * s - along), o.y * c - along * s - o.y).xzy;
+}
 #endif
 #ifdef HAZE
 flat varying float vFlood; flat varying float vStill;          // 1 for what has floodlights of its own, and for water that lies still
@@ -55,6 +61,9 @@ void main() {
   if (uCloth > 0.0) at.z += (uCloth - 1.0) * at.y * at.y;          // its hem trails behind when it swings (play/cloth.js)
   #endif
   vec4 world = modelMatrix * vec4(at, 1.0); vWorld = world.xyz;
+  #ifdef PLAYED
+  if (uRockAt.w != 0.0) { world.xyz = rocked(world.xyz); vWorld = world.xyz; }
+  #endif
   #ifdef HUNG
   float since = uTime - uCatPat.w, away = distance(world.xyz, uCatPat.xyz); if (since >= 0.0 && since < 1.6) world.xyz += normalize(aFacing.xyz) * exp(-away * away * 9.0) * exp(-since * 3.4) * sin(since * 24.0 - away * 15.0) * 0.030;
   vRoom = max(uRooms[${KITCHEN}], uRooms[${GARAGE}]); vRoom.z = uRooms[room].z;     // the list runs from one lit room into another

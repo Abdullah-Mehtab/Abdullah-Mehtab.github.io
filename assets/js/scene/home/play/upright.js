@@ -6,7 +6,7 @@ import { LONG, MIDDLE } from "./stride.js";
 import { HEAD, HEAD_TALL, NOSE as SNOUT, TALL, WIDE } from "./roam.js";
 import { soft, wrap } from "../way.js";
 
-const [RISES, DOWN, TRIES, STALLS, LEAVES] = [0.52, 0.36, 2.8, 0.5, 1.3], TURNS = 0.7;          // seconds: until she is up, unless somebody says otherwise; until she is down again; how long she tries to walk there, and how long when she gets no nearer; how long she steps back afterwards at the most. TURNS: so far off her way, in radians, she only turns
+const [RISES, DOWN, TRIES, STALLS, LEAVES] = [0.52, 0.36, 2.8, 0.5, 1.3], TURNS = 0.7, [ROUND, HOPS, HELD, CALM] = [0.9, 0.5, 0.2, 0.9];          // seconds: until she is up, unless somebody says otherwise; until she is down again; how long she tries to walk there, and how long when she gets no nearer; how long she steps back afterwards at the most. TURNS: so far off her way, in radians, she only turns. ROUND, HOPS, HELD: whoever only wants something pressed (quick) does not wait for her to walk round it: what would take her longer than that (s) and is no further off (m), or where she has got no nearer for so long (s), she does in one small hop
 // Metres: how far ahead of her middle nothing may be over her, a little further than she looks before she ducks, and how far she goes back at the most to have room for all of her. LEAST: in metres a second, so fast she goes there when it is far.
 const NOSE = 0.54, AWAY = 0.26, LEAST = 0.7;
 
@@ -27,8 +27,10 @@ export function rearer({ me, told, leaps }, solid) {
   const v3 = () => new THREE.Vector3(), paws = [0, 1].map(() => ({ at: v3(), share: 0, fold: 0.05, toe: 0, steep: 1.25, pulls: false })), rears = { up: 0, paws }, spot = v3(); let now = null;
   // goal: the way she faces there, how far up her shoulders go, where her middle is before that and while she stands up (before, close), and in how many seconds she rises.
   // does: is asked in every picture how long she has stood there by now, puts her paws where they belong and says true once she is done. begins: she has arrived.
-  function begin(goal, does, begins = null) { now = { goal, does, begins, name: "comes", t: 0, up: 0, rest: Infinity, stalls: 0, backs: 0, freed: false, stood: null }; }
+  function begin(goal, does, begins = null) { now = { goal, does, begins, name: "comes", first: true, t: 0, up: 0, rest: Infinity, stalls: 0, backs: 0, freed: false, stood: null }; }
   function end() { if (now && now.name !== "ends") Object.assign(now, { name: "ends", t: 0, from: now.up, high: told.stays?.at ?? now.stood, free: freeAgain(now.goal.before, now.goal.way) ?? now.stood }); }
+  // One small hop to where she has to stand. Beside a shelf she cannot turn on the spot: her head is in it. The further it is the higher, so that she never comes down in a hurry (CALM, metres a second).
+  function hopsThere() { const { before, way, quick } = now.goal, low = (9.81 / 8) * (Math.hypot(before[0] - me.at[0], before[2] - me.at[2]) / CALM) ** 2, high = now.hops ? null : leaps.bow(before, [...(quick && low < 0.3 ? [Math.max(0.09, low)] : []), 0.35, 0.55, 0.75, 0.95]); if (!high) return false; now.hops = true; leaps.hop(before, way, false, high); return true; }
   // asked: somebody wants something else of her.
   function update(dt, asked) {
     if (!now) return; now.t += dt; const { t } = now, { way, up, close, before, rises = RISES } = now.goal;
@@ -42,10 +44,11 @@ export function rearer({ me, told, leaps }, solid) {
       const rest = wayThere(me, before, way); if (now.backs > 0) { now.backs -= dt; told.way = me.turn; told.much = 0.06; told.backs = true; return; } if (rest < now.rest - 0.04) { now.rest = rest; now.stalls = 0; } else now.stalls += dt;
       if (now.stalls > STALLS * 0.8 && !now.freed) { Object.assign(now, { freed: true, backs: 0.4, rest: Infinity, stalls: 0 }); return; } const tries = t < TRIES && now.stalls < STALLS;
       // Too close to it already, she takes a step or two backwards.
+      if (now.goal.quick && left < HOPS && !now.there && ((now.first && rest > ROUND) || now.stalls > HELD) && hopsThere()) return; now.first = false;
       if (tries && !now.there && isBehind(me, dx, dz, way)) { told.way = way; told.much = 0.06; told.backs = true; return; }
       if (tries && !now.there) { told.way = Math.atan2(-dz, dx); told.much = Math.abs(wrap(told.way - me.turn)) > TURNS ? 0.06 : left > 0.5 ? 0.7 : 0.35; return; } if (tries && Math.abs(off) > 0.3) { told.way = way; told.much = 0.06; return; } told.much = 0; if (me.speed > 0.06 && t < TRIES) return;
       // Where she gets round to it badly she takes one small hop, or leaves it.
-      if (left > 0.28 || Math.abs(off) > 0.5) { const high = now.hops ? null : leaps.bow(before, [0.35, 0.55, 0.75, 0.95]); if (!high) { now = null; told.errand = false; return; } now.hops = true; leaps.hop(before, way, false, high); return; } told.errand = false; Object.assign(now, { name: "stands", t: 0, stood: [...me.at] }); told.stays = { turn: way, at: before, stands: true };          // up first and then closer, or her head would go through the edge of what she stands up against
+      if (left > 0.28 || Math.abs(off) > 0.5) { if (!hopsThere()) { now = null; told.errand = false; } return; } told.errand = false; Object.assign(now, { name: "stands", t: 0, stood: [...me.at] }); told.stays = { turn: way, at: before, stands: true };          // up first and then closer, or her head would go through the edge of what she stands up against
       now.begins?.(); return;
     }
     if (now.name === "stands") {

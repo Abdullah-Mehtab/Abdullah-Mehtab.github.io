@@ -6,6 +6,7 @@ import { PUFFS, steam } from "../glow.js";
 import { ROOMS } from "../plan.js";
 import { MIDDLE } from "../shading.js";
 import { shadersOf, turn } from "../warm.js";
+import { ROCKS } from "./answers.js";
 
 const files = new URL("../../../../models/home/play/", import.meta.url).href;
 export const fetched = async (name) => { const answer = await fetch(`${files}${name}`); if (!answer.ok) throw new Error(`${name}: ${answer.status}`); return answer.blob(); };
@@ -25,7 +26,7 @@ function halos(list, shared, fades, least) {
 // between: the middle of the cat, and what may thin out before her (uBetween in house.js). comes: how much of the game is there (HANDOVER in shading.js). day: whether the page's colours make it day. clears: takes what has to be done when it cannot be finished.
 export async function bringCity({ shared, renderer, camera, scene }, between, comes, day, clears) {
   // It has a sheet of light, a size and a table of its own. How bright the rooms are, the time and the colours of the light it shares with the house.
-  const own = { ...shared, uBetween: between, uComes: comes, uGoes: { value: 0 }, uHaze: { value: 0 }, uPassed: { value: 0 }, uFlood: { value: 0 }, uGlints: { value: Array.from({ length: GLINTS }, () => new THREE.Vector4(0, -99, 0, 0)) } }, asked = later(fetched("city.bin.gz").then(unpacked)), table = JSON.parse(await (await fetched("city.json")).text()), get = (name) => (name === "light-screens.webp" ? black() : fetched(name.replace("light-", "city-"))), city = planHouse(table, own, { PLAYED: 1, HAZE: 1, GLINTS }), lights = lightsOf(get, own, renderer, day), { group, parts } = city, first = later(lights.first); clears.push(lights.end);          // planned first: that is what gives it a uThere of its own
+  const own = { ...shared, ...ROCKS, uBetween: between, uComes: comes, uGoes: { value: 0 }, uHaze: { value: 0 }, uPassed: { value: 0 }, uFlood: { value: 0 }, uGlints: { value: Array.from({ length: GLINTS }, () => new THREE.Vector4(0, -99, 0, 0)) } }, asked = later(fetched("city.bin.gz").then(unpacked)), table = JSON.parse(await (await fetched("city.json")).text()), get = (name) => (name === "light-screens.webp" ? black() : fetched(name.replace("light-", "city-"))), city = planHouse(table, own, { PLAYED: 1, HAZE: 1, GLINTS }), lights = lightsOf(get, own, renderer, day), { group, parts } = city, first = later(lights.first); clears.push(lights.end);          // planned first: that is what gives it a uThere of its own
   const lists = await unpack(await asked, table.corners, table.triangles, turn), scale = table.span / 65535; shapeParts(parts, lists);
   const middle = new THREE.Vector3().setScalar(-table.span / 2); for (const entry of table.parts) {
     const { geometry } = parts[entry.name], low = [Infinity, Infinity, Infinity], top = [-Infinity, -Infinity, -Infinity];

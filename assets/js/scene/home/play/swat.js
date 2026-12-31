@@ -4,7 +4,7 @@ import * as THREE from "../../../../vendor/three/three.module.min.js";
 import { mix, soft, wrap } from "../way.js";
 
 const REACH = 0.43, PAW = 0.032;                   // how far before her middle a thing may be for her paw to get behind it, in metres; how thick a paw is
-const [LOOKS, SHIFTS, OUT, PUSH, BACK, HOLDS] = [0.06, 0.10, 0.13, 0.10, 0.13, 0.26];    // seconds: she looks, shifts her weight, reaches, pushes, draws the paw back, and holds it up when the thing has gone
+const [LOOKS, SHIFTS, OUT, PUSH, BACK, HOLDS, STUCK] = [0.06, 0.10, 0.13, 0.10, 0.13, 0.26, 0.14];    // seconds: she looks, shifts her weight, reaches, pushes, draws the paw back, and holds it up when the thing has gone; and so long she tries in vain to get nearer or to turn
 
 export function swatter({ me, told }, things) {
   const v3 = () => new THREE.Vector3(), paw = { leg: 1, at: v3(), share: 0, fold: 0, toe: 0 }, last = v3(), speed = v3(), from = v3(), to = v3(), rest = v3(), way = v3(), seen = v3(); let now = null;          // seen: what she looks at meanwhile. Others tell her where to look as well (me.watches), and what is theirs is not touched here
@@ -42,8 +42,9 @@ export function swatter({ me, told }, things) {
     if (now.name === "holds") { before(0.22, w * 0.045, 0.13, paw.at); paw.fold += (-1.15 - paw.fold) * (1 - Math.exp(-dt * 12)); paw.toe = -0.3; if (since > HOLDS) next("downs"); return paw; }
     if (now.name === "downs") { if (since > 0.24) { const seen = t ? 0.9 : 0; if (since > 0.24 + seen) end(); return null; } return paw; } return null;
   }
+  // She walks up to the place as long as that gets her nearer. What holds her up may be the shelf on which it stands. It is the same with turning.
   function keys(dt) {
-    const { keys: k, side: w } = now, [x, y, z] = k.at, turn = Math.atan2(me.at[2] - z, x - me.at[0]); if (now.name === "faces") { told.errand = true; const off = wrap(turn - me.turn); if (k.comes?.() && now.since < 1.3 && Math.hypot(x - me.at[0], z - me.at[2]) > 0.47) { told.way = turn; told.much = 0.35; return null; } if (Math.abs(off) > 0.25 && now.since < 1.2) { told.way = turn; told.much = 0.06; return null; } told.much = 0; if (me.speed > 0.04 && now.since < 1.4) return null; told.errand = false; next("taps"); before(0.12, w * 0.05, 0.10, last); paw.at.copy(last); paw.leg = w > 0 ? 1 : 3; }
+    const { keys: k, side: w } = now, [x, y, z] = k.at, turn = Math.atan2(me.at[2] - z, x - me.at[0]); if (now.name === "faces") { told.errand = true; const off = wrap(turn - me.turn); const far = Math.hypot(x - me.at[0], z - me.at[2]); if (far < (now.best ?? Infinity) - 0.012) { now.best = far; now.nearer = now.since; } if (far > 0.47 && now.since < 1.3 && now.since - now.nearer < STUCK && Math.abs(off) < 1.2 && k.comes?.()) { told.way = turn; told.much = 0.35; return null; } if (Math.abs(off) < (now.least ?? Infinity) - 0.05) { now.least = Math.abs(off); now.turned = now.since; } if (Math.abs(off) > 0.25 && now.since < 1.2 && now.since - now.turned < STUCK) { told.way = turn; told.much = 0.06; return null; } told.much = 0; now.there ??= now.since; if (me.speed > 0.04 && now.since - now.there < 0.3) return null; told.errand = false; next("taps"); before(0.12, w * 0.05, 0.10, last); paw.at.copy(last); paw.leg = w > 0 ? 1 : 3; }
     told.much = 0; const down = 0.11, up = 0.13, s = now.since; paw.share = Math.min(1, (paw.share || 0) + dt / 0.12); me.shift = w * 0.022 * paw.share; if (now.taps >= k.times) { paw.share = 1 - soft(s / 0.25); if (s > 0.25) end(); return now ? paw : null; }
     // It counts in the first picture in which her paw is down. A slow machine may have none while it comes down.
     if (!now.down && s > down * 0.85) { now.down = true; k.hit(now.taps); }
