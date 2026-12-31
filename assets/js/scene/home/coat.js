@@ -10,7 +10,7 @@ const ROW = 512;                 // so many strands lie side by side in the pict
 
 const BLANK = Object.assign(new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1), { needsUpdate: true });
 // ---- light and fur, the same for skin and hair --------------------------------------------------------------------------------------------
-const LIGHT = /* glsl */`
+export const LIGHT = /* glsl */`
 uniform vec3 uKeyWay[2]; uniform vec3 uKeyTint[2]; uniform vec3 uAir[4]; uniform vec3 uEdge;
 vec3 air(vec3 n) { return max(uAir[0] + uAir[1] * n.x + uAir[2] * n.y + uAir[3] * n.z, uAir[0] * 0.12); }
 // The cool light behind her that lifts her off the room, on the velvet of her outline only.
@@ -75,7 +75,7 @@ uniform vec4 uGlass;
 
 // What a place on a hair looks like. c: its colour; way: which way the hair goes there; out: which way the skin under it faces; how: how far out on the hair, how much light gets in between the hairs there, how much of the first lamp, and how thin the skin is
 // (an ear) or, below 0, that it is a painted line and no hair; eye: from where one looks.
-const FUR = /* glsl */`
+export const FUR = /* glsl */`
 vec3 onHair(vec3 c, vec3 way, vec3 out_, vec3 at, vec4 how, vec3 eye) {
   vec3 T = normalize(way), N = normalize(out_), V = normalize(eye - at); if (how.w < -0.5) return c * (air(N) + 0.13 * uKeyTint[0]);          // the line of her mouth and of her closed lids: dark skin, no fur that could catch a light
   float deep = mix(0.60, 1.0, smoothstep(0.0, 0.80, how.x)) * mix(0.38, 1.0, how.y), tv = dot(T, V), sv = sqrt(max(1.0 - tv * tv, 0.0)), facing = clamp(dot(N, V), 0.0, 1.0); vec3 sum = c * air(normalize(N + 0.25 * V)) * deep;

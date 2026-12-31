@@ -4,6 +4,7 @@ import * as THREE from "../../../../vendor/three/three.module.min.js";
 import { clamp, soft, wrap } from "../way.js";
 import { quiet } from "../acts.js";
 import { along } from "../look.js";
+import { JUMPS } from "./leap.js";
 import { LONG, MIDDLE } from "./stride.js";
 
 // A house cat laps 3.5 times a second, give or take 0.4. Her tongue is out for half of that: it touches the water after 75 ms and is in again 70 ms later, with 3 cm between its highest and its lowest place (Reis, Jung, Aristoff and Stocker, Science 2010).
@@ -33,10 +34,10 @@ export function drinker({ me, told, spot, leaps }, all, sound, begins) {
   }
   // asked: somebody wants something else of her.
   function update(dt, asked) {
-    if (!now) return; now.t += dt; if (asked || !["walk", "rest", "rise", ...(now.name === "hops" ? ["fly"] : [])].includes(me.doing)) { end(); return; } told.runs = false; told.errand = true; told.backs = false; me.atWater = now.name !== "comes" && now.name !== "leaves"; const { t, to } = now;
+    if (!now) return; now.t += dt; if (asked || !["walk", "rest", "rise", ...(now.name === "hops" ? JUMPS : [])].includes(me.doing)) { end(); return; } told.runs = false; told.errand = true; told.backs = false; me.atWater = now.name !== "comes" && now.name !== "leaves"; const { t, to } = now;
     if (now.name === "drinks") { while (t >= LAPS[now.laps] + TOUCHES) { now.laps += 1; sound.lap(water); } me.watches = along(t, BENT) > 0.5 ? water : null; if (t > DONE + RISES + LICKS) end(); return; }
     // What holds her up on the way she gets over with one small hop. From the top of a wall she hops as well, once she is on her feet.
-    if (now.name === "leaves" && me.doing !== "walk") { told.way = me.turn; told.much = 0.06; return; } if (now.name !== "hops" && (t > TRIES || now.name === "leaves")) { now.name = "hops"; leaps.back(now.rim, now.turn); return; } if (me.doing === "fly") { me.duck = me.low = 0; return; }          // she comes down with her head up, over the rim and not against it
+    if (now.name === "leaves" && me.doing !== "walk") { told.way = me.turn; told.much = 0.06; return; } if (now.name !== "hops" && (t > TRIES || now.name === "leaves")) { now.name = "hops"; leaps.hop(now.rim, now.turn); return; } if (JUMPS.includes(me.doing)) { me.duck = me.low = 0; return; }          // she comes down with her head up, over the rim and not against it
     const dx = to[0] - me.at[0], dz = to[2] - me.at[2], left = Math.hypot(dx, dz), haste = (m) => (m > 0.5 ? 0.7 : m > 0.2 ? 0.35 : m > 0 ? 0.15 : 0.06);
     if (now.name === "comes") { if (left > 0.10) { told.way = Math.atan2(-dz, dx); told.much = haste(left); return; } now.name = "turns"; }
     if (now.name === "turns") { const rest = Math.hypot(water.x - me.at[0], water.z - me.at[2]) - (STANDS + LONG - MIDDLE); if (Math.abs(wrap(faces() - me.turn)) > 0.06 || Math.abs(rest) > NEAR || me.doing !== "walk") { told.way = faces(); told.much = haste(rest - NEAR); told.backs = rest < -NEAR; return; } }

@@ -55,6 +55,13 @@ export function clatter() {
       for (const [hz, wide, loud] of [[420, 0.8, 1], [2300, 0.6, 0.45]]) { const s = audio.createBufferSource(), band = audio.createBiquadFilter(), level = audio.createGain(); s.buffer = noise; s.loop = true; band.type = "bandpass"; band.frequency.value = hz; band.Q.value = wide; level.gain.value = loud; s.connect(band); band.connect(level); level.connect(g); s.start(t, some(0, 2)); s.stop(t + seconds + 0.32); }
       for (let k = 0.08; k < seconds + 0.2; k += some(0.03, 0.11)) plop(g, t + k, some(320, 1100), some(0.03, 0.07), some(0.1, 0.35));
     },
+    // The mouse: so many squeaks one after another, high and short, each of them up and down again.
+    squeaks(at, many) {
+      if (!audio) return; const to = voice(at, 0.16); let t = audio.currentTime + 0.004; for (let i = 0; i < many; i += 1) {
+        const hz = some(2900, 3500), long = some(0.06, 0.10); for (const [times, loud] of [[1, 0.5], [2, 0.10]]) { const o = audio.createOscillator(), g = audio.createGain(); o.frequency.setValueAtTime(hz * times * 0.78, t); o.frequency.exponentialRampToValueAtTime(hz * times * 1.28, t + long * 0.4); o.frequency.exponentialRampToValueAtTime(hz * times * 0.92, t + long); g.gain.setValueAtTime(0.0008, t); g.gain.exponentialRampToValueAtTime(loud, t + 0.008); g.gain.setValueAtTime(loud, t + long * 0.55); g.gain.exponentialRampToValueAtTime(0.0006, t + long); o.connect(g); g.connect(to); o.start(t); o.stop(t + long + 0.02); }
+        burst(to, t, long * 0.7, 3000, 9000, 0.05); t += long + some(0.03, 0.08);
+      }
+    },
     // Her tongue in the water, once.
     lap(at) { if (!audio) return; const t = audio.currentTime + 0.002, to = voice(at, 0.22); burst(to, t, 0.028, 900, 3600, 0.35); plop(to, t + 0.022, some(620, 880), 0.035, 0.35); },
     // Wet cloth that she sets swinging: a dull slap, and its edge after it.

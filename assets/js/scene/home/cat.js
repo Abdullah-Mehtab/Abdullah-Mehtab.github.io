@@ -28,7 +28,7 @@ const seenHairs = (high, distance) => clamp((1.9 * SIZE * high) / (2 * TAN * dis
 const toward = (now, goal, rate, dt) => now + (goal - now) * (1 - Math.exp(-dt * rate));
 const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
 // Whose lamps she stands in. Outside, before the front, it is the light that falls out of the room behind her.
-const roomOf = ({ x, y }) => (y > TOP - 0.1 ? ROOF : Math.abs(x) > EDGE ? STREET : Math.abs(x) < YARD + 0.1 ? STAIRS : y > STOREY - 0.1 ? (x < 0 ? STUDY : BEDROOM) : ALONG[BETWEEN.filter((edge) => x > edge).length]);
+export const roomOf = ({ x, y }) => (y > TOP - 0.1 ? ROOF : Math.abs(x) > EDGE ? STREET : Math.abs(x) < YARD + 0.1 ? STAIRS : y > STOREY - 0.1 ? (x < 0 ? STUDY : BEDROOM) : ALONG[BETWEEN.filter((edge) => x > edge).length]);
 
 // Her coat grows on a thread of its own (grow-aside.js), so that the page goes on moving and she is there sooner. The thread is started first and gets her file when that is there. A browser that has no such threads does it on the page's own, in small
 // pieces. what: her table, her file and how many of her hairs, once they are known.

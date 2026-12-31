@@ -1,6 +1,7 @@
 // ABOUTME: Cassie stands up against something on her hind legs and comes down again: the way there, how upright she is, and where her forepaws are meanwhile. What she does up there belongs to whoever sends her: scratch.js sharpens her claws, topple.js pushes a chair over.
 // ABOUTME: Where she goes is told to roam.js, how upright she is and where her forepaws are goes to stride.js. Whoever presses a key has her back at once.
 import * as THREE from "../../../../vendor/three/three.module.min.js";
+import { JUMPS } from "./leap.js";
 import { LONG, MIDDLE } from "./stride.js";
 import { HEAD, HEAD_TALL, NOSE as SNOUT, TALL, WIDE } from "./roam.js";
 import { soft, wrap } from "../way.js";
@@ -34,7 +35,7 @@ export function rearer({ me, told, leaps }, solid) {
     // Somebody has called her down and wants nothing more, and now her head is under the edge she stood up against. She would crouch there, so she takes a step or two back.
     if (now.name === "leaves") { const { free } = now, dx = free ? me.at[0] - free[0] : 0, dz = free ? me.at[2] - free[2] : 0, left = Math.hypot(dx, dz) < 2 * AWAY ? dx * Math.cos(way) - dz * Math.sin(way) : 0, goes = !asked && ["walk", "rest", "rise"].includes(me.doing) && t < LEAVES && left > 0.02; told.errand = told.backs = goes; if (goes) { told.runs = false; told.way = way; told.much = 0.06; } else now = null; return; }
     if (now.name === "comes") {
-      told.backs = false; if (asked || !["walk", "rest", "rise", ...(now.hops ? ["fly"] : [])].includes(me.doing)) { now = null; told.errand = false; return; } if (me.doing === "fly") return; told.errand = true; told.runs = false; const dx = before[0] - me.at[0], dz = before[2] - me.at[2], left = Math.hypot(dx, dz), off = wrap(way - me.turn);
+      told.backs = false; if (asked || !["walk", "rest", "rise", ...(now.hops ? JUMPS : [])].includes(me.doing)) { now = null; told.errand = false; return; } if (JUMPS.includes(me.doing)) return; told.errand = true; told.runs = false; const dx = before[0] - me.at[0], dz = before[2] - me.at[2], left = Math.hypot(dx, dz), off = wrap(way - me.turn);
       // First she turns to where she is going, or she would walk there in a curve and past it. Once there she only turns: that shifts her a little, and she would go to and fro.
       if (left < 0.12) now.there = true; else if (left > 0.28) now.there = false;
       // Something is in her way when she has got no nearer for a while: right beside a thing she cannot turn round. Then she steps back from it once, and tries again.
@@ -44,7 +45,7 @@ export function rearer({ me, told, leaps }, solid) {
       if (tries && !now.there && isBehind(me, dx, dz, way)) { told.way = way; told.much = 0.06; told.backs = true; return; }
       if (tries && !now.there) { told.way = Math.atan2(-dz, dx); told.much = Math.abs(wrap(told.way - me.turn)) > TURNS ? 0.06 : left > 0.5 ? 0.7 : 0.35; return; } if (tries && Math.abs(off) > 0.3) { told.way = way; told.much = 0.06; return; } told.much = 0; if (me.speed > 0.06 && t < TRIES) return;
       // Where she gets round to it badly she takes one small hop, or leaves it.
-      if (left > 0.28 || Math.abs(off) > 0.5) { const high = now.hops ? null : leaps.bow(before, [0.35, 0.55, 0.75, 0.95]); if (!high) { now = null; told.errand = false; return; } now.hops = true; leaps.back(before, way, false, high); return; } told.errand = false; Object.assign(now, { name: "stands", t: 0, stood: [...me.at] }); told.stays = { turn: way, at: before, stands: true };          // up first and then closer, or her head would go through the edge of what she stands up against
+      if (left > 0.28 || Math.abs(off) > 0.5) { const high = now.hops ? null : leaps.bow(before, [0.35, 0.55, 0.75, 0.95]); if (!high) { now = null; told.errand = false; return; } now.hops = true; leaps.hop(before, way, false, high); return; } told.errand = false; Object.assign(now, { name: "stands", t: 0, stood: [...me.at] }); told.stays = { turn: way, at: before, stands: true };          // up first and then closer, or her head would go through the edge of what she stands up against
       now.begins?.(); return;
     }
     if (now.name === "stands") {

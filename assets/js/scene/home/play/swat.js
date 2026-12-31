@@ -9,8 +9,9 @@ const [LOOKS, SHIFTS, OUT, PUSH, BACK, HOLDS] = [0.06, 0.10, 0.13, 0.10, 0.13, 0
 export function swatter({ me, told }, things) {
   const v3 = () => new THREE.Vector3(), paw = { leg: 1, at: v3(), share: 0, fold: 0, toe: 0 }, last = v3(), speed = v3(), from = v3(), to = v3(), rest = v3(), way = v3(), seen = v3(); let now = null;          // seen: what she looks at meanwhile. Others tell her where to look as well (me.watches), and what is theirs is not touched here
   const side = (at) => { const dx = at.x - me.at[0], dz = at.z - me.at[2]; return dx * Math.sin(me.turn) + dz * Math.cos(me.turn) > 0 ? 1 : -1; }, before = (ahead, aside, high, out) => { const c = Math.cos(me.turn), s = Math.sin(me.turn), [x, , z] = me.chest.at; return out.set(x + c * ahead + s * aside, me.chest.at[1] + high, z - s * ahead + c * aside); };
-  function begin() {
-    if (now || !["walk", "rest", "rise"].includes(me.doing)) return; const t = things.near(me); now = { t, name: t ? "comes" : "looks", since: 0, taps: 0, all: 0, side: t ? side(t.at) : Math.random() < 0.5 ? 1 : -1, plain: !t, ball: (t?.round && t.wide > 0.03) || t?.rolls.length > 0 || Boolean(t && things.leaning(t)), reach: REACH + (t?.large ? t.wide - 0.06 : 0) }; paw.share = 0; me.watches = t ? seen.copy(t.at) : null;
+  // walks: somebody presses a key to go on meanwhile. With nothing before her she swipes in passing then and does not stop for it.
+  function begin(walks = false) {
+    if (now || !["walk", "rest", "rise"].includes(me.doing)) return; const t = things.near(me); now = { t, passes: walks && !t && me.doing === "walk", name: t ? "comes" : "looks", since: 0, taps: 0, all: 0, side: t ? side(t.at) : Math.random() < 0.5 ? 1 : -1, plain: !t, ball: (t?.round && t.wide > 0.03) || t?.rolls.length > 0 || Boolean(t && things.leaning(t)), reach: REACH + (t?.large ? t.wide - 0.06 : 0) }; paw.share = 0; me.watches = t ? seen.copy(t.at) : null;
   }
   const next = (name) => { now.name = name; now.since = 0; };
   // Taps at places she is told, one after another: place() says where the next one is, hit(n) hears of each. comes: tells whether she can step up to it, if it is too far for her paw.
@@ -21,7 +22,7 @@ export function swatter({ me, told }, things) {
 
   // Says where her paw is, and goes on with what it does. Gives back null when it has nothing to do.
   function update(dt) {
-    if (!now) return null; now.since += dt; now.all += dt; const { t, since } = now, wants = told.much > 0.05 && !told.errand; if ((wants && now.name !== "taps") || !["walk", "rest", "rise"].includes(me.doing) || now.all > 7) { end(); return null; }
+    if (!now) return null; now.since += dt; now.all += dt; const { t, since } = now, wants = told.much > 0.05 && !told.errand; if ((wants && now.name !== "taps" && !now.passes) || !["walk", "rest", "rise"].includes(me.doing) || now.all > 7) { end(); return null; }
     if (now.keys) return keys(dt); if (t) me.watches = seen.copy(t.at); const turn = t ? Math.atan2(me.at[2] - t.at.z, t.at.x - me.at[0]) : me.turn, off = wrap(turn - me.turn), far = t ? Math.hypot(t.at.x - me.at[0], t.at.z - me.at[2]) : 0;
     if (now.name === "comes") {
       // A few steps, until it lies right before her. told.errand: these are her own steps and nobody's keys.
@@ -48,7 +49,7 @@ export function swatter({ me, told }, things) {
     if (!now.down && s > down * 0.85) { now.down = true; k.hit(now.taps); }
     to.set(x, y, z); rest.copy(to); rest.y += 0.075; if (s < down) { const e = soft(s / down); paw.at.lerpVectors(last, to, e); paw.at.y += 0.03 * Math.sin(Math.PI * e); } else { paw.at.lerpVectors(to, rest, soft((s - down) / up)); if (s > down + up) { last.copy(paw.at); now.taps += 1; now.down = false; now.since = 0; k.at = k.place(); } } paw.fold = -0.35; paw.toe = -0.15; return paw;
   }
-  return { begin, tap, update, end, get busy() { return Boolean(now); },
+  return { begin, tap, update, end, get busy() { return Boolean(now); }, get passes() { return Boolean(now?.passes); },
     // Her paw is down again and she only looks after what she has hit: whoever still holds the key for walking need not wait for that.
     get done() { return !now || (now.name === "downs" && now.since > 0.24); },
     get paws() { return Boolean(now) && now.name !== "comes"; },

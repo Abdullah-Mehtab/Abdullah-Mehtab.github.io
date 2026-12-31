@@ -8835,7 +8835,7 @@ async function whereCamera(goal, most) {
 // "Play as Cassie" is the other way round. Its scripts and models are nearly six megabytes, in folders called play, and whoever only reads the page must
 // not fetch any of them: they are for a click on the button (handover.js).
 const HOUSE_SCRIPTS = 'assets/js/scene/home';
-const GAME_FILES = ['house.json', 'house.bin.gz', 'house-leaves.bin.gz', 'light-lamps.webp', 'light-sky.webp', 'light-sun.webp', 'light-screens.webp', 'city.json', 'city.bin.gz', 'city-lamps.webp', 'city-sky.webp', 'city-sun.webp', 'lamps.json', 'probes.json'];
+const GAME_FILES = ['house.json', 'house.bin.gz', 'house-leaves.bin.gz', 'light-lamps.webp', 'light-sky.webp', 'light-sun.webp', 'light-screens.webp', 'city.json', 'city.bin.gz', 'city-lamps.webp', 'city-sky.webp', 'city-sun.webp', 'lamps.json', 'probes.json', 'trails.json'];
 async function checkHomeAsksForAll() {
   const readText = (path) => readFile(resolve(repoRoot, path), 'utf8');
   const home = await readText('assets/js/scene/home.js');
@@ -9221,7 +9221,10 @@ async function sitAndPutBack(frames) {
   wake(cup);
   buttons.press(buttons.buttons[0]);
   const { room } = buttons.buttons[0];
+  Object.defineProperty(playing.hunt, 'caught', { get: () => 2, configurable: true }); // as if she had caught two mice
   await next(40);
+  const drawn = () => (playing.chalk.mesh.parent && playing.chalk.mesh.visible ? playing.chalk.mesh.count : 0);
+  if (drawn() !== 2) wrong.push(`has caught two mice, and ${drawn()} paws are drawn on the wall in the yard. See shows in assets/js/scene/home/play/chalk.js`);
   if (shared.uRooms.value[room].x > 0.1) wrong.push('has a lamp turned off, and the room stays light');
   key('keydown', 'Escape');
   key('keyup', 'Escape');
@@ -9232,10 +9235,12 @@ async function sitAndPutBack(frames) {
   back.click();
   const home = () => Math.hypot(cup.at.x - cup.home.x, cup.at.y - cup.home.y - cup.mid, cup.at.z - cup.home.z) < 0.01 && !cup.hops;
   if (!(await until(() => !playing.paused && home() && shared.uRooms.value[room].x > 0.9, frames))) wrong.push(`puts everything back, and ${playing.paused ? 'the game does not go on' : home() ? 'the lamp stays off' : 'the cup does not come back'}`);
+  if (drawn() !== 2) wrong.push(`puts everything back, and of the two chalk paws in the yard ${drawn()} are left. They stay until the game ends`);
+  window.chalkedWall = playing.chalk.mesh;
   return wrong;
 }
 
-// Given to the page: one click beside the chair in the yard, one before the net of onions and one before the balance in the store, two in a row at the cup beside the lantern in the courtyard, one at something beside the water with E in the middle of it, and one before the bell at its tree. They do what they say, and the last puts everything back. Says what went wrong.
+// Given to the page: one click at something beside the water with E in the middle of it, one beside the chair in the yard, one before the net of onions and one before the balance in the store, two in a row at the cup beside the lantern in the courtyard, and one before the bell at its tree. They do what they say, and the last puts everything back. Says what went wrong.
 async function clickAbout(frames) {
   const { playing, camera, shared } = window.homeHouse;
   const { walker: { me, place, spot }, eye, things, swings, buttons, drinks } = playing;
@@ -9263,6 +9268,19 @@ async function clickAbout(frames) {
     key('keyup', 'KeyF');
     return said;
   };
+  // Her paw is at something beside the water, and in the middle of it somebody presses E: she lets go of it and drinks. On 2026-12-31 both went on together, and the game stood still for seven seconds. This comes first: the chair may fall onto what stands there.
+  const { water, thing } = drinks.places.flatMap((place_) => things.things.filter(({ large, home }) => !large && Math.hypot(home.x - place_.at[0], home.z - place_.at[2]) < 1.3 && Math.abs(home.y - place_.at[1]) < 0.6).map((one) => ({ water: place_, thing: one })))[0];
+  let pats = false;
+  for (let k = 0; k < 8 && !pats; k++) {
+    await click(thing.home, 0.4 * Math.cos(k * 0.785), 0.4 * Math.sin(k * 0.785), '');
+    pats = playing.swat.busy && playing.swat.thing === thing;
+  }
+  playing.use(water);
+  if (!pats) wrong.push('finds nothing beside the water that she could pat, so E in the middle of that was not tried');
+  else if (!(await until(() => drinks.act()))) wrong.push('presses E at the water while her paw is at something beside it, and she does not drink');
+  key('keydown', 'KeyW');
+  await next(8);
+  key('keyup', 'KeyW');
   const chair = things.larger.find(({ name }) => name === 'chair');
   if (!(await click(chair.home, 0.1, 0.8, tip.closest('body').querySelector('.play-pads').hidden ? 'knock over' : ''))) wrong.push('stands beside the chair in the yard, and nothing says that she can knock it over');
   if (!(await until(() => chair.large.upset && chair.asleep))) wrong.push('clicks beside the chair in the yard, and it stays on its feet');
@@ -9284,19 +9302,6 @@ async function clickAbout(frames) {
   key('keyup', 'KeyF');
   if (!(await until(() => Math.hypot(cup.at.x - cup.home.x, cup.at.z - cup.home.z) > 0.04))) wrong.push('clicks at the cup beside the lantern in the courtyard, and the cup stays where it is');
   if (!(await until(() => shared.uRooms.value[lantern.room].x < 0.1))) wrong.push('clicks twice in a row beside the lantern in the courtyard, and the second click is lost');
-  // Her paw is at something beside the water, and in the middle of it somebody presses E: she lets go of it and drinks. On 2026-12-31 both went on together, and the game stood still for seven seconds.
-  const { water, thing } = drinks.places.flatMap((place_) => things.things.filter(({ large, home }) => !large && Math.hypot(home.x - place_.at[0], home.z - place_.at[2]) < 1.3 && Math.abs(home.y - place_.at[1]) < 0.6).map((one) => ({ water: place_, thing: one })))[0];
-  let pats = false;
-  for (let k = 0; k < 8 && !pats; k++) {
-    await click(thing.home, 0.4 * Math.cos(k * 0.785), 0.4 * Math.sin(k * 0.785), '');
-    pats = playing.swat.busy && playing.swat.thing === thing;
-  }
-  playing.use(water);
-  if (!pats) wrong.push('finds nothing beside the water that she could pat, so E in the middle of that was not tried');
-  else if (!(await until(() => drinks.act()))) wrong.push('presses E at the water while her paw is at something beside it, and she does not drink');
-  key('keydown', 'KeyW');
-  await next(8);
-  key('keyup', 'KeyW');
   const bell = buttons.buttons.find((button) => button.bell);
   if (!(await click({ x: bell.at[0], y: 0, z: bell.at[2] }, 0.2, 0.75, 'put everything back'))) wrong.push('stands before the bell at the tree, and nothing says what it is for');
   if (!(await until(() => things.away() === 0 && beam.still && document.querySelector('.play-note').textContent.includes('goes back')))) wrong.push(`clicks before the bell at the tree, and ${things.away()} things stay where they lie`);
@@ -9512,6 +9517,7 @@ async function checkHomePlayed(baseUrl) {
           await page.keyboard.press('Escape');
         }
         await page.waitForFunction(() => !window.homeHouse.playing && !document.querySelector('.play-dip'), { timeout: PAGE_PATIENCE_MS });
+        if (await page.evaluate(() => Boolean(window.chalkedWall?.parent))) failures.push(`After "Play as Cassie" ${name} the chalk paws for the mice she has caught stay on the page's wall. See close and finish in assets/js/scene/home/play/play.js.`);
         const goesOn = await page.evaluate(() => window.homeHouse.w.here.name);
         if (goesOn !== 'kitchen') failures.push(`Whoever stops playing Cassie ${name} in the kitchen finds the page at its stop "${goesOn}". See STOP_OF in assets/js/scene/home/play/play.js.`);
         const after = await page.evaluate(readPlayedPage);
@@ -10017,14 +10023,14 @@ async function checkCassiePlayed() {
 
 // What she does in places where only a straight way in the middle had ever been tried: beside the banister, at the foot of a wall, behind a bed. Six pairs of
 // eyes found these on 2026-12-30, after every check above had passed.
-const PLAY_STAIR = { x: -8.75, from: -5, to: -5.45, up: Math.PI / 2 }; // the stairs to the roof on the left: two steps of them, a start on every centimetre
+const PLAY_STAIR = { x: -9.1, from: -5, to: -5.45, up: Math.PI / 2 }; // the stairs to the roof on the left, close by their wall: two steps of them, a start on every centimetre
 const PLAY_SETS_OFF = { within: 1.2, far: 0.4 }; // s, m. At one start in 45 she never got away, the edge of the step after the next one before her forehead
 const PLAY_LEGS = 0.42; // m a paw may be over the floor under its end of her on the way down: 0.34 now, 0.78 when a hind leg stood up over her back
 const PLAY_HANGS = [[3.57, 0, -16.42, 1.59], [-5.9, 6.6, -0.24, 2.07], [0.6, 0, -16.4, 1.57], [-8.82, 3.3, -1.01, 1.57]]; // under an edge she pulls herself up to, and which way she looks: the yard's wall, the pavilion on the roof, the terrace
 const PLAY_HEAD = 3; // pictures in which her head may be inside of what she hangs on, of 33: none now, up to 15 with her back to it
-const PLAY_FRONTS = [[13.5, -1.2], [-13.5, -1.95], [6.5, -1.95], [-12.5, -2.35]]; // where on the road she sets off towards the shops across it, and which way
+const PLAY_FRONTS = [[13.5, -1.2], [-13.5, -1.95], [6.5, -1.95], [-12.5, -2.35], [-6.88, -1.92], [-6.8, -1.92]]; // where on the road she sets off towards the shops across it, and which way
 const PLAY_LEDGES = { most: 3 }; // of the 24 jumps to the bedroom's window sill, how many may end in climbing up and slipping off again: one now, six when she turned her nose to the pane
-const PLAY_FLIGHTS = [[0.92, 1.47, -5.55, -Math.PI / 2, 0], [1.4, 1.1, -5.55, -Math.PI / 2, 0], [5, 2.88, -2.13, 0.32, 3], [-7.73, 6.18, -3.65, 4.57, 3], [13.1, 2.88, -1.32, 5.13, 3]]; // x, y, z, which way, and how many jumps on it: off the stairs between two bars of the banister, and from the top of a shelf up against the ceiling
+const PLAY_FLIGHTS = [[0.92, 1.47, -5.55, -Math.PI / 2, 0], [1.4, 1.1, -5.55, -Math.PI / 2, 0], [5, 2.88, -2.13, 0.32, 3], [-7.73, 6.18, -3.65, 4.57, 3], [13.1, 2.88, -1.32, 5.13, 3], [-2.09, 3.12, -5.7, -1.0708, 0], [-2.15, 3.12, -5.7, -1.0708, 0]]; // x, y, z, which way, and how many jumps on it: off the stairs between two bars of the banister, and from the top of a shelf up against the ceiling
 const PLAY_AIR = 0.35; // s she may be in the air without moving: 0.55 when only her shoulders, her hips and her head felt what they flew against, up to 2.35 when a ceiling did not press her down
 const PLAY_FLOWN = 100; // pictures in the air on all of these flights together that there have to be at least, or nothing was measured: 177 now
 // Four more pairs of eyes, a few hours later on the same day, looked at what had been mended until then.
@@ -10391,9 +10397,10 @@ async function checkCassieMoves() {
 
   // She drinks until she has had enough: her tongue goes out, again and again, and then she looks up and is done.
   const [{ at: [x, y, z], over }] = both.flatMap(({ table }) => table.marks.filter(({ what }) => what === 'drinks'));
-  const thirsty = stands(x + 0.8, y - over, z, Math.PI, 0.5);
-  if (thirsty) {
-    let [laps, tongue, done] = [0, 0, false];
+  // From beside it, and from the top of the wall over it, where she has to hop down first.
+  for (const [thirsty, hops] of [[stands(x + 0.8, y - over, z, Math.PI, 0.5), false], [stands(x + 0.38, y + 0.32, z - 0.51, -0.74, 0.1), true]]) {
+    if (!thirsty) { failures.push(`Cassie cannot stand ${hops ? 'on the wall over' : 'beside'} the water at ${at([x, y, z])}, so whether she drinks there was not tried.`); continue; }
+    let [laps, tongue, done, crouched] = [0, 0, false, false];
     const drinks = drinker(thirsty, both, { lap() { laps++; } }, () => {});
     drinks.begin(drinks.places[0]);
     for (let t = 0; t < 20 && !done; t += PLAY_FRAME) {
@@ -10402,18 +10409,181 @@ async function checkCassieMoves() {
       thirsty.move(PLAY_FRAME);
       const act = drinks.act();
       tongue = Math.max(tongue, act?.tongue ?? 0);
+      crouched ||= thirsty.me.doing === 'gather';
       done = laps > 0 && !act;
     }
-    if (laps < 10 || tongue < 0.9 || !done) failures.push(`Cassie does not drink as she should: ${laps} laps, floor 10, her tongue ${(tongue * 100).toFixed(0)}% out, floor 90%${done ? '' : ', and after twenty seconds she is still at it'}. See act and update in assets/js/scene/home/play/drink.js.`);
+    if (hops && !crouched) failures.push('From the top of a wall Cassie shoots off to the water without crouching. See hop in assets/js/scene/home/play/leap.js.');
+    if (laps < 10 || tongue < 0.9 || !done) failures.push(`Cassie does not drink as she should${hops ? ' when she has to hop down to the water' : ''}: ${laps} laps, floor 10, her tongue ${(tongue * 100).toFixed(0)}% out, floor 90%${done ? '' : ', and after twenty seconds she is still at it'}. See act and update in assets/js/scene/home/play/drink.js.`);
   }
 }
 
+// How she goes over from one thing into the next while somebody goes on pressing. Until 2026-12-31 the rest of a step was thrown away at every change, a landing stopped her and pulled her down, a leap at something that got away ended in a standstill, she ran into walls and stopped dead at every edge, stood before a platform for ever because she took its lid for a ceiling, and went up and down stairs in jolts.
+// Somebody who played her for a minute saw her stop hard some 25 times, and seven times after that. x, y, z and which way, how fast she is when it begins (m/s), what is pressed and for how many seconds. slowest: m/s she has to keep all the time from the second one on that is given with it; jolt: by how much the speed of her hips, her chest or her head may change from one picture to the next (m/s), and brake: by how much that of all of her.
+const PLAY_FLOWS = [
+  { says: 'runs through the yard and leaps twice', at: [-0.6, 0, -15.8, 0], fast: 0, does: [['runs', 1.2], ['leaps', 0.75], ['leaps', 1]], slowest: [3.7, 1.15], jolt: 1.4, lands: 2 },
+  { says: 'trots through the yard and leaps', at: [-0.6, 0, -15.8, 0], fast: 0, does: [['walks', 2], ['leaps on', 1.4]], slowest: [1.5, 2], jolt: 1.4, lands: 1 },
+  { says: 'runs at a mouse that gets away', at: [-0.6, 0, -15.8, 0], fast: 4.7, does: [['runs', 0.3], ['misses', 1.4]], slowest: [2.2, 0.1], jolt: 1.8, lands: 1 },
+  { says: 'walks at the platform before the shops, up, along it and down again', at: [15.6, 0, 11.75, Math.PI], fast: 1, does: [['walks', 4]], slowest: [0.6, 0.1], brake: 0.6, up: 0.3, lands: 2 },
+  { says: 'runs at the platform before the shops, up, along it and down again', at: [15.7, 0, 11.75, Math.PI], fast: 4.7, does: [['runs', 1.45]], slowest: [2.2, 0.1], up: 0.3, lands: 2 },
+  { says: 'runs along the kitchen counter and off its end', at: [6, 0.9, -3, Math.PI], fast: 4, does: [['runs', 1.05]], slowest: [3.6, 0.1], down: 0.8, lands: 1 },
+  { says: "runs at the yard's far wall", at: [8, 0, -13.4, Math.PI / 2], fast: 4.7, does: [['runs', 1.2]], brake: 0.9 },
+  { says: 'runs at the open edge upstairs', at: [1, 3.3, -7, Math.PI], fast: 4.7, does: [['runs', 0.9]], brake: 0.9, stays: 3.2 },
+  { says: 'runs at the railing upstairs', at: [1, 3.3, -9.8, Math.PI], fast: 4.7, does: [['runs', 0.9]], brake: 0.9, stays: 3.2 },
+  { says: 'walks at the gap between the bed on the roof and its wall, which is narrower than she is long', at: [-1.56, 7.01, -8.18, 1.35], fast: 1, does: [['walks', 1.4]], jolt: 1.4, stays: 6.9, lands: 1 },
+  { says: 'leaps onto the narrow top of a wall on the roof and stands across it', at: [1.536, 6.6, -8.273, 0.194], fast: 0, does: [['runs', 0.24], ['leaps', 0.9]], brake: 1.3, up: 0.3, lands: 1 },
+  { says: 'walks up the stairs in the courtyard', at: [2.85, 0, -6.2, Math.PI], fast: 1, does: [['walks', 3.4]], jolt: 1.35, up: 1.4 },
+  { says: 'runs down the stairs in the courtyard', at: [-0.2, 1.65, -6.1, 0], fast: 4.7, does: [['runs', 1.1]], jolt: 1.9, down: 1.2, lands: 0 }
+];
+// Running down both flights of them from many places, x from and to, y, z, and as fast as this when it begins: how often she flies off them. 0 of 140 now, 86 when she looked over two stairs at once and measured from her body.
+const PLAY_DOWNS = { from: [[-0.25, 0.35, 1.65, -6.1], [-3, -2.45, 3.3, -6.15]], fast: [1, 3, 4.7], most: 2, least: 60 };
+const PLAY_HOPS = { every: 2, away: 0.75, stops: 0.9, jolt: 3.4, least: 8 }; // every so many of her places to lie down she is sent to from so far away (m): by how much she may get slower at once (m/s), 0.6 now and up to 1.9 when she came down like a stone, and how much her hips, her chest or her head may be jolted, 2.9 now and up to 5.4 when she shot off without crouching
+// Pounced with something in between she is caught on it in the air and pushes herself off. Until 2026-12-31 she then came down on a mouse that was no longer there, and the game stood still. The last of them is at the trunk of the tree: right over the ground she took hold of it, and hung there with her hips in the earth. x, y, z and which way, how far off what she pounces at is (m), and how fast she comes (m/s).
+const PLAY_BLOCKED = [[8.155, 0.001, -10.891, 5.748, 1.75, 1.4], [4.925, 3.322, -1.119, 2.692, 1.48, 4.7], [-9.217, -0.092, 10.456, 5.197, 1.61, 4.7], [3.876, 0, -0.453, 1.956, 1.29, 1.4], [16.07, 0.001, -8.005, 1.725, 1.3, 1.4], [0.566, 0.001, -15.228, 3.538, 1.5, 4.7], [4.64, -0.02, -12.79, 3.52, 0.79, 1.4]];
+const PLAY_SWIPES = { slowest: 0.75, most: 1.3 }; // m/s: how slow she gets at the most when she swipes at nothing while she walks, and what counts as slowing down for it
+async function checkCassieFlows() {
+  const [{ roamer, BOWS }, { strider }, { swatter }, { PERCHES }, { Skeleton }, { Quaternion }] = await Promise.all(['play/roam.js', 'play/stride.js', 'play/swat.js', 'play/perches.js', 'grow.js'].map(importHouseSums).concat(import(pathToFileURL(resolve(repoRoot, 'assets/vendor/three/three.core.min.js')).href)));
+  const { solid } = await cassiesWorld();
+  const bones = new Skeleton(JSON.parse(await readFile(resolve(repoRoot, 'assets/models/home/cat.json'), 'utf8')));
+  const from = ([x, y, z, way], fast) => {
+    const roam = roamer(solid);
+    const { me } = roam;
+    roam.place([x, solid.floor(x, y + 0.4, z, 0.8) ?? y, z], way);
+    me.speed = fast;
+    for (const end of [me.chest, me.hips]) [end.v[0], end.v[2]] = [Math.cos(way) * fast, -Math.sin(way) * fast];
+    return roam;
+  };
+  const at = (point) => point.map((v) => v.toFixed(1)).join(', ');
+  // Where her hips, her chest and her head are, once she has been moved.
+  const drawn = (me) => {
+    const legs = strider({ bones }, 0.38, solid);
+    const turns = Array.from({ length: bones.count }, () => new Quaternion());
+    return () => {
+      bones.solve(turns, bones.poses.stand.sizes, legs.stride(me, PLAY_FRAME, turns));
+      const [c, n] = [Math.cos(me.turn), Math.sin(me.turn)];
+      return ['root', 'chest', 'head'].map((name) => { const [a, b, d] = Array.from(bones.world[bones.at[name]].elements).slice(12, 15).map((v) => v * 0.38); return [me.at[0] + a * c + d * n, me.at[1] + b, me.at[2] - a * n + d * c]; });
+    };
+  };
+  const speedsOf = (now, last) => now.map((point, k) => point.map((v, i) => (v - last[k][i]) / PLAY_FRAME));
+  const joltOf = (goes, went) => Math.max(...goes.map((v, k) => Math.hypot(...v.map((q, i) => q - went[k][i]))));
+  for (const { says, at, fast, does, slowest, jolt, brake, up, down, stays, lands } of PLAY_FLOWS) {
+    const roam = from(at, fast);
+    const { me, told, leaps } = roam;
+    const posed = drawn(me);
+    const way = at[3];
+    let [t, slow, hardest, worst, touched, high, was, speeds] = [0, Infinity, 0, 0, 0, me.at[1], [...me.at], null];
+    let [low, joints, doing, before] = [me.at[1], null, me.doing, fast];
+    for (const [what, long] of does) for (let i = 0; i < Math.round(long / PLAY_FRAME); i++) {
+      if (i === 0 && what.startsWith('leaps')) told.jumps = true;
+      if (i === 0 && what === 'misses') { const [x, y, z] = me.at; leaps.pounce(() => [x + 2 * Math.cos(way), y, z - 2 * Math.sin(way)], 0.11, false); }
+      Object.assign(told, { way, much: 1, runs: !['walks', 'leaps on'].includes(what) });
+      roam.move(PLAY_FRAME);
+      t += PLAY_FRAME;
+      const now = posed();
+      const speed = Math.hypot(me.at[0] - was[0], me.at[2] - was[2]) / PLAY_FRAME;
+      const goes = joints && speedsOf(now, joints);
+      if (t > 0.05) hardest = Math.max(hardest, before - speed);
+      if (slowest && t > slowest[1]) slow = Math.min(slow, speed);
+      // Pushing off she throws herself up, and that is as sudden as it is meant to be.
+      if (speeds && t > 0.1 && !['gather', 'push'].includes(me.doing) && !['gather', 'push'].includes(doing)) worst = Math.max(worst, joltOf(goes, speeds));
+      if (me.doing === 'land' && doing !== 'land') touched++;
+      [high, low, was, joints, speeds, doing, before] = [Math.max(high, me.at[1]), Math.min(low, me.at[1]), [...me.at], now, goes, me.doing, speed];
+    }
+    const more = [];
+    if (slowest && slow < slowest[0]) more.push(`she slows down to ${slow.toFixed(1)} m/s though the key is held, floor ${slowest[0]}`);
+    if (brake && hardest > brake) more.push(`she loses ${hardest.toFixed(1)} m/s from one picture to the next, ceiling ${brake}`);
+    if (jolt && worst > jolt) more.push(`a jolt goes through her, ${worst.toFixed(1)} m/s from one picture to the next, ceiling ${jolt}`);
+    if (up && high < at[1] + up) more.push(`she does not get up there: ${(high - at[1]).toFixed(2)} m, floor ${up}`);
+    if (down && low > at[1] - down) more.push(`she does not get down there: ${(at[1] - low).toFixed(2)} m, floor ${down}`);
+    if (stays && low < stays) more.push('she goes over it');
+    if (lands !== undefined && touched !== lands) more.push(`she comes down from the air ${touched} times and not ${lands}`);
+    if (more.length) failures.push(`When Cassie ${says}, ${more.join('; ')}. See spare and walk in assets/js/scene/home/play/roam.js, land in leap.js and slows.js.`);
+  }
+
+  let [downs, flown] = [0, 0];
+  for (const [x0, x1, y, z] of PLAY_DOWNS.from) for (let x = x0; x <= x1; x += 0.03) for (const fast of PLAY_DOWNS.fast) {
+    if (!roamer(solid).spot(x, y, z, 0, 0.02)) continue;
+    const roam = from([x, y, z, 0], fast);
+    let flies = false;
+    for (let i = 0; i < 90; i++) { Object.assign(roam.told, { way: 0, much: 1, runs: true }); roam.move(PLAY_FRAME); flies ||= roam.me.doing === 'fly'; }
+    downs++;
+    if (flies) flown++;
+  }
+  if (downs < PLAY_DOWNS.least) failures.push(`Cassie runs down the stairs only ${downs} times, floor ${PLAY_DOWNS.least}, so whether she flies off them was not measured.`);
+  else if (flown > PLAY_DOWNS.most) failures.push(`Running down the stairs in the courtyard Cassie flies off the stairs ${flown} of ${downs} times, ceiling ${PLAY_DOWNS.most}. See ahead in assets/js/scene/home/play/roam.js.`);
+
+  // Told to lie down somewhere, she crouches, hops there and comes to rest: she does not shoot off, and does not stop like a stone.
+  let [hops, stops, jolts] = [0, 0, 0];
+  for (const place of PERCHES.filter((_, i) => i % PLAY_HOPS.every === 0)) {
+    const roam = roamer(solid);
+    const { me, told, leaps } = roam;
+    const [x, y, z] = place.spot;
+    let stands = null;
+    for (let k = 0; k < 24 && !stands; k++) { const a = k * 0.785; stands = roam.spot(x + PLAY_HOPS.away * Math.cos(a), y - 0.35 * Math.floor(k / 8), z + PLAY_HOPS.away * Math.sin(a), Math.atan2(Math.sin(a), -Math.cos(a)), 0.2); }
+    if (!stands) continue;
+    roam.place(stands, Math.atan2(stands[2] - z, x - stands[0]));
+    const posed = drawn(me);
+    let [joints, speeds, was, before] = [null, null, [...me.at], 0];
+    for (let i = 0; i < 130; i++) {
+      if (i === 12) { leaps.hop(place.spot, place.turn, true, leaps.bow(place.spot, BOWS) ?? undefined); told.stays = { turn: place.turn, at: place.spot }; }
+      told.much = 0;
+      roam.move(PLAY_FRAME);
+      const now = posed();
+      const goes = joints && speedsOf(now, joints);
+      const speed = Math.hypot(me.at[0] - was[0], me.at[2] - was[2]) / PLAY_FRAME;
+      if (i > 4) [stops, jolts] = [Math.max(stops, before - speed), Math.max(jolts, joltOf(goes, speeds))];
+      [joints, speeds, was, before] = [now, goes, [...me.at], speed];
+    }
+    if (me.doing === 'rest') hops++;
+  }
+  if (hops < PLAY_HOPS.least) failures.push(`Cassie lies down at only ${hops} of the places she is sent to, floor ${PLAY_HOPS.least}, so how she gets there was not measured.`);
+  if (stops > PLAY_HOPS.stops) failures.push(`Sent to a place to lie down Cassie stops there like a stone: ${stops.toFixed(1)} m/s from one picture to the next, ceiling ${PLAY_HOPS.stops}. See eases in assets/js/scene/home/play/leap.js.`);
+  if (jolts > PLAY_HOPS.jolt) failures.push(`Sent to a place to lie down Cassie shoots off, ${jolts.toFixed(1)} m/s from one picture to the next, ceiling ${PLAY_HOPS.jolt}. See hop in assets/js/scene/home/play/leap.js.`);
+
+  let caughtOn = 0;
+  for (const [x, y, z, way, far, fast] of PLAY_BLOCKED) {
+    const { me, told, leaps, place, move } = roamer(solid);
+    place([x, y, z], way);
+    me.speed = fast;
+    const goes = () => { Object.assign(told, { way, much: 1, runs: fast > 3 }); move(PLAY_FRAME); };
+    for (let i = 0; i < 6; i++) goes();
+    const goal = [me.at[0] + far * Math.cos(way), me.at[1], me.at[2] - far * Math.sin(way)];
+    leaps.pounce(() => goal, 0.11, true);
+    let [slips, stood] = [0, false];
+    try { for (let i = 0; i < 150; i++) { goes(); slips = Math.max(slips, leaps.slips); stood ||= me.doing === 'walk'; } } catch (error) { failures.push(`Cassie pounces at ${at(goal)} with something in between, and the game stops: ${error.message}. See keeps and land in assets/js/scene/home/play/leap.js.`); break; }
+    if (slips) caughtOn++;
+    if (!stood) failures.push(`Cassie pounces at ${at(goal)} with something in between, and 2.5 s later she has not been on her feet again. See keeps in assets/js/scene/home/play/leap.js.`);
+  }
+  if (caughtOn < 4) failures.push(`Cassie is caught on something in the air in only ${caughtOn} of ${PLAY_BLOCKED.length} pounces, floor 4, so how she gets away from it was not measured.`);
+
+  // What she has caught lies under her forepaws when she stands, and what she swipes at in passing, which is nothing, does not stop her.
+  for (const far of [0.6, 1.2, 1.8]) {
+    const roam = from([-0.6, 0, -15.8, 0], 0);
+    const [x, y, z] = roam.me.at;
+    roam.leaps.pounce(() => [x + far, y, z], 0.11, true);
+    for (let i = 0; i < 70; i++) { roam.told.much = 0; roam.move(PLAY_FRAME); }
+    const off = Math.abs(x + far - roam.me.chest.at[0] - 0.11);
+    if (off > 0.05) failures.push(`Cassie leaps ${far} m and catches something, and it lies ${(off * 100).toFixed(0)} cm from where her forepaws are, ceiling 5. See rests in assets/js/scene/home/play/leap.js.`);
+  }
+  {
+    const roam = from([-0.6, 0, -15.8, 0], 0);
+    const { me, told } = roam;
+    const swat = swatter(roam, { near: () => null });
+    for (let i = 0; i < 120; i++) { Object.assign(told, { way: 0, much: 1, runs: false }); roam.move(PLAY_FRAME); }
+    swat.begin(true);
+    let [slow, out] = [Infinity, 0];
+    for (let i = 0; i < 60; i++) { Object.assign(told, { way: 0, much: swat.passes ? 0.65 : 1, runs: false }); const paw = swat.update(PLAY_FRAME); out = Math.max(out, paw?.share ?? 0); roam.move(PLAY_FRAME); slow = Math.min(slow, me.speed); }
+    if (slow < PLAY_SWIPES.slowest) failures.push(`Cassie swipes at nothing while she walks and slows down to ${slow.toFixed(1)} m/s, floor ${PLAY_SWIPES.slowest}. See passes in assets/js/scene/home/play/swat.js.`);
+    if (out < 0.99 || slow > PLAY_SWIPES.most) failures.push(`Cassie walks on and does not swipe: her paw goes ${Math.round(out * 100)} % of the way. See passes in assets/js/scene/home/play/swat.js.`);
+  }
+}
+
+
 // What she can do besides going about, since 2026-12-30: places where she makes herself comfortable, things she scratches, presses and rides on, wet paws, and everything back in its place.
 const PLAY_REST = { least: 24, touches: 0.02, hovers: 0.1, sunk: 0.02, inside: 0.012, thing: 0.05 }; // places there are at least; the share of her skin that has to be close to what she lies on; shares of what she lies on that may hover over it (0.07 on the narrow seat of the motorbike) or be sunk in, and of her skin that may be behind something; m a loose thing may stand in her: 0.032 now, a glass on the cane stool that she shoves off
-const PLAY_SETTLES = { within: 3.2, off: 0.015, gets: 0.45, before: 0.08, strays: 0.03 }; // s until she lies there, m she may lie beside the place, and how far away one of the four ways has to take her afterwards; m beside it that she lay before, in both directions, and m that she may get away from it again once she has landed there: under 0.001 now, 0.11 on 2026-12-30
+const PLAY_SETTLES = { within: 3.2, off: 0.015, gets: 0.45, out: 1, before: 0.08, strays: 0.03 }; // s until she lies there, m she may lie beside the place, and how far away one of the four ways has to take her afterwards; s until every one of them has taken her out of a tyre, 0.5 now and up to 3 without a hop; m beside it that she lay before, in both directions, and m that she may get away from it again once she has landed there: under 0.001 now, 0.11 on 2026-12-30
 const PLAY_AGAIN = { glides: 0.045, off: 0.03, steep: 0.09, tail: 0.09 }; // m all of her may get on in one picture on her way to a place: 0.04 now, 0.11 when she glided there; m she may get away from her place when somebody sends her back to it while she is getting up: nothing now, 0.55 then; how much steeper or flatter she may lie from one picture to the next as she hops off (m between her shoulders and her hips): 0.06 now, 0.32 when she was level at once; m the tip of her tail may get on in one picture while she sits down on the plastic chair, turned round with it against the back: 0.05 now, 0.12 when it changed sides at once (0.24 in the game). All of it on 2026-12-31
 const PLAY_SETTLING = 0.055; // m a joint of her back or her head may get on from one picture to the next while she comes down from a hop and lies down: 0.036 now, 0.20 to 0.31 on every bed until 2026-12-30, when all of her jumped level at once
-const PLAY_CLAWS = { least: 6, stands: 0.09, paw: 0.05, within: 6.5, shifts: 0.03, called: 0.04 }; // places to scratch, m her shoulders go up there at the least, m a pulling paw may be from the thing, s until she stands on all fours again, and m that all of her may get on from one picture to the next while she stands there: 0.021 now, 0.05 to 0.08 on 2026-12-30, each time she came down; and the same in the moment in which somebody calls her away: 0.022 now, 0.08 then
+const PLAY_CLAWS = { least: 6, stands: 0.09, paw: 0.05, within: 6.5, shifts: 0.03, called: 0.04, hops: [4.02, -0.02, -11.89, -0.08] }; // places to scratch, m her shoulders go up there at the least, m a pulling paw may be from the thing, s until she stands on all fours again, and m that all of her may get on from one picture to the next while she stands there: 0.021 now, 0.05 to 0.08 on 2026-12-30, each time she came down; and the same in the moment in which somebody calls her away: 0.022 now, 0.08 then; and from where she has to hop round to the tree
 const PLAY_PRINTS = { least: 14, most: 36, off: 0.01 }; // prints after three metres on dry ground: 23 now, and m one may lie over or under it
 async function checkCassieComfort() {
   const [{ growCoat, POSES, Skeleton }, { mover }, { quiet }, { addPoses }, { PERCHES, lolls, ridden }, { roamer }, { strider }, { scratcher }, { presser }, { pawPrints }, { looseThings }, { robotLine }, { Matrix4, Object3D, Quaternion, Vector3 }] = await Promise.all(['grow.js', 'gait.js', 'acts.js', 'play/poses.js', 'play/perches.js', 'play/roam.js', 'play/stride.js', 'play/scratch.js', 'play/press.js', 'play/prints.js', 'play/things.js', 'way.js'].map(importHouseSums).concat(import(pathToFileURL(resolve(repoRoot, 'assets/vendor/three/three.core.min.js')).href)));
@@ -10499,7 +10669,7 @@ async function checkCassieComfort() {
     told.stays = { turn: place.turn, at: [x + PLAY_SETTLES.before, y, z + PLAY_SETTLES.before] };
     for (let n = 0; n < 40; n++) roam.move(PLAY_FRAME); // she gets up first
     roam.place(from ?? place.spot, 1);
-    leaps.back(place.spot, place.turn, true);
+    leaps.hop(place.spot, place.turn, true);
     told.stays = { turn: place.turn, at: place.spot };
     told.much = 0;
     let [time, strays] = [0, 0];
@@ -10515,6 +10685,15 @@ async function checkCassieComfort() {
     told.stays = null;
     for (let k = 0; k < 4 && !gone(); k++) for (let t = 0; t < 1.3 && !gone(); t += PLAY_FRAME) { Object.assign(told, { way: place.turn + (k * Math.PI) / 2, much: 1 }); roam.move(PLAY_FRAME); }
     if (!gone()) failures.push(`Cassie does not get away from her place at ${at(place.spot)}: four ways are tried, and she is still ${me.doing} there. See hopsOff in assets/js/scene/home/play/roam.js.`);
+    // In the hole of a tyre there is nothing to walk on: whichever way she is told to go she hops out of it at once.
+    if (place.pose === 'tyre') for (let k = 0; k < 4; k++) {
+      roam.place(place.spot, place.turn, 1);
+      told.stays = { turn: place.turn, at: place.spot };
+      for (let n = 0; n < 60; n++) { told.much = 0; roam.move(PLAY_FRAME); }
+      told.stays = null;
+      for (let t = 0; t < PLAY_SETTLES.out && !gone(); t += PLAY_FRAME) { Object.assign(told, { way: place.turn + (k * Math.PI) / 2, much: 1 }); roam.move(PLAY_FRAME); }
+      if (!gone()) { failures.push(`Cassie does not get away from her place at ${at(place.spot)} within ${PLAY_SETTLES.out} s when she is told to go ${['ahead', 'to her left', 'back', 'to her right'][k]}. See hopsOff in assets/js/scene/home/play/roam.js.`); break; }
+    }
   }
   // Getting up, and somebody sends her back: she lies down again and leaves the place for nothing. And told to go to it from further off without a hop, she makes one herself and does not glide there.
   for (const place of PERCHES.filter((_, i) => i % 5 === 1)) {
@@ -10546,11 +10725,11 @@ async function checkCassieComfort() {
     roam.place([-10.31, 0.883, -1.10], 0.09);
     for (let n = 0; n < 12; n++) { told.much = 0; roam.move(PLAY_FRAME); }
     const stood = steep();
-    leaps.back([-10.96, 0.993, -1.35], -0.52, true, 0.35);
+    leaps.hop([-10.96, 0.993, -1.35], -0.52, true, 0.35);
     let [turns, was] = [0, stood];
-    for (let n = 0; n < 40 && me.doing === 'fly'; n++) { roam.move(PLAY_FRAME); turns = Math.max(turns, Math.abs(steep() - was)); was = steep(); }
+    for (let n = 0; n < 70 && !['walk', 'rest'].includes(me.doing); n++) { roam.move(PLAY_FRAME); turns = Math.max(turns, Math.abs(steep() - was)); was = steep(); }
     if (Math.abs(stood) < 0.2) failures.push(`Cassie stands nearly level on the glass of the car (${(stood * 100).toFixed(0)} cm, floor 20), so how she sets off from steep ground was not measured.`);
-    else if (turns > PLAY_AGAIN.steep) failures.push(`From the steep glass of the car Cassie hops off and lies ${(turns * 100).toFixed(0)} cm flatter from one picture to the next, ceiling ${PLAY_AGAIN.steep * 100}. See stood in assets/js/scene/home/play/leap.js.`);
+    else if (turns > PLAY_AGAIN.steep) failures.push(`From the steep glass of the car Cassie hops off and lies ${(turns * 100).toFixed(0)} cm flatter from one picture to the next, ceiling ${PLAY_AGAIN.steep * 100}. See slope in assets/js/scene/home/play/leap.js.`);
   }
   // Coming down from the hop she levels out, and lies down from there without a jump: on two beds, and on the plastic chair, where one of her paws stands on its arm.
   for (const [x, y, z, turn, pose, exact] of [[6.62, 0.417, -13.62, 0.34, 'flop'], [-1.5, 7.017, -8.2, 0.25, 'flop'], [-1.06, 0.412, -12.92, 0, 'neat', true]]) {
@@ -10562,7 +10741,7 @@ async function checkCassieComfort() {
     const from = roam.spot(x + 0.9, 0.05, z + 0.5, 2.6, 0.5) ?? roam.spot(x, y - 0.4, z + 1.1, 1.5, 0.6);
     if (!spot || !from) { failures.push(`Cassie cannot stand beside her place at ${at([x, y, z])} any more, where this check watches how she lies down.`); continue; }
     roam.place(from, 2);
-    leaps.back(spot, turn, exact);
+    leaps.hop(spot, turn, exact);
     Object.assign(told, { much: 0, stays: exact ? { turn, at: spot } : { turn } });
     const state = { pose, moves: true, time: 0, dt: PLAY_FRAME, fresh: true, pace: 0, air: 0, crouch: 0, bend: 0, lean: 0, beat: 0, wag: 0, high: 0, raise: 0, aside: 0, hang: 0, hangs: 1, head: [0, 0, 0], ears: [0, 0], fold: 0, paw: 0, turnedOver: false, play: quiet(), body: (turns) => stepping.stride(me, PLAY_FRAME, turns) };
     let [worst, which, last] = [0, '', null];
@@ -10656,6 +10835,22 @@ async function checkCassieComfort() {
     if (shifts > PLAY_CLAWS.shifts) says.push(`all of her jumps ${(shifts * 100).toFixed(0)} cm aside in one picture, ceiling ${PLAY_CLAWS.shifts * 100} cm (shuffle in roam.js)`);
     if (says.length) failures.push(`Cassie does not scratch as she should at ${at(place.at)}: ${says.join(', ')}. See assets/js/scene/home/play/scratch.js.`);
   }
+
+  // Where she gets round to the tree badly she hops there first, and scratches all the same.
+  const hopping = roamer(solid);
+  const claws = scratcher(hopping, solid, silent, () => {});
+  hopping.place(hopping.spot(...PLAY_CLAWS.hops, 0.15) ?? PLAY_CLAWS.hops, PLAY_CLAWS.hops[3]);
+  claws.begin(claws.places[0]);
+  let [hopped, risen] = [false, 0];
+  for (let t = 0; t < PLAY_CLAWS.within && (claws.busy || t < 0.2); t += PLAY_FRAME) {
+    Object.assign(hopping.told, { much: 0, errand: false });
+    claws.update(PLAY_FRAME, false);
+    hopping.move(PLAY_FRAME);
+    hopped ||= ['gather', 'fly'].includes(hopping.me.doing);
+    risen = Math.max(risen, claws.rears?.up ?? 0);
+  }
+  if (!hopped) failures.push(`Cassie does not hop to the tree from ${at(PLAY_CLAWS.hops)}, so whether she scratches there after a hop was not tried.`);
+  else if (risen < PLAY_CLAWS.stands) failures.push('Cassie hops round to the tree and then does not scratch it. See update in assets/js/scene/home/play/upright.js.');
 
   // What she presses: from somewhere each of them is before her, a lamp goes out and comes on again, and the radio as well.
   let radio = true;
@@ -10947,6 +11142,8 @@ async function checkCassieKnocks() {
       if (!reach.needs(button.at)) continue;
       const place = buttons.near(me) === button && reach.place(button.at);
       if (!place) continue;
+      // Every other time she has just come out from under something, the car for one, and is still ducked.
+      if (places_ % 2) { walker.place(place.before, place.way); [me.duck, me.low] = [1, 0.175]; }
       let hit = null;
       let low = 0; // m she stands lower than usual, up there and once she is down again
       reach.begin(place, button.at, () => { hit = Math.min(...reach.rears.paws.map((paw) => paw.at.distanceTo(new Vector3(x, y, z)))); low = me.low; if (places_ === 0) buttons.press(button); });
@@ -10995,6 +11192,184 @@ async function checkCassieKnocks() {
     if (away === null) held.push(`${at([x, y, z])} told ${k * 30} degrees`);
   }
   if (held.length) failures.push(`Whoever holds one key behind the plants in the yard waits for nothing: in ${held.length} of ${PLAY_NOOKS.at.length * PLAY_NOOKS.ways} directions Cassie is still there after ${PLAY_NOOKS.within} s, the first at ${held[0]}. See backsOut in assets/js/scene/home/play/roam.js.`);
+}
+
+// Three kinds of players, each as often as this: one walks straight up to the mouse, one stands still whenever it looks, one runs after it. How often each of them has it, as a share of the hunts in which it came out of its hole: about every second time, nearly always, about one time in five. Rather wide apart, because so few hunts are left to chance.
+const HUNTS = { each: 30, walks: [0.25, 0.85], waits: [0.70, 1], runs: [0.03, 0.38], chase: [3.5, 11], longest: 20 };
+const HUNT_PLACES = [[-5.6, 0, -1.6, 1.9], [0.9, 0, -3.4, 2.6], [5.4, 0, -1.8, 1.7], [10.6, 0, -1.6, 1.6], [1.5, 0, -14, 2.6], [9, 0, -14.6, 0.9], [16.4, 0, -5.4, 1.6], [16.6, 0, 1.2, 1.2], [-10.6, 0, 1.2, 1.6], [2.6, 0, 11.7, -1.2], [-2, 0.16, 14.4, -1]]; // where they stand when it comes out: every room of the ground floor, both yards, both pavements and the store
+const HUNT_HOLDS = { long: 2, slack: 0.12, near: 0.075, stays: 0.05, breath: 0.5 }; // s she holds it, and how exactly; m from its back to her paws, and how far she may slide meanwhile; s between two of its squeaks, but for the two when it is caught
+const CHALKED = { wall: -17.047, least: 30, apart: 0.11, wide: 0.05 }; // where the yellow plaster of the yard is (z), how many paws have room there at the least, m from one to the next and from its middle to its rim
+async function checkCassieHunts() {
+  const [{ roamer }, { hunter }, { buildMouse }, { lightAround }, { holesIn }, { chalkPaws }] = await Promise.all(['play/roam.js', 'play/hunt.js', 'play/mouse.js', 'play/probes.js', 'play/holes.js', 'play/chalk.js'].map(importHouseSums));
+  const { both, solid } = await cassiesWorld();
+  const readTable = async (name) => JSON.parse(await readFile(resolve(repoRoot, `assets/models/home/play/${name}.json`), 'utf8'));
+  const [table, probes] = [await readTable('trails'), await readTable('probes')];
+  const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
+  const at = (point) => point.map((v) => v.toFixed(1)).join(', ');
+
+  // The holes and the trails first: one that no longer fits the shapes sends the mouse through something. Round a hole the wall is flat and stands on the floor; along a trail there is floor, nothing on it, and nothing between one point and the next.
+  const misfits = [];
+  for (const [x, , z, degrees, low] of table.holes) {
+    const [px, pz, way] = [x / 1000, z / 1000, (degrees * Math.PI) / 180];
+    const [dx, dz] = [Math.cos(way), -Math.sin(way)];
+    const floor = solid.floor(px + dx * 0.1, 0.36, pz + dz * 0.1, 0.7);
+    const flat = floor !== null && [-0.1, 0, 0.1].every((w) => [0.015, low ? 0.05 : 0.09].every((h) => Math.abs((solid.ray(px + dx * 0.2 - dz * w, floor + h, pz + dz * 0.2 + dx * w, -dx, 0, -dz, 0.4)?.t ?? 9) - 0.2) < 0.03));
+    if (!flat) misfits.push(`the hole at ${at([px, pz])} is not in a flat wall`);
+  }
+  for (const [, , line] of table.trails) {
+    let before = null;
+    for (let k = 0; k < line.length; k += 3) {
+      const [x, y, z] = [line[k] / 1000, line[k + 1] / 1000, line[k + 2] / 1000];
+      const floor = solid.floor(x, y + 0.06, z, 0.12);
+      const between = before && [0.2, 0.4, 0.6, 0.8].some((part) => solid.touches(before[0] + (x - before[0]) * part, Math.max(before[1], y) + 0.06, before[2] + (z - before[2]) * part, 0.03));
+      if (floor === null || Math.abs(floor - y) > 0.025 || solid.touches(x, y + 0.055, z, 0.03) || between) { misfits.push(`a trail cannot go on at ${at([x, y, z])}`); break; }
+      before = [x, y, z];
+    }
+  }
+  if (misfits.length) failures.push(`The holes and trails of the mouse do not fit the shapes any more: ${misfits.slice(0, 3).join('; ')}${misfits.length > 3 ? ` and ${misfits.length - 3} more` : ''}. Run assets/models/_source/home/tools/trails.mjs again.`);
+
+  // Every hole that can be seen is cut into its wall, or into the skirting board where one stands before that: how large the pieces of it are that lie in the plane of the hole.
+  const cut = table.holes.map(() => 0);
+  for (const { table: house, lists } of both) {
+    const { position, aHole, aFacing } = holesIn({ table: house, lists, low: { toArray: () => house.low }, parts: Object.fromEntries(house.parts.map(({ name }) => [name, { material: { vertexShader: '', fragmentShader: '', defines: {}, uniforms: {}, uniformsGroups: [] } }])) }, table.holes).geometry.attributes;
+    const corner = (i) => [position.getX(i), position.getY(i), position.getZ(i)].map((share, k) => share * house.span + house.low[k]);
+    for (let i = 0; i < aHole.count; i += 3) {
+      const hole = table.holes.findIndex(([x, , z]) => Math.hypot(x / 1000 - aHole.getX(i), z / 1000 - aHole.getZ(i)) < 0.01);
+      if (Math.abs(aFacing.getY(i)) > 0.5) continue;
+      const [a, b, c] = [corner(i), corner(i + 1), corner(i + 2)];
+      const [u, v] = [b, c].map((to) => to.map((value, k) => value - a[k]));
+      const area = 0.5 * Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+      const along = Math.abs(aFacing.getX(i)) > 0.5 ? 0 : 2;
+      if (Math.abs(a[along] - table.holes[hole][along] / 1000) < 0.013) cut[hole] += area;
+    }
+  }
+  const shut = table.holes.filter(([, , , , how], i) => how !== 'low' && cut[i] < 0.028);
+  if (shut.length) failures.push(`${shut.length} holes of the mouse are not open in their wall, the first at ${at([shut[0][0] / 1000, shut[0][2] / 1000])}. See holesIn in assets/js/scene/home/play/holes.js.`);
+
+  // One paw in chalk for each mouse she has caught, all of them on whole plaster of the yard's wall and none on another, and none when a game begins.
+  {
+    const chalk = chalkPaws({ uTime: { value: 0 } });
+    chalk.begins(true);
+    if (chalk.mesh.visible || chalk.mesh.count) failures.push('A game begins with chalk paws on the wall in the yard, though nothing has been caught. See begins in assets/js/scene/home/play/chalk.js.');
+    chalk.shows(3);
+    if (chalk.mesh.count !== 3) failures.push(`Cassie has caught three mice, and ${chalk.mesh.count} paws are drawn on the wall in the yard. See shows in assets/js/scene/home/play/chalk.js.`);
+    chalk.shows(999);
+    const spots = Array.from({ length: chalk.mesh.count }, (_, i) => Array.from(chalk.mesh.instanceMatrix.array.slice(i * 16 + 12, i * 16 + 15)));
+    const beside = spots.filter(([x, y, z]) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => { const hit = solid.ray(x + a * CHALKED.wide, y + b * CHALKED.wide, CHALKED.wall + 1.5, 0, 0, -1, 2); return !hit || Math.abs(CHALKED.wall + 1.5 - hit.t - CHALKED.wall) > 0.003 || z < CHALKED.wall || z > CHALKED.wall + 0.01; }));
+    const close = spots.filter(([x, y], i) => spots.some(([u, v], k) => k < i && Math.hypot(x - u, y - v) < CHALKED.apart));
+    if (spots.length < CHALKED.least) failures.push(`Only ${spots.length} chalk paws have room on the wall in the yard, floor ${CHALKED.least}. See ROWS in assets/js/scene/home/play/chalk.js.`);
+    if (beside.length || close.length) failures.push(`${beside.length} of ${spots.length} chalk paws are not on the plaster of the yard's wall and ${close.length} lie on another one. See ROWS in assets/js/scene/home/play/chalk.js.`);
+  }
+
+  const chanceOf = (seed) => { let s = seed; return () => { s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff; return s / 0x7fffffff; }; };
+  const faults = new Set();
+  const say = (what) => { if (faults.size < 6) faults.add(what); };
+
+  // One hunt. player: walks, waits or runs. press: what somebody does while she holds it, told how long she has. Says how it ended.
+  function hunts(player, seed, press = () => false) {
+    const chance = chanceOf(seed);
+    const real = Math.random;
+    Math.random = chance;
+    const roam = roamer(solid);
+    const { me, told } = roam;
+    let [hold, ahead] = [0, 0];
+    const squeaks = [];
+    const mouse = buildMouse();
+    const hunt = hunter({ walker: roam, solid, table, mouse, shared: {}, probes, around: lightAround(probes), lampOf: () => () => null, night: false, ahead: () => [Math.cos(ahead), 0, -Math.sin(ahead)], holds: () => {}, lampsAt: () => ({ lamp: 1, screen: 1 }), squeaks: (where, many) => { if (many < 2 && squeaks.some((one) => t - one.t < HUNT_HOLDS.breath)) say(`the mouse squeaks twice within ${HUNT_HOLDS.breath} s`); squeaks.push({ t, many, state: hunt.state }); if (Math.hypot(where.x - hunt.it.at.x, where.z - hunt.it.at.z) > 0.05) say('something squeaks where the mouse is not'); } });
+    const [x, y, z, turn] = HUNT_PLACES[Math.floor(chance() * HUNT_PLACES.length)];
+    const spot = roam.spot(x, y, z, turn, 0.8);
+    roam.place(spot, turn);
+    ahead = turn;
+    hunt.soon(0);
+    let [t, asked, out, ran, last, from, stood, paws] = [0, -9, false, 0, null, null, null, 0];
+    let end = 'nothing';
+    for (; t < 60; t += PLAY_FRAME) {
+      const { state, it, apart, way, along } = hunt;
+      if (out && state === 'away') {
+        if (last && !(last.along > last.way.long - 0.15 || last.along < 0.3)) say(`the mouse is gone in the open at ${at(last.at)}, ${last.state}`);
+        end = hold ? 'has it' : ran ? 'chased' : 'gone home';
+        break;
+      }
+      if (state !== 'away') out = true;
+      if (!out && t > 8) { end = 'never came'; break; }
+      let [goes, leaps] = [false, false];
+      if (out && !['pinned', 'slips'].includes(state) && me.doing !== 'fly') {
+        const to = Math.atan2(me.at[2] - it.at.z, it.at.x - me.at[0]);
+        ahead += wrap(to - ahead) * Math.min(1, 6 * PLAY_FRAME);
+        goes = state !== 'peeks' && (player === 'runs' || apart.d > 0.6) && !(player === 'waits' && it.pose === 'up' && it.speed < 0.2 && apart.d < 3);
+        leaps = state !== 'peeks' && apart.d < 1.45 && apart.off < 0.5 && t - asked > 1 && (player === 'waits' ? hunt.ready : hunt.visible()) && (player !== 'runs' || chance() < 0.1);
+        if (leaps) asked = t;
+      }
+      const pressed = state === 'pinned' && press(t - from);
+      Object.assign(told, { much: goes || pressed ? 1 : 0, way: ahead, runs: player === 'runs', jumps: false, errand: false });
+      if (leaps && !hunt.leapsAt()) told.jumps = false;
+      hunt.update(PLAY_FRAME, goes || pressed);
+      roam.move(PLAY_FRAME);
+      if (hunt.state === 'pinned') {
+        if (!hold) { from = t; }
+        hold = t - from + PLAY_FRAME;
+        if (hold > 0.4) {
+          stood ??= [...me.at];
+          if (Math.hypot(me.at[0] - stood[0], me.at[2] - stood[2]) > HUNT_HOLDS.stays) say(`while Cassie holds the mouse at ${at(stood)} she slides away from it`);
+          const near = hunt.rears?.paws.filter((paw) => paw.share > 0.9 && Math.hypot(paw.at.x - it.at.x, paw.at.z - it.at.z) < HUNT_HOLDS.near && Math.abs(paw.at.y - it.at.y - 0.055) < 0.03).length ?? 0;
+          if (near === 2) paws++;
+        }
+      }
+      if (hunt.state === 'flees') ran += PLAY_FRAME;
+      const now = hunt.it.at.toArray();
+      const inHole = !hunt.way || hunt.along > hunt.way.long - 0.55; // where nobody sees it
+      if (last && !inHole && hunt.state === last.state && Math.hypot(...now.map((v, i) => v - last.at[i])) > 0.13) say(`the mouse gets ${(Math.hypot(...now.map((v, i) => v - last.at[i])) * 100).toFixed(0)} cm further in one picture at ${at(now)}, ${hunt.state}`);
+      // Out of its hole it has a floor under it, and nothing stands where it is.
+      if (hunt.way && hunt.state !== 'away' && (hunt.way.from === undefined || hunt.along > 0.7) && hunt.along < hunt.way.long - 0.7) {
+        const beside = [0, 0.015, -0.015].map((by) => solid.crest(now[0] + by, now[1] + 0.1, now[2] + by, 0.3)).filter((high) => high !== null); // the grating of a drain and the water in a gutter carry it as well; between two shapes there may be a crack
+        const floor = beside.length ? Math.max(...beside) : null;
+        if (floor === null || now[1] - floor > 0.16 || floor - now[1] > 0.03) say(`the mouse is ${floor === null ? 'over nothing' : `${Math.abs((now[1] - floor) * 100).toFixed(0)} cm ${now[1] > floor ? 'over' : 'under'} the floor`} at ${at(now)}`);
+        else if (solid.touches(now[0], now[1] + 0.06, now[2], 0.02)) say(`the mouse is in something at ${at(now)}, ${hunt.state}`);
+      }
+      // Whoever goes to and fro from one picture to the next shivers.
+      const step = last && [now[0] - last.at[0], now[2] - last.at[2]];
+      const bend = step && last.step ? Math.atan2(last.step[0] * step[1] - last.step[1] * step[0], last.step[0] * step[0] + last.step[1] * step[1]) : 0;
+      const shivers = Math.abs(bend) > 0.35 && Math.hypot(...step) > 0.01 && Math.sign(bend) === -Math.sign(last.bend) ? last.shivers + 1 : 0;
+      if (shivers > 3) say(`the mouse shivers at ${at(now)}, ${hunt.state}`);
+      last = hunt.state === 'away' ? last : { state: hunt.state, at: now, along: hunt.along, way: hunt.way, step, bend, shivers };
+    }
+    Math.random = real;
+    if (hold && !squeaks.some(({ t: when, many }) => many === 2 && Math.abs(when - from) < 0.05)) say('she catches the mouse, and it makes no sound');
+    if (ran > 0.5 && !squeaks.length) say('the mouse takes fright and runs without a sound');
+    return { end, hold, ran, paws, t };
+  }
+
+  const chases = [];
+  for (const player of ['walks', 'waits', 'runs']) {
+    const all = Array.from({ length: HUNTS.each }, (_, i) => hunts(player, 1000 + i * 77));
+    const [came, has] = [all.filter(({ end }) => end === 'has it' || end === 'chased'), all.filter(({ end }) => end === 'has it')];
+    chases.push(...all.filter(({ ran }) => ran > 0.5).map(({ ran }) => ran));
+    const [low, high] = HUNTS[player];
+    const share = has.length / Math.max(1, came.length);
+    const whoever = { walks: 'walks straight up to the mouse', waits: 'stands still whenever the mouse looks', runs: 'runs after the mouse' }[player];
+    if (came.length < HUNTS.each * 0.4) failures.push(`Of ${HUNTS.each} hunts for the mouse only ${came.length} came to anything for somebody who ${whoever}: it did not come out or went home at once.`);
+    else if (share < low || share > high) failures.push(`Whoever ${whoever} has it in ${has.length} of ${came.length} hunts, that is ${Math.round(share * 100)} per cent; it should be between ${low * 100} and ${high * 100}. See WARY, NOTICES and TIRED in assets/js/scene/home/play/hunt.js.`);
+    for (const { hold, paws } of has) {
+      if (Math.abs(hold - HUNT_HOLDS.long) > HUNT_HOLDS.slack) say(`Cassie holds the mouse for ${hold.toFixed(1)} s and not for ${HUNT_HOLDS.long}`);
+      if (paws * PLAY_FRAME < 1.2) say(`both her forepaws are on the mouse for ${(paws * PLAY_FRAME).toFixed(1)} s only`);
+    }
+  }
+  chases.sort((a, b) => a - b);
+  const middle = chases[Math.floor(chases.length / 2)] ?? 0;
+  if (middle < HUNTS.chase[0] || middle > HUNTS.chase[1]) failures.push(`The mouse runs before Cassie for ${middle.toFixed(1)} s, half of the time for less; it should be between ${HUNTS.chase[0]} and ${HUNTS.chase[1]}.`);
+  if (chases.at(-1) > HUNTS.longest) failures.push(`A chase after the mouse went on for ${chases.at(-1).toFixed(0)} s: it finds no hole.`);
+
+  // Whoever wants something else has her back at once.
+  let [freed, tried] = [0, 0];
+  for (let i = 0; i < 12; i++) {
+    const { end, hold } = hunts('waits', 5000 + i * 31, (since) => since > 0.6);
+    if (end !== 'has it') continue;
+    tried++;
+    if (hold < 0.75) freed++;
+  }
+  if (tried < 4) failures.push(`Cassie had the mouse only ${tried} times when somebody was to press another key, floor 4, so whether she lets go was not measured.`);
+  else if (freed < tried) failures.push(`Somebody presses another key while Cassie holds the mouse, and ${tried - freed} of ${tried} times she holds on to it.`);
+  for (const fault of faults) failures.push(`In the hunt for the mouse, ${fault}. See assets/js/scene/home/play/hunt.js.`);
 }
 
 // Machines that do not exist: how long the best picture takes on them (full, ms), how many pictures a second their screen shows (hz), and how many
@@ -11869,7 +12244,7 @@ const CHECKS = [
       { breaks: 'what falls over is hollow from below', file: 'assets/js/scene/home/house.js', find: 'if (at + 3 * t !== bytes.length || high !== n)', replace: 'for (let i = 0; i < t; i += 3) [ids[i], ids[i + 1]] = [ids[i + 1], ids[i]]; if (at + 3 * t !== bytes.length || high !== n)', says: 'are open below' },
       { breaks: 'her paw touches only where it is in each picture', file: 'assets/js/scene/home/play/swat.js', find: 'for (let n = Math.max(1, Math.round(dt * 60)), i = 1;', replace: 'for (let n = 1, i = 1;', says: 'At twenty pictures a second' },
       { breaks: 'her paw stops short of everything', file: 'assets/js/scene/home/play/swat.js', find: 'const REACH = 0.43, PAW = 0.032;', replace: 'const REACH = 0.43, PAW = 0.4;', says: 'things with one click at each' },
-      { breaks: 'she stands where she is, whatever is pressed', file: 'assets/js/scene/home/play/roam.js', find: 'let goes = wants ? Math.min(most, me.duck > 0.3 ? CREEPS : 9) : 0,', replace: 'let goes = 0,', also: [{ file: 'assets/js/scene/home/play/leap.js', find: 'function jump(way) {', replace: 'function jump(way) { return;' }], says: 'has her caught at' },
+      { breaks: 'she stands where she is, whatever is pressed', file: 'assets/js/scene/home/play/roam.js', find: 'let goes = wants ? Math.min(most, me.duck > 0.3 ? (told.stalks > 0.4 ? STALKS : CREEPS) : 9) : 0,', replace: 'let goes = 0,', also: [{ file: 'assets/js/scene/home/play/leap.js', find: 'function jump(way) {', replace: 'function jump(way) { return;' }], says: 'has her caught at' },
       { breaks: 'in a corner the camera swings back while the hand turns it', file: 'assets/js/scene/home/play/eye.js', find: 'if (still < 0.25) {', replace: 'if (false) {', also: [{ file: 'assets/js/scene/home/play/eye.js', find: '(lost ? still : quiet) > 0.25', replace: '(lost || quiet > 0.25)' }, { file: 'assets/js/scene/home/play/eye.js', find: 'if (pushed < 0.35 &&', replace: 'if (false &&' }], says: 'the camera turns back against the hand' },
       { breaks: 'the camera sees a column only when that stands before it', file: 'assets/js/scene/home/play/eye.js', find: 'turns = Math.abs(hand) > 0.2 && yaw === eye.yaw', replace: 'turns = false', also: [{ file: 'assets/js/scene/home/play/eye.js', find: 'if (Math.abs(hand) < 0.2 || next.cost < 1) return next;', replace: 'return next;' }, { file: 'assets/js/scene/home/play/eye.js', find: '(nears || solid.sees(...eye.at, ...aim()) || through(me, at))', replace: 'through(me, at)' }], says: 'sees the camera leap' },
       { breaks: 'on a stair she never comes to a stand', file: 'assets/js/scene/home/play/roam.js', find: 'if ((stand.t += h) < long) return;', replace: 'stand.t += h; return;', says: 'sees her shiver' },
@@ -11878,8 +12253,31 @@ const CHECKS = [
       { breaks: 'running along an edge she turns without braking', file: 'assets/js/scene/home/play/roam.js', find: 'cares = careful(turnBy)', replace: 'cares = false', says: 'does not get Cassie round' },
       { breaks: 'on her way to the water she hops onto what is before her', file: 'assets/js/scene/home/play/drink.js', find: 'told.errand = true;', replace: '', says: 'sees her do something else' },
       { breaks: 'drinking she ducks under the spout besides', file: 'assets/js/scene/home/play/roam.js', find: 'if (!me.atWater) for (const d of', replace: 'for (const d of', says: 'at a trough under a board' },
-      { breaks: 'how she holds herself at the water is worked out once, before her hips have come down', file: 'assets/js/scene/home/play/drink.js', find: 'holds = bent(water.y - me.chest.at[1], me.chest.at[1] - me.hips.at[1]), p = quiet()', replace: 'holds = (now.held ??= bent(water.y - me.chest.at[1], me.chest.at[1] - me.hips.at[1])), p = quiet()', says: 'at a trough on a slab' },
+      { breaks: 'at the water she takes it that her hips stand as high as her shoulders', file: 'assets/js/scene/home/play/drink.js', find: 'holds = bent(water.y - me.chest.at[1], me.chest.at[1] - me.hips.at[1]), p = quiet()', replace: 'holds = bent(water.y - me.chest.at[1], 0), p = quiet()', says: 'at a trough on a slab' },
       { breaks: 'a tail that hangs as it should is divided by the time that has not passed', file: 'assets/js/scene/home/play/stride.js', find: 'if (fresh || far <= most) t.shown.copy(t.way);', replace: 'if (fresh || far < most) t.shown.copy(t.way);', says: 'one picture a second' }
+    ] },
+  { run: checkCassieFlows, guarantees: "Whoever plays Cassie and goes on pressing sees her go on: a leap in a run or a trot costs her no speed and she comes down without a jolt, a leap at something that gets away ends in a run, she slows down softly before a wall and a high edge, takes a platform and its end in her stride, goes up and down stairs evenly, swipes in passing, crouches before she hops to a place and comes to rest there, and what she catches lies under her paws.",
+    fault: [
+      { breaks: 'whatever is left of a step is thrown away when she begins something else', file: 'assets/js/scene/home/play/roam.js', find: 'left += me.spare; owed', replace: 'owed', says: 'though the key is held' },
+      { breaks: 'where she touches down she stands', file: 'assets/js/scene/home/play/leap.js', find: 'comes: [c * comes, 0, -s * comes]', replace: 'comes: [0, 0, 0]', says: 'she slows down to 3' },
+      { breaks: 'her legs give way while she still falls', file: 'assets/js/scene/home/play/roam.js', find: 'left += me.spare; owed = flew && me.doing !== "fly" ? 0 : me.spare;', replace: 'give(h - me.spare); left += me.spare;', also: [{ file: 'assets/js/scene/home/play/roam.js', find: ' give(Math.max(0, h - owed));', replace: '' }], says: 'a jolt goes through her' },
+      { breaks: 'a leap at something always ends with it', file: 'assets/js/scene/home/play/leap.js', find: 'quick, pins, rests });', replace: 'quick, pins, rests: true });', says: 'runs at a mouse that gets away, she slows down' },
+      { breaks: 'she sees no wall until she is at it', file: 'assets/js/scene/home/play/slows.js', find: '(may < most || into > 0.75) && ', replace: 'false && ', also: [{ file: 'assets/js/scene/home/play/slows.js', find: 'if (barred(next, g))', replace: 'if (false)' }], says: 'far wall, she loses' },
+      { breaks: 'she sees no edge until she is at it', file: 'assets/js/scene/home/play/slows.js', find: 'while (d < far) {', replace: 'while (false) {', says: 'open edge upstairs, she loses' },
+      { breaks: 'she does not feel the bars of a railing', file: 'assets/js/scene/home/play/slows.js', find: 'if (barred(next, g))', replace: 'if (false)', says: 'railing upstairs, she loses' },
+      { breaks: 'she takes the lid of a platform for a ceiling', file: 'assets/js/scene/home/play/roam.js', find: 'lower < HEAD_TALL - TALL + DUCKS && solid.sees(chest.at[0], Math.max(y, stands) + 0.15, chest.at[2], x + c * 0.12, stands + 0.15, z - s * 0.12) && ', replace: '', says: 'though the key is held' },
+      { breaks: 'at every edge she stops first', file: 'assets/js/scene/home/play/roam.js', find: 'const strides = me.speed > 0.6 && ', replace: 'const strides = false && ', says: 'off its end, she slows down' },
+      { breaks: 'on stairs her body goes from step to step', file: 'assets/js/scene/home/play/roam.js', find: 'const goal = e.floor + slope(e)', replace: 'const goal = e.floor', says: 'up the stairs in the courtyard, a jolt' },
+      { breaks: 'running she looks over two stairs at once', file: 'assets/js/scene/home/play/roam.js', find: 'n = Math.ceil(far / 0.2);', replace: 'n = 1;', says: 'flies off the stairs' },
+      { breaks: 'what she has caught does not hold her', file: 'assets/js/scene/home/play/leap.js', find: 'now.to = [x - c * far, y, z + s * far];', replace: 'now.to = [x - c * (far - 0.2), y, z + s * (far - 0.2)];', says: 'from where her forepaws are' },
+      { breaks: 'sent to a place she shoots off without crouching', file: 'assets/js/scene/home/play/leap.js', find: 'if (me.doing !== "walk") { back(to, turn, rests, high); return; }', replace: 'if (true) { back(to, turn, rests, high); return; }', says: 'Cassie shoots off' },
+      { breaks: 'sent to a place she is level at once when she takes off', file: 'assets/js/scene/home/play/leap.js', find: 'now.tilt = stood * (1 - off) + ', replace: 'now.tilt = ', says: 'Cassie shoots off' },
+      { breaks: 'sent to a place she comes down there like a stone', file: 'assets/js/scene/home/play/leap.js', find: 'stood: now.tilt, eases: true }', replace: 'stood: now.tilt, eases: false }', says: 'stops there like a stone' },
+      { breaks: 'she climbs down into every gap', file: 'assets/js/scene/home/play/roam.js', find: 'if (!leaps.across(told.way)) leaps.down(told.way);', replace: 'leaps.down(told.way);', says: 'walks at the gap between the bed on the roof' },
+      { breaks: 'across the top of a wall she comes to a stand in one picture', file: 'assets/js/scene/home/play/leap.js', find: 'if (stands.across) keeps = 0; else {', replace: 'if (!stands.across) {', says: 'stands across it, she loses' },
+      { breaks: 'falling beside a trunk she takes hold of it right over the ground', file: 'assets/js/scene/home/play/leap.js', find: ' || (v[1] < 0 && solid.floor(x, y + 0.1, z, 0.42) !== null)', replace: '', says: 'she has not been on her feet again' },
+      { breaks: 'caught on something in the air she still comes down on the mouse', file: 'assets/js/scene/home/play/leap.js', find: ' now.rests = false;', replace: '', says: 'and the game stops' },
+      { breaks: 'whoever walks on puts her paw down again', file: 'assets/js/scene/home/play/swat.js', find: '&& now.name !== "taps" && !now.passes)', replace: '&& now.name !== "taps")', says: 'does not swipe' }
     ] },
   { run: checkCassieMoves, guarantees: "Whoever plays Cassie sees her set off from any place on a stair, find her way along a banister, keep her legs under her on the way down, get up before she lies down, stay out of the wall she hangs on and the trunk she climbs, get away from the tree and from the side of a ladder, not dive behind a bed, go down where there is room, stay on a window sill, stand still where she cannot get on, jump on the run without a twitch, never hang in the air, and drink until she has had enough.",
     fault: [
@@ -11898,7 +12296,7 @@ const CHECKS = [
       { breaks: 'falling she lands nowhere but where she meant to', file: 'assets/js/scene/home/play/leap.js', find: 'now.long && v[1] > 0 && Math.abs(f - now.to[1]) > 0.1', replace: 'now.long && Math.abs(f - now.to[1]) > 0.1', also: [{ file: 'assets/js/scene/home/play/leap.js', find: 'Math.abs(mid[1] - height) > 0.035)', replace: 'Math.abs(mid[1] - height) > 0.035 || Math.hypot(v[0], v[2]) > 0.1)' }], says: 'neither higher nor lower' },
       { breaks: 'on a window sill she turns her nose to the pane', file: 'assets/js/scene/home/play/roam.js', find: '> 0.35 && cramped(way)) {', replace: '> 0.35 && false) {', says: 'slip off and climb up again' },
       { breaks: 'whoever is told to go another way than she faces is never held still', file: 'assets/js/scene/home/play/roam.js', find: 'told.much < 0.3 || ((turns || (tight > 0 && flips < 2)) &&', replace: 'told.much < 0.3 || (true &&', also: [{ file: 'assets/js/scene/home/play/roam.js', find: 'if (nowhere > 0.15) me.speed = Math.min(me.speed, 0.3);', replace: '' }], says: 'runs on the spot' },
-      { breaks: 'for a jump on the run she crouches all at once', file: 'assets/js/scene/home/play/leap.js', find: 'const SINKS = 2.6;', replace: 'const SINKS = 99;', says: 'her hips drop' },
+      { breaks: 'for a jump on the run she crouches all at once', file: 'assets/js/scene/home/play/leap.js', find: 'now.sinks[i] += (SINKS * SINKS * (goal - me[name]) - 2 * SINKS * now.sinks[i]) * dt; me[name] += now.sinks[i] * dt;', replace: 'me[name] = goal;', says: 'her hips drop' },
       { breaks: 'a paw goes wherever it is meant for at once', file: 'assets/js/scene/home/play/stride.js', find: 'const SWINGS = 9;', replace: 'const SWINGS = 999;', says: 'one of her paws jumps' },
       { breaks: 'in the air nothing pushes her middle', file: 'assets/js/scene/home/play/leap.js', find: '[{ at: mid }, LOW, 0], ', replace: '', says: 'hangs in the air' },
       { breaks: 'under a ceiling nothing presses her down, and nothing lets go of her', file: 'assets/js/scene/home/play/leap.js', find: '(way3[1] < -0.9 ? ball[1] - y : Math.max(0, ball[1] - y))', replace: 'Math.max(0, ball[1] - y)', also: [{ file: 'assets/js/scene/home/play/leap.js', find: 'if ((caught += h) < CAUGHT) return;', replace: 'return;' }], says: 'hangs in the air' },
@@ -11906,6 +12304,7 @@ const CHECKS = [
       { breaks: 'in a deep fall she looks ahead and not down', file: 'assets/js/scene/home/play/leap.js', find: 'doing === "fly" ? -0.12 * falls : 1)', replace: '1)', also: [{ file: 'assets/js/scene/home/play/leap.js', find: 'LOWEST = -0.95;', replace: 'LOWEST = -0.45;' }], says: 'never looks further down' },
       { breaks: 'her shadow goes over from one lamp to the next while one sees it', file: 'assets/js/scene/home/play/shadow.js', find: '(stays ? soft(share / 0.75) : 0)', replace: 'soft(share / 0.75)', also: [{ file: 'assets/js/scene/home/play/shadow.js', find: 'loud > 0.02 ? 0 : Math.min', replace: 'Math.min' }], says: 'swings about' },
       { breaks: 'a lamp at the end of the street throws her shadow', file: 'assets/js/scene/home/play/shadow.js', find: 'if (dy < LOW * far) return 0;', replace: '', also: [{ file: 'assets/js/scene/home/play/shadow.js', find: '(lamp.power * dy) / (far * Math.max', replace: 'lamp.power / (Math.max' }], says: 'or even under her' },
+      { breaks: 'a hop on her way to the water makes her forget it', file: 'assets/js/scene/home/play/drink.js', find: '...(now.name === "hops" ? JUMPS : [])', replace: '...(now.name === "hops" ? ["fly"] : [])', says: 'when she has to hop down to the water' },
       { breaks: 'her tongue stays in', file: 'assets/js/scene/home/play/drink.js', find: 'p.tongue = Math.max(', replace: 'p.tongue = 0 * Math.max(', says: 'does not drink as she should' },
       { breaks: 'she never has enough', file: 'assets/js/scene/home/play/drink.js', find: 'if (t > DONE + RISES + LICKS) end(); return;', replace: 'return;', says: 'she is still at it' }
     ] },
@@ -11919,11 +12318,12 @@ const CHECKS = [
       { breaks: 'the hop ends as steep as it was, and all of her drops level', file: 'assets/js/scene/home/play/leap.js', find: ' * soft((1 - k) / 0.42)', replace: '', says: 'cm from one picture to the next' },
       { breaks: 'with a paw on the arm of the chair she is level at once', file: 'assets/js/scene/home/gait.js', find: 's.body ? 1 - soft(k / 0.35) : 0', replace: '0', says: 'cm from one picture to the next' },
       { breaks: 'half asleep she looks drunk', file: 'assets/js/scene/home/play/perches.js', find: 'p.lids = along(u, [[-0.3, 1], [0.1, 0],', replace: 'p.lids = 0.4 + 0 * along(u, [[-0.3, 1], [0.1, 0],', says: 'half shut' },
+      { breaks: 'a hop on her way to the tree makes her forget it', file: 'assets/js/scene/home/play/upright.js', find: '...(now.hops ? JUMPS : [])', replace: '...(now.hops ? ["fly"] : [])', says: 'hops round to the tree and then does not' },
       { breaks: 'at the trunk she stays on all fours', file: 'assets/js/scene/home/play/upright.js', find: 'now.up = up * soft(t / rises);', replace: 'now.up = 0;', says: 'she does not stand up' },
       { breaks: 'having scratched she sits down', file: 'assets/js/scene/home/play/roam.js', find: 'else if (stood && me.doing === "rest")', replace: 'else if (false)', says: 'not on her feet' },
       { breaks: 'getting up from a place she hops off it, also when somebody sends her back to it', file: 'assets/js/scene/home/play/roam.js', find: 'if (told.stays?.at) perched = false; else if (perched) hopsOff();', replace: 'if (perched) hopsOff();', says: 'sends her back to it' },
       { breaks: 'she glides to a place from wherever she is', file: 'assets/js/scene/home/play/roam.js', find: 'if (Math.hypot(at[0] - me.at[0], at[2] - me.at[2]) > BESIDE || Math.abs(at[1] - me.at[1]) > 0.12)', replace: 'if (false)', says: 'Cassie glides there' },
-      { breaks: 'hopping off she is level at once, however steep she stood', file: 'assets/js/scene/home/play/leap.js', find: 'now.tilt = stood * (1 - off) + ', replace: 'now.tilt = ', says: 'flatter from one picture to the next' },
+      { breaks: 'hopping off she is level at once, however steep she stood', file: 'assets/js/scene/home/play/leap.js', find: 'now.slope ??= Math.asin(', replace: 'now.slope ??= 0 * Math.asin(', says: 'flatter from one picture to the next' },
       { breaks: 'her tail changes sides in one picture while she sits down', file: 'assets/js/scene/home/gait.js', find: 'if (far > most) turns[id].slerp(shown[i], 1 - most / far);', replace: '', says: 'its tip jumps' },
       { breaks: 'called away from the trunk she is pushed out of it at once', file: 'assets/js/scene/home/play/roam.js', find: 'perched = false; eases = EASES; }', replace: 'perched = false; }', says: 'called away in the middle' },
       { breaks: 'where she lay before is not forgotten when she settles somewhere else', file: 'assets/js/scene/home/play/roam.js', find: 'if (!perched) { goal[0] = x; goal[2] = z; } ', replace: '', says: 'where she lay before still counts' },
@@ -11951,8 +12351,30 @@ const CHECKS = [
       { breaks: 'behind the plants she stays for ever', file: 'assets/js/scene/home/play/roam.js', find: 'const JAMMED = 0.5,', replace: 'const JAMMED = 500,', says: 'waits for nothing' },
       { breaks: 'on a phone the camera stands as near as in a wide window', file: 'assets/js/scene/home/play/eye.js', find: ' close = Math.max(close, Math.min(2.6, BOTH / (Math.tan((LENS * Math.PI) / 360) * aspect)));', replace: '', says: 'one of them is beside the picture' },
       { breaks: 'a press counts only in a picture that falls just before her paw is down', file: 'assets/js/scene/home/play/swat.js', find: 'if (!now.down && s > down * 0.85) {', replace: 'if (!now.down && s > down * 0.85 && s < down) {', says: 'three times in a row' },
-      { breaks: 'down again she stays where she is, with her head under the edge', file: 'assets/js/scene/home/play/upright.js', find: 'free: freeAgain(now.goal.before, now.goal.way) ?? now.stood', replace: 'free: now.goal.before', says: 'stands there bent' },
+      { breaks: 'she comes down right where she stood up, with her head in the edge', file: 'assets/js/scene/home/play/upright.js', find: 'free: freeAgain(now.goal.before, now.goal.way) ?? now.stood', replace: 'free: now.goal.close', says: 'stands there bent' },
       { breaks: 'what she ducked under on the way keeps her low up there', file: 'assets/js/scene/home/play/roam.js', find: 'me.duck *= Math.exp(-9 * h);', replace: '', says: 'stands there bent' }
+    ] },
+  { run: checkCassieHunts, guarantees: "Whoever plays Cassie can hunt a mouse: it comes out of a hole at the foot of a wall, runs on trails that fit the shapes and never through anything, notices who walks up to it, and leads whoever runs after it a chase of some seconds back into a hole. Creeping up and leaping, she has it about every second time, with patience nearly always, on the run now and then; she holds it under both forepaws for two seconds, lets it go unhurt, and lets go at once if somebody wants something else. It squeaks when it takes fright and when she has it, and every one she has caught is one more chalk paw on the wall in the yard.",
+    fault: [
+      { breaks: 'the mouse makes no sound when she has it', file: 'assets/js/scene/home/play/hunt.js', find: 'said = -9; says(2);', replace: '', says: 'and it makes no sound' },
+      { breaks: 'the mouse squeaks in every picture of its fright', file: 'assets/js/scene/home/play/hunt.js', find: 'if (state !== name) says(1);', replace: 'said = -9; says(1);', says: 'the mouse squeaks twice within' },
+      { breaks: 'the chalk paws hang beside the plaster', file: 'assets/js/scene/home/play/chalk.js', find: '[0.67, 2.07, 8]]', replace: '[0.67, 1.27, 8]]', says: "are not on the plaster of the yard's wall" },
+      { breaks: 'a new game begins with the chalk of the last one', file: 'assets/js/scene/home/play/chalk.js', find: 'mesh.count = 0; mesh.visible = false; for', replace: 'mesh.count = 2; for', says: 'A game begins with chalk paws' },
+      { breaks: 'she never has it, however well she leaps', file: 'assets/js/scene/home/play/hunt.js', find: 'if (miss < CATCHES && Math.abs(apart.dy) < 0.2 && !leap.escapes) pins();', replace: 'if (false) pins();', says: 'has it in 0 of' },
+      { breaks: 'it never gets away from a leap', file: 'assets/js/scene/home/play/hunt.js', find: '(chase ? Math.random() < soft(', replace: '(chase ? Math.random() < 0 * soft(', says: 'it should be between' },
+      { breaks: 'it takes no notice of her', file: 'assets/js/scene/home/play/hunt.js', find: 'fear = clamp(fear + (rate > 0.06 ? rate : -CALMS) * dt, 0, 1.2);', replace: 'fear = 0;', says: 'it should be between' },
+      { breaks: 'she does not aim at where it will be', file: 'assets/js/scene/home/play/leap.js', find: 'pins = (left) => { const [x, y, z] = where(left),', replace: 'pins = (left) => { const [x, y, z] = where(left).map((v, i) => v + (i === 1 ? 0 : 0.4)),', says: 'it should be between' },
+      { breaks: 'she does not creep', file: 'assets/js/scene/home/play/hunt.js', find: 'creeps = clamp(creeps + (hunts && still < 12 ? dt * 5 : -dt * 4));', replace: 'creeps = 0;', says: 'it should be between' },
+      { breaks: 'she holds it for good', file: 'assets/js/scene/home/play/hunt.js', find: 'if (since > HOLDS || (other && since > 0.35) ||', replace: 'if (since > 9 || (other && since > 0.35) ||', says: 'Cassie holds the mouse for' },
+      { breaks: 'another key does not call her away from it', file: 'assets/js/scene/home/play/hunt.js', find: '(other && since > 0.35) ||', replace: '', says: 'she holds on to it' },
+      { breaks: 'her paws are beside the mouse', file: 'assets/js/scene/home/play/hunt.js', find: 'paws[i].at.set(x + rx * out, over, z + rz * out);', replace: 'paws[i].at.set(x + rx * out + 0.2, over, z + rz * out);', says: 'both her forepaws are on the mouse for 0.0 s only' },
+      { breaks: 'it is taken away in the open', file: 'assets/js/scene/home/play/hunt.js', find: 'if (s >= way.long - 0.02) { away(', replace: 'if (s >= way.long - 1.6) { away(', says: 'the mouse is gone in the open' },
+      { breaks: 'it runs on to a trail without going there', file: 'assets/js/scene/home/play/hunt.js', find: 'drift[0] = it.at.x - p.x; drift[1] = it.at.z - p.z;', replace: 'drift.fill(0);', says: 'further in one picture' },
+      { breaks: 'it stays as high as its hole', file: 'assets/js/scene/home/play/trails.js', find: 'out.y = between(w, s, 1);', replace: 'out.y = w.at[1];', says: 'the mouse is' },
+      { breaks: 'it steps aside where there is no room for it', file: 'assets/js/scene/home/play/hunt.js', find: 'while (aside && !roomy(aside)) aside = Math.abs(aside) > 0.1 ? aside * 0.7 : 0;', replace: '', says: 'the mouse' },
+      { breaks: 'a trail leads through a wall', file: 'assets/models/home/play/trails.json', find: '"trails":[[34,35,[-4075,78,12075,', replace: '"trails":[[34,35,[-4075,78,12075,-4075,78,14000,', says: 'a trail cannot go on at' },
+      { breaks: 'a hole is where no wall is', file: 'assets/models/home/play/trails.json', find: '"holes":[[-13200,0,-1200,0]', replace: '"holes":[[-12200,0,-1200,0]', says: 'is not in a flat wall' },
+      { breaks: 'some of the holes are only a place on the map, and the wall there is whole', file: 'assets/js/scene/home/play/holes.js', find: 'near = dug.filter(', replace: 'near = dug.slice(0, 28).filter(', says: 'are not open in their wall' }
     ] },
   { run: checkHousePace, guarantees: "The house on the home page draws the best picture on a strong computer, a lighter and even one on a weak one, and is given up where nothing helps.",
     fault: [
@@ -11977,6 +12399,9 @@ const CHECKS = [
     ] },
   { run: checkHomePlayed, served: true, guarantees: "On the home page, in a window and on a phone, nothing of Play as Cassie is fetched before the click, its button lies on no words, she goes where she is told, sits down in the tyres with her face to the camera, everything she has changed is put back from the pause, and afterwards the page has its camera, its colours and its house back.",
     fault: [
+      { breaks: 'what she catches is not drawn on the wall', file: 'assets/js/scene/home/play/play.js', find: ' chalk.shows((left?.caught ?? 0) + hunt.caught);', replace: '', says: 'has caught two mice, and 0 paws' },
+      { breaks: 'putting everything back wipes the chalk away', file: 'assets/js/scene/home/play/play.js', find: 'prints.dries(); water.rest(); told_ = true;', replace: 'prints.dries(); chalk.mesh.visible = false; water.rest(); told_ = true;', says: 'of the two chalk paws in the yard 0 are left' },
+      { breaks: 'the chalk stays when the game is over', file: 'assets/js/scene/home/play/play.js', find: 'water.group, prints.mesh, chalk.mesh, traffic.mesh, prey.group); hunt.rests();', replace: 'water.group, prints.mesh, traffic.mesh, prey.group); hunt.rests();', says: "stay on the page's wall" },
       { breaks: 'the page keeps the lens of the game', file: 'assets/js/scene/home/tour.js', find: 'Object.assign(camera, { fov: FOV, near: 0.4, far: 260 });', replace: '', says: 'does not get its lens back' },
       { breaks: 'the paint of the game does not compile', file: 'assets/js/scene/home/house.js', find: 'float inTheWay() {', replace: 'float inTheWay() { planted;', says: 'throws' },
       { breaks: 'the button lies on the name of a room', file: 'assets/css/home-house.css', find: 'left: 0; right: 0; width: max-content; margin: 0 auto; bottom: clamp(14px, 2.6vh, 28px);', replace: 'right: clamp(14px, 2.2vw, 34px); bottom: 70px;', says: 'lies on the words "Guest book"' },

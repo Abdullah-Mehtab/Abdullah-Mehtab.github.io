@@ -27,8 +27,14 @@ flat varying float vAiry;          // 1 for what hangs loose and nobody meets: l
 #ifdef HAZE
 flat varying float vFlood; flat varying float vStill;          // 1 for what has floodlights of its own, and for water that lies still
 #endif
+#ifdef HOLES
+attribute vec4 aHole; flat varying vec4 vHole;          // a hole of the mouse (play/holes.js)
+#endif
 varying vec2 vLight; varying vec2 vPicture; varying vec3 vAt; varying vec3 vFacing; varying vec3 vWorld;
 void main() {
+  #ifdef HOLES
+  vHole = aHole;
+  #endif
   // Whole numbers come as shares of 255: plain bytes would make some graphics drivers build the whole shader again on the first frame, and the page would stand still.
   vec4 what = aWhat * 255.0; int colour = int(what.x + 0.5), room = int(what.y + 0.5);
   vColour = uPalette[colour].rgb; vKind = int(uPalette[colour].a + 0.5); vRoom = uRooms[room]; vGlow = what.z; vOutside = room == ${STREET} ? 1 : 0;
@@ -115,12 +121,19 @@ void main() {
   #else
   vec3 colour = surface(vColour, vKind, vAt, vFacing);
   #endif
+  #ifdef HOLES
+  // hollow(): what one sees through a hole of the mouse instead of the wall (play/holes.js puts it in).
+  float deep = hollow(colour, 0.5 * (length(dFdx(vWorld)) + length(dFdy(vWorld))));
+  #endif
   vec3 cat = underCassie(vWorld); if (vWorld.z < uGlass.z + 0.004 && distance(vWorld.xy, uGlass.xy) < uGlass.w + 0.004) cat = vec3(1.0);          // no shadow lies on a mirror
   #ifdef PLAYED
   // By day the lamps burn low, and whoever plays walks from the sun into rooms that the sky hardly reaches. One's eyes get used to that: the less sky, the more the lamps count, or the store would be darker at noon than at night.
   lamps.x *= 1.0 + 1.8 * min(uBetween.w, 1.0) * smoothstep(0.4, 1.0, uSkyTint.g) * (1.0 - smoothstep(0.05, 0.40, light.y + light.z));
   #endif
   vec3 sum = (light.x * uLampTint * lamps.x * cat.x + light.y * uSkyTint + light.z * uSunTint * cat.y + light.w * uScreenTint * lamps.y) * cat.z;
+  #ifdef HOLES
+  sum *= deep;
+  #endif
   #ifdef PLAYED
   // The truck's shadow lies on the road, which looks up, and not on its own wheels.
   vec2 off = abs(vWorld.xz - uTruck.xy) - uTruck.zw; bool wheel = max(off.x, off.y) < 0.15 && normalize(cross(dFdx(vWorld), dFdy(vWorld))).y < 0.3;

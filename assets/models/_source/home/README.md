@@ -60,6 +60,7 @@ its roofs, about the yard behind it and one stretch of the street before it. For
 - `probes.json`: how much light arrives at the places where she can be, well over a thousand of them.
 - `lamps.json`: every lamp, where it is, how strong, and where it points (`play/lamps.py`). The light sheets only know how bright a place is and
   not who lights it, and she throws her shadow away from one lamp, the one that lights the ground at her feet most.
+- `trails.json`: the holes of the mouse at the foot of the walls, and the trails between them on which it runs.
 
 ```
 HOUSE_WORK=<a folder outside the repository> BLENDER=<path to blender> HOUSE_GPU=1 \
@@ -75,7 +76,9 @@ After a change of the shapes these two have to say that nothing was found, with 
   the houses and nothing one cannot see, so a wall that gets lower or a crate that stands nearer can open one. `--quick` takes
   two minutes and is enough for a first look.
 
-`npm test` plays her as well.
+Then `node assets/models/_source/home/tools/trails.mjs` works the mouse's trails out again, in seven seconds: they follow the
+shapes near the floor. A hole wants a flat piece of wall, 20 cm wide, that stands on the floor; the list of them is at the
+top of that file. `npm test` plays Cassie as well, hunts the mouse, and says when a hole or a trail no longer fits.
 
 To add a thing: give it a seat in `place.py` (where, and how much room), draw it round its own foot in a script with a
 `build()`, inside `with seat('its name'):` and a `with part('aNameUsedOnce', moves=False):`, and put the script's name into the
