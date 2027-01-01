@@ -9308,7 +9308,7 @@ async function clickAbout(frames) {
   return wrong;
 }
 
-// Given to the page: one click before the two tins of cooking oil that are built in in the corner of the store. They answer, lean in the picture, and nothing leans with them. One click before the rack brings a tin down. Then somebody jumps at the string bed in the courtyard and presses E while she is in the air: she lies down there. Says what went wrong.
+// Given to the page: one click before the two tins of cooking oil that are built in in the corner of the store. They answer, lean in the picture, and nothing leans with them. One click before the rack brings a tin down. Across the road there is what belongs there and nothing else. Then somebody jumps at the string bed in the courtyard and presses E while she is in the air: she lies down there. Says what went wrong.
 async function pawAtTheStoreAndWish(frames) {
   const { playing, renderer, scene, camera } = window.homeHouse;
   const { walker: { me, place, spot }, eye, answers, city, things } = playing;
@@ -9320,6 +9320,14 @@ async function pawAtTheStoreAndWish(frames) {
   await press('KeyW'); // whoever has just begun is shown about until a key is pressed
   await next(60);
   await stand(-3.95, 0.16, 15.02, Math.PI);
+  // Everything across the road is shown by now, and so the kettle steams and every lamp has its light round it. On 2027-01-01 neither did: the sugar that runs out of its cup was among what had to be shown first.
+  const points = city.group.children.filter(({ isPoints }) => isPoints);
+  const steam = points.find(({ material }) => !material.uniforms.uTint);
+  const { geometry, material: { uniforms, defines } } = points.find(({ material }) => material.uniforms.uPassed);
+  const bulbs = Array.from({ length: geometry.attributes.position.count }, (_, i) => geometry.attributes.position.getZ(i));
+  const unlit = bulbs.filter((z) => z > Number(defines.MIDDLE) && z < uniforms.uPassed.value).length;
+  const lacks = [unlit && `${unlit} lamps have no light round them`, !steam.visible && 'no steam rises from the kettle'].filter(Boolean);
+  if (lacks.length) wrong.push(`stands in the store, and across the road ${lacks.join(' and ')}; hidden there: ${Object.values(city.parts).filter(({ visible }) => !visible).map(({ name }) => name).join(', ') || 'nothing'}. See across in assets/js/scene/home/play/city.js`);
   await press('KeyF');
   if (!(await until(() => answers.now))) wrong.push('clicks before the two tins of oil in the corner of the store, and they do not answer');
   else {
@@ -9350,6 +9358,7 @@ async function pawAtTheStoreAndWish(frames) {
   if (!(await until(() => stood.some(({ at, mid, home }) => at.y - mid < home.y - 0.3)))) wrong.push('clicks before the rack in the store, and no tin comes down. See onShelf in assets/js/scene/home/play/play.js');
   things.tidy();
   await stand(1.4, 0, -0.12, 1.28);
+  if (city.parts.spillSugar.visible) wrong.push('stands in the courtyard, and sugar lies before the tea stall although its cup has not fallen. See across in assets/js/scene/home/play/city.js');
   await press('Space');
   if (!(await until(() => me.doing === 'fly'))) wrong.push('stands before the string bed in the courtyard, and the key for jumping does not take her up, so E in the air was not tried');
   else {
@@ -12987,6 +12996,8 @@ const CHECKS = [
     fault: [
       { breaks: 'what she has hit rocks everywhere but in the picture', file: 'assets/js/scene/home/house.js', find: 'if (uRockAt.w != 0.0) {', replace: 'if (uRockAt.w > 9.0) {', says: 'nothing moves in the picture' },
       { breaks: 'the wall leans with what she has hit', file: 'assets/js/scene/home/house.js', find: 'bool inside = abs(o.x) < uRockBox.x && abs(o.z) < uRockBox.z', replace: 'bool inside = abs(o.x) < uRockBox.x + 1.0 && abs(o.z) < uRockBox.z', says: 'other things lean with them' },
+      { breaks: 'the sugar lies before the tea stall while its cup still stands there', file: 'assets/js/scene/home/play/city.js', find: ' && !name.startsWith("spill")', replace: '', says: 'sugar lies before the tea stall' },
+      { breaks: 'whoever is in the store sees the other side of the road as if the camera were still on its way', file: 'assets/js/scene/home/play/city.js', find: 'vapour.points.visible = all; own.uPassed.value = all ? 0 : z;', replace: 'vapour.points.visible = false; own.uPassed.value = z;', says: 'lamps have no light round them and no steam rises' },
       { breaks: 'before a shelf her paw only swipes at the air', file: 'assets/js/scene/home/play/play.js', find: 'if (shelf && shelf.cost <= first) {', replace: 'if (false) {', says: 'no tin comes down' },
       { breaks: 'E in the middle of a jump is forgotten', file: 'assets/js/scene/home/play/play.js', find: 'if (JUMPS.includes(me.doing)) wishes = AGAIN; else {', replace: 'if (!JUMPS.includes(me.doing)) {', says: 'presses E in the air' },
       { breaks: 'what she catches is not drawn on the wall', file: 'assets/js/scene/home/play/play.js', find: ' chalk.shows((left?.caught ?? 0) + hunt.caught);', replace: '', says: 'has caught two mice, and 0 paws' },
