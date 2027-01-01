@@ -1,5 +1,5 @@
-// ABOUTME: The earth that spills out of a plant's tin when Cassie knocks it over: a dark heap before its mouth with crumbs round it, which stays where it is until everything is put back.
-// ABOUTME: It darkens the ground and has no light of its own, so it is lit like the ground it lies on, by day and by night.
+// ABOUTME: What spills when Cassie knocks something over, and stays where it is until everything is put back. Out of a plant's tin earth: a dark heap before its mouth with crumbs round it, which only darkens the ground, so it is lit like that by day and by night.
+// ABOUTME: Out of the cup at the tea stall sugar: a heap that is one of the shapes of the city (spillSugar, teastall.py) and hidden until then, because nothing that is laid over brown paving gets white.
 import * as THREE from "../../../../vendor/three/three.module.min.js";
 import { soft } from "../way.js";
 
@@ -18,6 +18,20 @@ void main() {
   float much = max(heap, crumb * 0.9); if (much < 0.01) discard;
   gl_FragColor = vec4(mix(vec3(1.0), vec3(0.42, 0.34, 0.28) * (0.80 + 0.40 * grain), much), 1.0);
 }`;
+
+// parts: those of the city. things: those of things.js, among them the one it runs out of. The heap is drawn with whatever that one is drawn with (relit.js), so that both are equally bright wherever they lie.
+export function spilledSugar({ spillSugar: heap }, things, solid) {
+  const cup = things.find(({ name }) => name === "sugar"), up = new THREE.Vector3(), MOUTH = 0.05, BEFORE = 0.10; let much = 0, there = false; heap.visible = false;
+  function rests() { much = 0; there = heap.visible = false; heap.material = cup.mesh.material; }
+  function update(dt) {
+    if (cup.hops) there = false; else if (!there && !cup.asleep) {
+      up.set(0, 1, 0).applyQuaternion(cup.turn); const flat = Math.hypot(up.x, up.z); if (up.y < Math.cos(LEANS) && cup.v.length() < SLOW && flat > 0.3) {
+        const x = cup.at.x + up.x * MOUTH + (up.x / flat) * BEFORE, z = cup.at.z + up.z * MOUTH + (up.z / flat) * BEFORE, floor = solid.floor(x, cup.at.y + 0.05, z, 0.2); if (floor !== null) { heap.parent.worldToLocal(heap.position.set(x, floor + 0.001, z)); heap.rotation.set(0, Math.atan2(-up.z, up.x), 0); there = true; }
+      }
+    } much = there ? Math.min(1, much + dt / RUNS) : Math.max(0, much - dt / GOES); heap.visible = much > 0; if (heap.visible) { heap.material = cup.mesh.material; heap.scale.setScalar(Math.max(0.05, soft(much))); }
+  }
+  return { heap, update, rests };
+}
 
 // larger: the things of things.js that carry her until they fall; those with earth in them are pots.
 export function spilledEarth(larger, solid) {

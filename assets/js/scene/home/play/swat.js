@@ -4,6 +4,7 @@ import * as THREE from "../../../../vendor/three/three.module.min.js";
 import { mix, soft, wrap } from "../way.js";
 
 const REACH = 0.43, PAW = 0.032;                   // how far before her middle a thing may be for her paw to get behind it, in metres; how thick a paw is
+const FELL = 0.30;                                 // so far under where it stood a thing has gone over an edge, and not down a kerb or a stair (m)
 const [LOOKS, SHIFTS, OUT, PUSH, BACK, HOLDS, STUCK] = [0.06, 0.10, 0.13, 0.10, 0.13, 0.26, 0.14];    // seconds: she looks, shifts her weight, reaches, pushes, draws the paw back, and holds it up when the thing has gone; and so long she tries in vain to get nearer or to turn
 
 export function swatter({ me, told }, things) {
@@ -11,13 +12,13 @@ export function swatter({ me, told }, things) {
   const side = (at) => { const dx = at.x - me.at[0], dz = at.z - me.at[2]; return dx * Math.sin(me.turn) + dz * Math.cos(me.turn) > 0 ? 1 : -1; }, before = (ahead, aside, high, out) => { const c = Math.cos(me.turn), s = Math.sin(me.turn), [x, , z] = me.chest.at; return out.set(x + c * ahead + s * aside, me.chest.at[1] + high, z - s * ahead + c * aside); };
   // walks: somebody presses a key to go on meanwhile. With nothing before her she swipes in passing then and does not stop for it.
   function begin(walks = false) {
-    if (now || !["walk", "rest", "rise"].includes(me.doing)) return; const t = things.near(me); now = { t, passes: walks && !t && me.doing === "walk", name: t ? "comes" : "looks", since: 0, taps: 0, all: 0, side: t ? side(t.at) : Math.random() < 0.5 ? 1 : -1, plain: !t, ball: (t?.round && t.wide > 0.03) || t?.rolls.length > 0 || Boolean(t && things.leaning(t)), reach: REACH + (t?.large ? t.wide - 0.06 : 0) }; paw.share = 0; me.watches = t ? seen.copy(t.at) : null;
+    if (now || !["walk", "rest", "rise"].includes(me.doing)) return; const t = things.near(me); now = { t, passes: walks && !t && me.doing === "walk", name: t ? "comes" : "looks", since: 0, taps: 0, all: 0, side: t ? side(t.at) : Math.random() < 0.5 ? 1 : -1, plain: !t, stood: t?.at.y, ball: (t?.round && t.wide > 0.03) || t?.rolls.length > 0 || Boolean(t && things.leaning(t)), reach: REACH + (t?.large ? t.wide - 0.06 : 0) }; paw.share = 0; me.watches = t ? seen.copy(t.at) : null;
   }
   const next = (name) => { now.name = name; now.since = 0; };
   // Taps at places she is told, one after another: place() says where the next one is, hit(n) hears of each. comes: tells whether she can step up to it, if it is too far for her paw.
   function tap({ times, place, hit, comes = null }) { if (now) return; const at = place(); now = { t: null, name: "faces", since: 0, taps: 0, all: 0, side: side({ x: at[0], z: at[2] }), keys: { times, place, hit, at, comes } }; me.watches = seen.set(...at); }
   // Behind the thing, seen from where it has to go.
-  function aim() { const { t } = now, { turn, far } = things.over(t, Math.atan2(me.at[2] - t.at.z, t.at.x - me.at[0])); now.turn = turn; now.far = far; now.stood ??= t.at.y; way.set(Math.cos(turn), 0, -Math.sin(turn)); if (t.large || things.leaning(t)) { things.sideOf(t, turn, PAW + 0.012, from); from.y -= 0.021; return; } const back = t.thick(t.mid) + PAW + 0.012; from.copy(t.at).addScaledVector(way, -back); from.y = Math.max(t.at.y - t.mid + PAW, Math.min(t.at.y + t.high * 0.2, t.at.y - t.mid + 0.11)) - 0.021; }
+  function aim() { const { t } = now, { turn, far } = things.over(t, Math.atan2(me.at[2] - t.at.z, t.at.x - me.at[0])); now.turn = turn; now.far = far; way.set(Math.cos(turn), 0, -Math.sin(turn)); if (t.large || things.leaning(t)) { things.sideOf(t, turn, PAW + 0.012, from); from.y -= 0.021; return; } const back = t.thick(t.mid) + PAW + 0.012; from.copy(t.at).addScaledVector(way, -back); from.y = Math.max(t.at.y - t.mid + PAW, Math.min(t.at.y + t.high * 0.2, t.at.y - t.mid + 0.11)) - 0.021; }
   function end() { now = null; paw.share = 0; me.leans = 0; if (me.watches === seen) me.watches = null; }
 
   // Says where her paw is, and goes on with what it does. Gives back null when it has nothing to do.
@@ -25,6 +26,8 @@ export function swatter({ me, told }, things) {
     if (!now) return null; now.since += dt; now.all += dt; const { t, since } = now, wants = told.much > 0.05 && !told.errand; if ((wants && now.name !== "taps" && !now.passes) || !["walk", "rest", "rise"].includes(me.doing) || now.all > 7) { end(); return null; }
     if (now.keys) return keys(dt); if (t) me.watches = seen.copy(t.at); const turn = t ? Math.atan2(me.at[2] - t.at.z, t.at.x - me.at[0]) : me.turn, off = wrap(turn - me.turn), far = t ? Math.hypot(t.at.x - me.at[0], t.at.z - me.at[2]) : 0;
     if (now.name === "comes") {
+      // It has gone over the edge while she was still after it, by her paw or because she walked into it. She stays up there and looks where it goes.
+      if (t.at.y < now.stood - FELL) { told.errand = false; told.much = 0; next("downs"); paw.share = 0; return null; }
       // A few steps, until it lies right before her. told.errand: these are her own steps and nobody's keys.
       told.errand = true; if (far > now.reach && since < 1.3) { told.way = turn; told.much = far > now.reach + 0.25 ? 0.7 : 0.35; } else if (Math.abs(off) > 0.35 && since < 1.6) { told.way = turn; told.much = 0.06; } else { told.much = 0; if (since > 1.6 && far > now.reach + 0.18) { end(); told.errand = false; return null; } now.side = side(t.at); aim(); next("looks"); } if (me.speed < 0.05 && since > 0.5 && far <= now.reach + 0.06 && Math.abs(off) < 0.6) { told.much = 0; now.side = side(t.at); aim(); next("looks"); } return null;
     }

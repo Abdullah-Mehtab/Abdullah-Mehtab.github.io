@@ -4,7 +4,7 @@ const STYLE = new URL("../../../css/home-play.css", import.meta.url).href, STAYS
 
 // Every script of the game. A browser notes a script that did not arrive as missing for as long as the page is open, and an import of it fails again at once. A file that is only fetched can be asked for again, and the import then finds it in the browser's own store.
 // Asked for one by one they would also wait for each other. tools/check-site.mjs notices when one is missing here.
-const SCRIPTS = ["play", "answers", "birds", "chalk", "city", "clatter", "cloth", "drink", "eye", "holes", "hunt", "leap", "mouse", "passing", "perches", "poses", "press", "prints", "probes", "reach", "roam", "scratch", "scurry", "shadow", "slows", "solid", "solid-aside", "spills", "street-sounds", "stride", "swat", "swings", "things", "topple", "trails", "upright", "water", "whole"];
+const SCRIPTS = ["play", "answers", "birds", "chalk", "city", "clatter", "cloth", "drink", "eye", "holes", "hunt", "leap", "mouse", "passing", "perches", "poses", "press", "prints", "probes", "reach", "relit", "roam", "scratch", "scurry", "shadow", "slows", "solid", "solid-aside", "spills", "street-sounds", "stride", "swat", "swings", "things", "topple", "trails", "upright", "water", "whole"];
 const scripted = () => Promise.all(SCRIPTS.map(async (name) => { const answer = await fetch(new URL(`./play/${name}.js`, import.meta.url)); if (!answer.ok) throw new Error(`play/${name}.js: ${answer.status}`); await answer.arrayBuffer(); })).then(() => import("./play/play.js"));
 
 // Under this name play.js writes down where she is when nobody looks at the page any more. A browser that needs memory throws such a page away and loads it anew when somebody comes back, and then the game goes on from there.

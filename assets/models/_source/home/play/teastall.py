@@ -141,15 +141,13 @@ def milk_pan():
 def rusk_jar():
     """A sweet jar with a red lid, two layers of rusks standing in it."""
     n = 24; rows = [[((0.065 - (0.011 if k % 3 == 0 else 0) - inside) * math.cos(2 * math.pi * k / n), y, (0.065 - (0.011 if k % 3 == 0 else 0) - inside) * math.sin(2 * math.pi * k / n)) for k in range(n)] for y, inside in ((0, 0.002), (0.070, 0), (0.076, 0.006), (0.142, 0))]
-    with numbered(SLICK):
-        skin(rows, 'cork', smooth=False); lathe([(0.067, 0.140), (0.067, 0.162), (0.052, 0.190), (0.049, 0.200)], col='glass', seg=18); lathe([(0.055, 0.196), (0.055, 0.219), (0.050, 0.223), (0, 0.223)], col='boardRed', seg=16, caps='b')
+    skin(rows, 'cork', smooth=False, ends=True); lathe([(0.048, 0.140), (0.067, 0.140), (0.067, 0.162), (0.052, 0.190), (0.049, 0.200)], col='glass', seg=18); lathe([(0.055, 0.196), (0.055, 0.219), (0.050, 0.223), (0, 0.223)], col='boardRed', seg=16, caps='b')
 
 
 def sugar_tin():
-    """An old tin full of sugar, with a spoon in it."""
-    with numbered(SLICK):
-        lathe([(0.050, 0), (0.050, 0.098), (0.052, 0.101), (0.047, 0.102), (0.047, 0.085)], col='steelBlue', seg=16, caps='b'); lathe([(0.0475, 0.086), (0.020, 0.097), (0, 0.099)], col='white', seg=12)
-        tube([(0.010, 0.080, 0.006), (0.040, 0.112, 0.020), (0.068, 0.142, 0.033)], 0, 'steel', 5, taper=[0.0028, 0.0028, 0.0045])
+    """An old tin full of sugar, with a spoon in it, which leans no further out than the tin is wide: it lies on both once it has fallen."""
+    lathe([(0.050, 0), (0.050, 0.098), (0.052, 0.101), (0.047, 0.102), (0.047, 0.085)], col='steelBlue', seg=16, caps='b'); lathe([(0.0475, 0.086), (0.020, 0.097), (0, 0.099)], col='white', seg=12)
+    tube([(-0.006, 0.080, -0.003), (0.020, 0.112, 0.010), (0.041, 0.142, 0.021)], 0, 'steel', 5, taper=[0.0028, 0.0028, 0.0045])
 
 
 def on_the_counter():
@@ -157,8 +155,6 @@ def on_the_counter():
         with at(0.415, 0, 0.165, ry=-14): box(0.150, 0.010, 0.105, 0, 0, 0, 'clothBlue', c=0.004); box(0.143, 0.010, 0.098, -0.004, 0.010, -0.002, 'clothBlue', c=0.004, ry=3)          # what everything is wiped with
         with at(TRAY[0], 0, TRAY[1]): lathe([(0.180, 0), (TRAY[2], 0.005), (0.180, TRAY_FLOOR), (0, TRAY_FLOOR)], col='pipe', seg=24, caps='b')
         with at(PAN[0], 0, PAN[1]): milk_pan()
-        with at(0.080, 0, -0.196): rusk_jar()
-        with at(-0.068, 0, -0.208): sugar_tin()
         with at(FIRE[0], 0, FIRE[1]):
             gas_ring()
             with at(0, GRATE, 0, ry=200): kettle()
@@ -196,6 +192,26 @@ def bench(long, lath, mended=False):
     post(0.040, long - 0.380, 0.022, 0.190 - long / 2, 0.373, lath * 0.085, 'wood', rz=-90)
 
 
+def sugar_heap():
+    """What runs out of the sugar tin when it falls: a small steep heap, longer along x than across and never quite round, with grains thrown about it, the more the nearer. The page keeps it hidden until then.
+    Its facets are smaller than a dot of the light, so all of them get the same light and their shades are colours: bright on the side towards the tin, darker on the other, and a little darker where it runs out thin."""
+    r = random.Random(77); n, rings = 26, ((0.020, 0.0405), (0.043, 0.0315), (0.064, 0.0200), (0.082, 0.0095), (0.097, 0.0028), (0.110, 0.0002)); wave = [1 + 0.13 * math.sin(2 * a + 0.6) + 0.08 * math.sin(3 * a + 2.1) for a in [2 * math.pi * k / n for k in range(n)]]
+    v = [(0.003, 0.043, 0.002)]
+    for j, (q, y) in enumerate(rings):
+        for k in range(n): a, far = 2 * math.pi * (k + 0.5 * (j % 2)) / n, q * (1 + (wave[k] - 1) * (0.4 + 0.12 * j) + r.uniform(-0.045, 0.045)); v.append((1.20 * far * math.cos(a), max(0.0002, y + r.uniform(-1, 1) * (0.0007, 0.0020, 0.0022, 0.0020, 0.0010, 0)[j]), 0.92 * far * math.sin(a)))
+    f = [(0, 1 + (k + 1) % n, 1 + k) for k in range(n)]
+    for j in range(len(rings) - 1):          # each ring lies half a step round from the one before it
+        for k in range(n):
+            a, b, c, d = 1 + j * n + k, 1 + j * n + (k + 1) % n, 1 + (j + 1) * n + k, 1 + (j + 1) * n + (k + 1) % n; f += [(a, b, c), (b, d, c)] if j % 2 == 0 else [(a, b, d), (a, d, c)]
+    first = len(FACES); add(v, f, 'white', keep=True)
+    for _ in range(110): a, q, size = r.uniform(0, 2 * math.pi), 0.100 + 0.115 * r.random() ** 2.2, r.uniform(0.0014, 0.0042); box(size, size * 0.7, size, 1.20 * q * math.cos(a), 0, 0.95 * q * math.sin(a), 'white', ry=r.uniform(0, 90), skip='b')
+    lit = Vector((-0.70, 0.45, 0.55)).normalized()
+    for face, corners in zip(FACES[first:], f):
+        a, b, c = (Vector(v[k]) for k in corners); n = (b - a).cross(c - a).normalized(); n = n if n.y > 0 else -n
+        bright = 0.25 * (1 + n.y) / 2 + 0.75 * max(0, n.dot(lit)) - 0.16 * max(0, 1 - (a.y + b.y + c.y) / 0.012) + r.uniform(-0.07, 0.07)
+        face['col'] = PALETTE[next((shade for shade, least in (('paper', 0.80), ('white', 0.62), ('marble', 0.46), ('steel', 0.32)) if bright > least), 'pipe')]
+
+
 def build():
     with weight(THING):
         with part('acrossTeaStall', moves=False):
@@ -208,6 +224,10 @@ def build():
         x, y, z = SEATS['teaStall'][:3]
         for gx, gz in GLASSES:
             with loose('glass', x - gx, y + TOP_Y + TRAY_FLOOR, z - gz, 0.095, 0.036): tea_glass()
+        with loose('jar', x - 0.080, y + TOP_Y, z + 0.196, 0.223, 0.067, ry=180): rusk_jar()
+        with loose('sugar', x + 0.068, y + TOP_Y, z + 0.208, 0.142, 0.052, ry=180): sugar_tin()
+        with part('spillSugar', x + 0.068, y, z + 0.385): sugar_heap()          # where it lies as a rule, behind the counter
+        PARTS['spillSugar']['like'] = next(name for name in PARTS if '_sugar_' in name), PALETTE['white']          # and lit like the sugar in the tin, so that the two are one white
         with part('acrossTeaBenches', moves=False):
             with seat('benchLong'): bench(SEATS['benchLong'][4], 1, mended=True)
             with seat('benchShort'): bench(SEATS['benchShort'][4], -1)

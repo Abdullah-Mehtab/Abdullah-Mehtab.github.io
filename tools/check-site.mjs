@@ -9308,10 +9308,10 @@ async function clickAbout(frames) {
   return wrong;
 }
 
-// Given to the page: one click before the jars of sweets on the counter of the store. One of them answers, leans in the picture, and nothing leans with it. Then somebody jumps at the string bed in the courtyard and presses E while she is in the air: she lies down there. Says what went wrong.
-async function hitAJarAndWish(frames) {
+// Given to the page: one click before the two tins of cooking oil that are built in in the corner of the store. They answer, lean in the picture, and nothing leans with them. One click before the rack brings a tin down. Then somebody jumps at the string bed in the courtyard and presses E while she is in the air: she lies down there. Says what went wrong.
+async function pawAtTheStoreAndWish(frames) {
   const { playing, renderer, scene, camera } = window.homeHouse;
-  const { walker: { me, place, spot }, eye, answers, city } = playing;
+  const { walker: { me, place, spot }, eye, answers, city, things } = playing;
   const next = async (n) => { for (let i = 0; i < n; i++) await new Promise((done) => requestAnimationFrame(done)); };
   const press = async (code) => { for (const type of ['keydown', 'keyup']) { window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true })); await next(2); } };
   const until = async (well) => { for (let i = 0; i < frames && !well(); i++) await next(1); return well(); };
@@ -9319,17 +9319,17 @@ async function hitAJarAndWish(frames) {
   const wrong = [];
   await press('KeyW'); // whoever has just begun is shown about until a key is pressed
   await next(60);
-  await stand(-3.027, 1.06, 13.281, 5.44);
+  await stand(-3.95, 0.16, 15.02, Math.PI);
   await press('KeyF');
-  if (!(await until(() => answers.now))) wrong.push('clicks before the jars on the counter of the store, and none of them answers');
+  if (!(await until(() => answers.now))) wrong.push('clicks before the two tins of oil in the corner of the store, and they do not answer');
   else {
     const { x, y, z, wide, high, deep } = answers.now;
-    if (!(await until(() => !answers.now))) wrong.push('clicks at a jar in the store, and it never stands still again');
-    // The same moment drawn twice from close by, the jar upright and leaning.
+    if (!(await until(() => !answers.now))) wrong.push('clicks at the tins of oil in the store, and they never stand still again');
+    // The same moment drawn twice from close by, the tins upright and leaning.
     const { width, height } = renderer.domElement;
     const gl = renderer.getContext();
     const { uRockAt } = city.parts.acrossStoreCounter.material.uniforms;
-    camera.position.set(x + 0.15, y + 0.45, z + 0.85); // from inside the store: she stands on the other side
+    camera.position.set(x + 0.3, y + 1.25, z - 0.95); // from the side of the counter: she stands before them
     camera.lookAt(x, y + high / 2, z);
     camera.updateMatrixWorld();
     const drawn = (lean) => { const pixels = new Uint8Array(width * height * 4); uRockAt.value.w = lean; (window.painted ?? renderer.render).call(renderer, scene, camera); gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels); return pixels; };
@@ -9340,9 +9340,15 @@ async function hitAJarAndWish(frames) {
     const [[left, right], [low, top]] = [span('x', width), span('y', height)];
     let [there, elsewhere] = [0, 0];
     for (let i = 0; i < width * height; i++) if (Math.abs(upright[i * 4] - leans[i * 4]) + Math.abs(upright[i * 4 + 1] - leans[i * 4 + 1]) > 12) { const [px, py] = [i % width, Math.floor(i / width)]; if (px > left && px < right && py > low && py < top) there++; else elsewhere++; }
-    if (there < 200) wrong.push(`hits a jar in the store, and it stands still in the picture: ${there} dots change, floor 200. See rocked in assets/js/scene/home/house.js`);
-    if (elsewhere > 20) wrong.push(`hits a jar in the store, and other things lean with it: ${elsewhere} dots beside it change, ceiling 20. See rocked in assets/js/scene/home/house.js`);
+    if (there < 200) wrong.push(`hits the tins of oil in the store, and nothing moves in the picture: ${there} dots change, floor 200. See rocked in assets/js/scene/home/house.js`);
+    if (elsewhere > 20) wrong.push(`hits the tins of oil in the store, and other things lean with them: ${elsewhere} dots beside them change, ceiling 20. See rocked in assets/js/scene/home/house.js`);
   }
+  // What stands loose in the rack she hooks out of it.
+  await stand(-2.9, 0.16, 15.35, -Math.PI / 2);
+  const stood = things.things.filter(({ name, home }) => name === 'tin' && home.z > 15.9);
+  await press('KeyF');
+  if (!(await until(() => stood.some(({ at, mid, home }) => at.y - mid < home.y - 0.3)))) wrong.push('clicks before the rack in the store, and no tin comes down. See onShelf in assets/js/scene/home/play/play.js');
+  things.tidy();
   await stand(1.4, 0, -0.12, 1.28);
   await press('Space');
   if (!(await until(() => me.doing === 'fly'))) wrong.push('stands before the string bed in the courtyard, and the key for jumping does not take her up, so E in the air was not tried');
@@ -9522,7 +9528,7 @@ async function checkHomePlayed(baseUrl) {
           for (const what of await page.evaluate(sitAndPutBack, 260)) failures.push(`Whoever plays Cassie ${name} ${what}. See use, act and putsBack in assets/js/scene/home/play/play.js.`);
           if (!(await page.evaluate(() => Boolean(window.homeHouse.playing)))) continue; // what comes next needs a game
           for (const what of await page.evaluate(clickAbout, 420)) failures.push(`Whoever plays Cassie ${name} ${what}. See paw and tell in assets/js/scene/home/play/play.js.`);
-          for (const what of await page.evaluate(hitAJarAndWish, 260)) failures.push(`Whoever plays Cassie ${name} ${what}.`);
+          for (const what of await page.evaluate(pawAtTheStoreAndWish, 260)) failures.push(`Whoever plays Cassie ${name} ${what}.`);
           const { told: says, crept, goesOn, went: walked } = await page.evaluate(goAwayAndBack, 40);
           if (!says || crept > 0.02) failures.push(`Whoever plays Cassie ${name} and puts another window in front ${says ? '' : 'is not told that the game waits, and '}finds her ${crept.toFixed(2)} m further on. See pause in assets/js/scene/home/play/play.js.`);
           else if (!goesOn || walked < PLAYED_FAR) failures.push(`Whoever comes back to Cassie ${name} and clicks "Go on" finds that ${goesOn ? 'she does not move any more' : 'the game does not go on'}. See goOn in assets/js/scene/home/play/play.js.`);
@@ -9726,6 +9732,8 @@ const PLAY_OBEYS = 0.85; // so much of the way the hand turns the view it has to
 // The ends of walls, where the view of her is lost and found again as the hand turns it once round: two columns, two gates, a corner of a room, the wing.
 const PLAY_COLUMNS = [[-13.63, 0, 0.18, 0], [-3.85, 0, -0.07, 0], [15.93, 0, -1.04, 0], [8.13, 3.31, -0.42, 0], [-2.17, 3, -13.77, 0], [4.6, 0, -12.05, -2.91]];
 const PLAY_LEAPS = { far: 0.4, most: 10 }; // m from one frame to the next, and how often in 36 rounds: 5 times now, 17 times when it only saw a column once that stood before it
+// The counter of the store: 90 cm high, with the beam of the shop front over it. She jumps down from it in every direction, with the view of her from four sides. least: jumps down; most: so many of them in which the camera may leap.
+const PLAY_COUNTER = { x: [-3.8, -3.1, -2.5], y: 1.06, z: 13.3, least: 60, most: 2 };
 // Narrow tops she walks along: the wall at the back of the roof, a rail of the gallery five centimetres wide, the walls of both yards. x, y, z, and which way each of them goes.
 const PLAY_WALLS = [[-2, 7, -9.29, 0], [4.2, 7, -9.29, 0], [2.25, 4.19, -4.9, Math.PI / 2], [19.83, 2.35, -4.5, Math.PI / 2], [17, 2.35, -9.08, 0], [6, 1.72, -17.22, 0], [11.5, 1.72, -17.22, 0], [-1.71, 3.35, -12.6, Math.PI / 2]];
 const PLAY_BACK = { within: 2, most: 1 }; // s until she faces the way back there, and how often in 47 times she may not: never now, 41 times on 2026-12-29, when she stood still for ever or was carried over the edge
@@ -9742,6 +9750,17 @@ async function cassiesWorld() {
   const both = [await shapes('house'), await shapes('city')];
   return { both, solid: solidOf(treesOf(both)) };
 }
+// Where she can stand beside something loose, on what it stands on, and which way she looks there, the nearest first. Not where a shelf leaves her less than 40 cm of room: she does not get up into that. On the one in the garage she has 42.
+function* placesBeside(roam, solid, { at, mid }) {
+  const floor = solid.floor(at.x, at.y - mid + 0.05, at.z, 0.2) ?? at.y;
+  for (let far = 0.3; far < 0.9; far += 0.06) for (let k = 0; k < 12; k++) {
+    const turn = (k * Math.PI) / 6;
+    const spot = roam.spot(at.x - far * Math.cos(turn), floor, at.z + far * Math.sin(turn), turn, 0.05);
+    if (spot && Math.abs(spot[1] - floor) < 0.3 && solid.over(spot[0], spot[1] + 0.1, spot[2], 0.6) > 0.305 && solid.sees(spot[0], spot[1] + 0.3, spot[2], at.x, at.y + 0.04, at.z)) yield [spot, turn];
+  }
+}
+// The first of those places, or null.
+const placeBeside = (roam, solid, thing) => placesBeside(roam, solid, thing).next().value ?? null;
 async function checkCassiePlayed() {
   const [{ growTree, solidOf, trianglesOf }, { roamer }, { swatter }, { looseThings }, { strider }, { Skeleton }, { follower }, { bent, drinker }, { Matrix4, Object3D, Quaternion, Vector3 }] = await Promise.all(['play/solid.js', 'play/roam.js', 'play/swat.js', 'play/things.js', 'play/stride.js', 'grow.js', 'play/eye.js', 'play/drink.js'].map(importHouseSums).concat(import(pathToFileURL(resolve(repoRoot, 'assets/vendor/three/three.core.min.js')).href)));
   const { both, solid } = await cassiesWorld();
@@ -9866,21 +9885,15 @@ async function checkCassiePlayed() {
   if (open.length) failures.push(`${open.length} of the things that Cassie can knock over are open below, so one looks through them when they lie on their side: ${open.join(', ')}. Their outline has to begin in its middle, see loosen.py in assets/models/_source/home/play.`);
 
   const things = looseThings(parts, solid, { knock() {} });
-  const tried = things.things.filter((_, i) => i % PLAY_THINGS === 0);
+  // What stands in a shelf she hooks out of it (checkCassieShelves), the larger ones she knocks over (checkCassieKnocks).
+  const tried = things.things.filter((thing) => thing.large || placeBeside(roamer(solid), solid, thing)).filter((_, i) => i % PLAY_THINGS === 0);
   let knocked = 0;
   const ways = { 20: 0, 60: 0 }; // m, all of them together, at so many pictures a second
   for (const pictures of [20, 60]) for (const thing of tried) {
     things.tidy();
     const roam = roamer(solid);
     const swat = swatter(roam, things);
-    const stood = thing.at.clone();
-    const floor = solid.floor(stood.x, stood.y - thing.mid + 0.05, stood.z, 0.2) ?? stood.y;
-    let near = null;
-    for (let far = 0.3; far < 0.9 && !near; far += 0.06) for (let k = 0; k < 12 && !near; k++) {
-      const turn = (k * Math.PI) / 6;
-      const spot = roam.spot(stood.x - far * Math.cos(turn), floor, stood.z + far * Math.sin(turn), turn, 0.05);
-      if (spot && Math.abs(spot[1] - floor) < 0.3 && solid.sees(spot[0], spot[1] + 0.3, spot[2], stood.x, stood.y + 0.04, stood.z)) near = [spot, turn];
-    }
+    const near = placeBeside(roam, solid, thing);
     if (!near) continue;
     roam.place(...near);
     swat.begin();
@@ -9966,6 +9979,33 @@ async function checkCassiePlayed() {
   }
   const leaps = PLAY_COLUMNS.flatMap((column) => [-0.2, -0.9, 0.4].flatMap((pitch) => [1, -1].map((side) => turned(column, (side * Math.PI) / 2, pitch).leaps))).reduce((sum, n) => sum + n, 0);
   if (leaps > PLAY_LEAPS.most) failures.push(`Whoever stands with Cassie at the end of a wall and turns the view sees the camera leap: ${leaps} times by more than ${PLAY_LEAPS.far * 100} cm in one frame, ceiling ${PLAY_LEAPS.most}. See find and settle in assets/js/scene/home/play/eye.js.`);
+
+  // She jumps down from the counter of the store, and one looks at her from ahead, from behind or from a side.
+  let [downs, leapt] = [0, 0];
+  for (const x of PLAY_COUNTER.x) for (let k = 0; k < 8; k++) for (const side of [0, Math.PI / 2, -Math.PI / 2, Math.PI]) {
+    const roam = roamer(solid);
+    const { me, told } = roam;
+    const way = (k * Math.PI) / 4 + 0.2;
+    const spot = roam.spot(x, PLAY_COUNTER.y, PLAY_COUNTER.z, way, 0.1);
+    if (!spot) continue;
+    roam.place(spot, way);
+    const view = follower(solid);
+    view.start(me, way + side);
+    let [flies, far, was] = [false, 0, null];
+    for (let t = -0.4; t < 4 && !(flies && me.doing === 'walk'); t += PLAY_FRAME) {
+      Object.assign(told, { much: t < 0 ? 0 : 1, way: view.eye.yaw - side });
+      roam.move(PLAY_FRAME);
+      const { at: place } = view.update(PLAY_FRAME, me, 1, roam.atEdge && me.doing === 'walk' ? roam.leaps.drop(told.way) ?? 0 : 0);
+      if (me.doing === 'fly') flies = true;
+      if (t > 0) far = Math.max(far, Math.hypot(...place.map((v, i) => v - was[i])));
+      was = [...place];
+    }
+    if (!flies) continue;
+    downs++;
+    if (far > PLAY_LEAPS.far) leapt++;
+  }
+  if (downs < PLAY_COUNTER.least) failures.push(`Cassie jumps down from the counter of the store only ${downs} times, floor ${PLAY_COUNTER.least}, so whether the camera leaps then was not measured.`);
+  else if (leapt > PLAY_COUNTER.most) failures.push(`Whoever jumps down from the counter of the store with Cassie sees the camera leap in ${leapt} of ${downs} jumps, ceiling ${PLAY_COUNTER.most}: it climbs behind the beam of the shop front, where it loses her. See dives in assets/js/scene/home/play/eye.js.`);
 
   // She goes a little way on the stairs to the roof, any way there is, and stops.
   let [stops, shivers] = [0, 0];
@@ -11216,7 +11256,7 @@ async function checkCassieKnocks() {
     const turn = Math.PI;
     walker.place(walker.spot(broom.home.x + 0.45, broom.home.y, broom.home.z - 0.05, turn, 0.2), turn);
     swat.begin();
-    for (let t = 0; t < 5; t += PLAY_FRAME) { walker.told.much = 0; swat.update(PLAY_FRAME); walker.move(PLAY_FRAME); things.update(PLAY_FRAME, walker.me); }
+    for (let t = 0; t < 5; t += PLAY_FRAME) { walker.told.much = 0; swat.update(PLAY_FRAME); walker.move(PLAY_FRAME); things.update(PLAY_FRAME, walker.me, swat.thing); }
     if (tilt(broom) < 60) failures.push(`The broom in the yard leans by ${tilt(broom).toFixed(0)} degrees after a click beside it, floor 60: it does not come down. See leaning in assets/js/scene/home/play/things.js.`);
   }
   things.tidy();
@@ -11338,14 +11378,249 @@ async function checkCassieKnocks() {
   if (held.length) failures.push(`Whoever holds one key behind the plants in the yard waits for nothing: in ${held.length} of ${PLAY_NOOKS.at.length * PLAY_NOOKS.ways} directions Cassie is still there after ${PLAY_NOOKS.within} s, the first at ${held[0]}. See backsOut in assets/js/scene/home/play/roam.js.`);
 }
 
+// ---- what she hooks out of a shelf, what she walks into, and small things among each other ----
+// How many tins stand in shelves at least, from how many places before it she tries each, and so many are looked at for that; s until her paw is on the lid: 2.2 as it is; m from her true paw to it: 0.04; m it falls: 0.46; s until it lies still: 5.3; m it may be in her on its way down: 0.05; how many beside it may go with it: none as it is, or two where she hops into place right before the shelf and bumps into them. from how many places beside it she pushes each of the others, and how often one of them has to go over an edge then; m it may move before her paw is out, and in this share of the clicks it may be more: never as it is.
+const PLAY_SHELVES = { least: 18, places: 2, tries: 48, soon: 2.8, paw: 0.06, falls: 0.35, rest: 8, inHer: 0.07, others: 2, from: 5, pushed: 12, still: 0.012, shoves: 0.03 };
+const PLAY_NOWHERE = ['the tin at -9.00, 0.88, -2.76']; // on the tool cart in the garage, which is too small to stand on and too high to reach
+const PLAY_ROWS = { rounds: 24, long: 14, deep: 0.04, solid: 0.045 }; // tins and jars pulled about at random, in so many rounds of so many seconds: m they may be in each other, 0.026 as it is, and in something solid, 0.029
+const PLAY_AMONG = { plays: 30, seconds: 8, deep: 0.03, most: 0.012 }; // she goes, runs and jumps about between them: in this share of the pictures something may be so deep (m) in her, 0.3 % as it is, 2.8 % when they did not feel her
+const PLAY_HER = [['chest', 0.03, 0.17, 0.095], ['at', 0, 0.17, 0.09], ['hips', 0, 0.17, 0.095], ['chest', 0.17, 0.27, 0.07], ['chest', 0.04, 0.05, 0.05], ['hips', -0.02, 0.05, 0.05]]; // her chest, her middle, her hips, her head and her legs as balls: which end of her, how far ahead of it, how high, how thick
+async function checkCassieShelves() {
+  const [{ roamer }, { looseThings }, { reacher }, { swatter }, { spilledSugar }, { relit }, { strider }, { Skeleton }, { Matrix4, Object3D, Quaternion, ShaderMaterial, Vector3, Vector4 }] = await Promise.all(['play/roam.js', 'play/things.js', 'play/reach.js', 'play/swat.js', 'play/spills.js', 'play/relit.js', 'play/stride.js', 'grow.js'].map(importHouseSums).concat(import(pathToFileURL(resolve(repoRoot, 'assets/vendor/three/three.core.min.js')).href)));
+  const { both, solid } = await cassiesWorld();
+  const bones = new Skeleton(JSON.parse(await readFile(resolve(repoRoot, 'assets/models/home/cat.json'), 'utf8')));
+  let seed = 90210;
+  const chance = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+  const things = looseThings(both.map(({ table }) => Object.fromEntries(table.parts.filter((part) => part.at && /^(loose|stands)/.test(part.name)).map((part) => {
+    const mesh = new Object3D();
+    new Matrix4().fromArray(part.at).decompose(mesh.position, mesh.quaternion, mesh.scale);
+    mesh.updateMatrixWorld(true);
+    return [part.name, mesh];
+  }))), solid, { knock() {} });
+  const small = things.things.filter(({ large }) => !large);
+  const named = ({ name, home }) => `the ${name} at ${home.toArray().map((v) => v.toFixed(2)).join(', ')}`;
+  const [spot_, back] = [new Vector3(), new Quaternion()];
+  // How deep a ball is in one of them, and how deep the rims of one are in another.
+  const inside = (thing, point, thick) => {
+    spot_.set(...point).sub(thing.at);
+    if (thing.round) return thick + thing.wide - spot_.length();
+    spot_.applyQuaternion(back.copy(thing.turn).invert());
+    const [side, top] = [Math.hypot(spot_.x, spot_.z) - thing.wide, Math.abs(spot_.y) - (spot_.y > 0 ? thing.high - thing.mid : thing.mid)];
+    return thick - Math.hypot(Math.max(side, 0), Math.max(top, 0)) - Math.min(0, Math.max(side, top));
+  };
+  const rims = ({ at, turn, high, wide, mid }) => [0, 0.5, 1].flatMap((y) => Array.from({ length: 12 }, (_, k) => new Vector3(wide * Math.cos((k * Math.PI) / 6), y * high - mid, wide * Math.sin((k * Math.PI) / 6)).applyQuaternion(turn).add(at)));
+  const inHer = (thing, me) => Math.max(...PLAY_HER.map(([part, ahead, high, thick]) => { const [x, y, z] = part === 'at' ? me.at : me[part].at; return inside(thing, [x + Math.cos(me.turn) * ahead, y + high, z - Math.sin(me.turn) * ahead], thick); }));
+  const far = (thing) => Math.hypot(thing.at.x - thing.home.x, thing.at.z - thing.home.z);
+  const fallen = (thing) => thing.home.y - (thing.at.y - thing.mid);
+
+  // From the floor before it she stands up at the shelf and hooks it out. What nobody can hook she can push, from beside it or from below.
+  const before = (thing, k) => {
+    const walker = roamer(solid);
+    const [round, away] = [k * 2.4, 0.45 + 0.08 * (k % 5)];
+    const turn = round + Math.PI + ((k * 0.37) % 1 - 0.5) * 0.7;
+    const spot = walker.spot(thing.home.x + away * Math.cos(round), thing.home.y - 0.45, thing.home.z - away * Math.sin(round), turn, 0.1);
+    if (!spot || spot[1] > thing.home.y - 0.25) return null;
+    walker.place(spot, turn);
+    return { walker, spot, offered: () => things.shelved(walker.me).find(({ t }) => t === thing) };
+  };
+  const above = (thing) => small.find((other) => other !== thing && other.home.y > thing.home.y + 0.05 && other.home.y < thing.home.y + thing.high + 0.02 && Math.hypot(other.home.x - thing.home.x, other.home.z - thing.home.z) < thing.wide);
+  const shelf = small.filter((thing) => thing.name !== 'broom' && (above(thing) || Array.from({ length: PLAY_SHELVES.tries }).some((_, k) => before(thing, k)?.offered())));
+  const canPush = (thing) => placeBeside(roamer(solid), solid, thing) || Array.from({ length: PLAY_SHELVES.tries }).some((_, k) => { const placed = before(thing, k); return placed && things.near(placed.walker.me) === thing; });
+  const nowhere = small.filter((thing) => thing.name !== 'broom' && !shelf.includes(thing) && !canPush(thing)).map(named).filter((name) => !PLAY_NOWHERE.includes(name));
+  if (nowhere.length) failures.push(`${nowhere.length} loose things stand where Cassie gets at them from nowhere, the first is ${nowhere[0]}. See shelved in assets/js/scene/home/play/things.js.`);
+  if (shelf.length < PLAY_SHELVES.least) failures.push(`Only ${shelf.length} things stand in shelves where Cassie is played, floor ${PLAY_SHELVES.least}. See stand_loose in assets/models/_source/home/play/store.py.`);
+  const wrong = [];
+  for (const [n, thing] of shelf.entries()) {
+    const dt = 1 / (n % 2 ? 25 : 60);
+    let done = 0;
+    for (let k = 0; k < PLAY_SHELVES.tries && done < PLAY_SHELVES.places; k++) {
+      things.tidy();
+      const placed = before(thing, k);
+      if (!placed) continue;
+      const { walker, spot, offered } = placed;
+      const { me, told } = walker;
+      const reach = reacher(walker, solid);
+      // What carries another stays where it is until that one is gone.
+      const upon = above(thing);
+      if (upon) { if (offered()) { wrong.push(`${named(thing)}: she takes it although another one stands on it`); break; } upon.at.y -= 4; }
+      const one = offered();
+      const stands = one && reach.beside(thing, one.out);
+      if (!stands) continue;
+      done++;
+      const legs = strider({ bones }, 0.38, solid);
+      const turns = Array.from({ length: bones.count }, () => new Quaternion());
+      let [came, gap, deep, t] = [null, null, 0, 0];
+      reach.hooks(stands, thing.at, (paw, v) => { if (came === null) { came = t; gap = paw.clone(); } things.leanOn(thing, paw, v); });
+      for (; t < PLAY_SHELVES.rest && !(t > 1 && !reach.busy && thing.asleep); t += dt) {
+        Object.assign(told, { much: 0, errand: false });
+        reach.update(dt, false);
+        walker.move(dt);
+        if (told.stays && !reach.busy) told.stays = null;
+        things.update(dt, me);
+        if (came === null || typeof gap !== 'number') bones.solve(turns, bones.poses.stand.sizes, legs.stride(me, dt, turns, { rears: reach.rears }));
+        if (gap && typeof gap !== 'number') gap = Math.min(...['handL', 'handR', 'toesL', 'toesR'].map((name) => { const [a, b, d] = Array.from(bones.world[bones.at[name]].elements).slice(12, 15).map((v) => v * 0.38); const [c, s] = [Math.cos(me.turn), Math.sin(me.turn)]; return Math.hypot(me.at[0] + a * c + d * s - gap.x, me.at[1] + b - gap.y, me.at[2] - a * s + d * c - gap.z); }));
+        if (came !== null) deep = Math.max(deep, inHer(thing, me));
+      }
+      const others = small.filter((other) => other !== thing && other !== upon && (far(other) > 0.05 || fallen(other) > 0.1)).length;
+      const from = `from ${spot.map((v) => v.toFixed(2)).join(', ')}`;
+      if (came === null || came > PLAY_SHELVES.soon) wrong.push(`${named(thing)} ${from}: her paw is on it ${came === null ? 'never' : `only after ${came.toFixed(1)} s`}`);
+      else if (gap > PLAY_SHELVES.paw) wrong.push(`${named(thing)} ${from}: her paw is ${(gap * 100).toFixed(0)} cm from its lid`);
+      else if (fallen(thing) < PLAY_SHELVES.falls) wrong.push(`${named(thing)} ${from}: it does not fall`);
+      else if (!thing.asleep) wrong.push(`${named(thing)} ${from}: it does not lie still after ${PLAY_SHELVES.rest} s`);
+      else if (deep > PLAY_SHELVES.inHer) wrong.push(`${named(thing)} ${from}: it falls through her, ${(deep * 100).toFixed(0)} cm deep`);
+      else if (others > PLAY_SHELVES.others) wrong.push(`${named(thing)} ${from}: ${others} others go with it`);
+    }
+    if (!done) wrong.push(`${named(thing)}: she finds no place to hook it out from`);
+  }
+  if (wrong.length) failures.push(`${wrong.length} times something goes wrong when Cassie hooks things out of the shelves, the first at ${wrong[0]}. See shelved in assets/js/scene/home/play/things.js and hooks in reach.js.`);
+
+  // Pushed over an edge, by her paw or because she walks into it on her way, a thing goes down alone: she stays up there and looks after it. From several places beside each.
+  // And it stands still until her paw is out.
+  let [pushed, clicks, after, shoved] = [0, 0, [], []];
+  for (const thing of small) {
+    if (['fruit', 'broom', 'ball'].includes(thing.name) || shelf.includes(thing)) continue;
+    things.tidy();
+    const places = [...placesBeside(roamer(solid), solid, thing)];
+    for (const place of places.filter((_, k) => k % Math.ceil(places.length / PLAY_SHELVES.from) === 0)) {
+      things.tidy();
+      const walker = roamer(solid);
+      const { me, told } = walker;
+      walker.place(...place);
+      const swat = swatter(walker, things);
+      swat.begin();
+      if (swat.thing !== thing) continue;
+      const [high, stood, from] = [me.at[1], thing.at.clone(), `${named(thing)} from ${place[0].map((v) => v.toFixed(2)).join(', ')}`];
+      let [out, moved] = [false, false];
+      clicks++;
+      for (let t = 0; t < 6 && !(t > 1.5 && !swat.busy && thing.asleep); t += PLAY_FRAME) {
+        told.much = 0;
+        if (swat.update(PLAY_FRAME)?.share > 0.3) out = true;
+        walker.move(PLAY_FRAME);
+        things.update(PLAY_FRAME, me, swat.thing);
+        if (!moved && thing.at.distanceTo(stood) > PLAY_SHELVES.still) { moved = true; if (!out) shoved.push(from); }
+      }
+      if (fallen(thing) < 0.3) continue;
+      pushed++;
+      if (me.at[1] < high - 0.15) after.push(from);
+    }
+  }
+  if (pushed < PLAY_SHELVES.pushed) failures.push(`Cassie pushes things over an edge only ${pushed} times, floor ${PLAY_SHELVES.pushed}, so whether she stays up there was not measured.`);
+  else if (after.length) failures.push(`${after.length} of ${pushed} times Cassie walks over the edge herself after what she has pushed, the first time after ${after[0]}. See comes in assets/js/scene/home/play/swat.js.`);
+  if (shoved.length > clicks * PLAY_SHELVES.shoves) failures.push(`${shoved.length} of ${clicks} times Cassie shoves a thing away with her chest before her paw has touched it, ceiling ${PLAY_SHELVES.shoves * 100}%, the first time ${shoved[0]}. See waits in assets/js/scene/home/play/things.js.`);
+
+  // Tins and jars pulled about at random: they get out of each other's way, and in the end everything lies still.
+  const goods = small.filter(({ name, home }) => ['tin', 'jar'].includes(name) && home.z > 11);
+  const [grip, speed, middle] = [new Vector3(), new Vector3(), new Vector3()];
+  let [deepest, sunk, restless, lost] = [0, 0, 0, 0];
+  for (let round = 0; round < PLAY_ROWS.rounds; round++) {
+    things.tidy();
+    const pulls = Array.from({ length: 1 + Math.floor(chance() * 4) }, () => { const a = chance() * 6.283; return { thing: goods[Math.floor(chance() * goods.length)], from: chance() * 1.5, long: 0.1 + chance() * 0.25, way: new Vector3(Math.cos(a), -0.05, Math.sin(a)).multiplyScalar(0.4 + chance() * 2) }; });
+    const dt = 1 / [60, 30, 20][round % 3];
+    let still = false;
+    for (let t = 0; t < PLAY_ROWS.long && !still; t += dt) {
+      for (const { thing, from, long, way } of pulls) if (t >= from && t < from + long && thing.at.distanceTo(thing.home) < 0.6) things.leanOn(thing, grip.set(0, thing.high - thing.mid - 0.01, 0).applyQuaternion(thing.turn).add(thing.at), speed.copy(way));
+      things.update(dt);
+      const awake = goods.filter(({ asleep }) => !asleep);
+      for (const thing of awake) for (const point of rims(thing)) {
+        for (const other of goods) if (other !== thing && other.at.distanceTo(thing.at) < 0.45) deepest = Math.max(deepest, inside(other, [point.x, point.y, point.z], 0));
+        middle.copy(point).sub(thing.at);
+        const long = middle.length();
+        const hit = solid.ray(thing.at.x, thing.at.y, thing.at.z, middle.x / long, middle.y / long, middle.z / long, long);
+        if (hit) sunk = Math.max(sunk, (hit.t / long - 1) * (middle.x * hit.nx + middle.y * hit.ny + middle.z * hit.nz));
+      }
+      still = !awake.length && t > 2;
+    }
+    if (!still) restless++;
+    if (goods.some(({ at, turn }) => !Number.isFinite(at.x + turn.x) || at.y < -0.5)) lost++;
+  }
+  if (goods.length < 20) failures.push(`Only ${goods.length} tins and jars stand loose in the store and at the tea stall, floor 20.`);
+  if (deepest > PLAY_ROWS.deep) failures.push(`Tins and jars that Cassie has pulled out go through each other, ${(deepest * 100).toFixed(0)} cm deep, ceiling ${PLAY_ROWS.deep * 100}. See meetsMate in assets/js/scene/home/play/things.js.`);
+  if (sunk > PLAY_ROWS.solid) failures.push(`Tins and jars that Cassie has pulled out sink ${(sunk * 100).toFixed(0)} cm into shelves and floors, ceiling ${(PLAY_ROWS.solid * 100).toFixed(1)}. See core in assets/js/scene/home/play/things.js.`);
+  if (restless || lost) failures.push(`Tins and jars that Cassie has pulled out ${restless ? `do not lie still after ${PLAY_ROWS.long} s, ${restless} of ${PLAY_ROWS.rounds} times` : `are lost, ${lost} of ${PLAY_ROWS.rounds} times`}. See step in assets/js/scene/home/play/things.js.`);
+
+  // She goes about between them, on the floor, on the counter and into its shelves: whatever she walks into gets out of her way.
+  let [pictures, through] = [0, 0];
+  for (let play = 0; play < PLAY_AMONG.plays; play++) {
+    things.tidy();
+    const walker = roamer(solid);
+    const { me, told } = walker;
+    let way = chance() * 6.283;
+    const spot = walker.spot(-4.4 + chance() * 3.6, chance() < 0.5 ? 1.06 : 0.16, 12.3 + chance() * 3.2, way, 0.3);
+    if (!spot) continue;
+    walker.place(spot, way);
+    let [runs, much, change] = [false, 1, 0];
+    for (let t = 0; t < PLAY_AMONG.seconds; t += PLAY_FRAME) {
+      if ((change -= PLAY_FRAME) < 0) { change = 0.4 + chance() * 1.2; way = chance() < 0.6 ? (chance() < 0.5 ? -Math.PI / 2 : Math.PI / 2) + (chance() - 0.5) * 1.6 : chance() * 6.283; runs = chance() < 0.4; much = chance() < 0.2 ? 0 : 1; }
+      if (chance() < 1 / 60) told.jumps = true;
+      Object.assign(told, { way, much, runs });
+      walker.move(PLAY_FRAME);
+      things.update(PLAY_FRAME, me);
+      pictures++;
+      if (small.some((thing) => Math.hypot(thing.at.x - me.at[0], thing.at.z - me.at[2]) < 0.6 && Math.abs(thing.at.y - me.at[1]) < 0.7 && inHer(thing, me) > PLAY_AMONG.deep)) through++;
+    }
+  }
+  if (pictures < 6000) failures.push(`Cassie goes about between tins and jars for only ${pictures} pictures, floor 6000, so whether she goes through them was not measured.`);
+  else if (through > pictures * PLAY_AMONG.most) failures.push(`Cassie goes through tins and jars: ${((100 * through) / pictures).toFixed(1)} % of the time one is more than ${PLAY_AMONG.deep * 100} cm in her, ceiling ${(PLAY_AMONG.most * 100).toFixed(1)}. See nudged in assets/js/scene/home/play/things.js.`);
+
+  // The cup of sugar: a heap runs out of it where it falls, and is gone once everything is back.
+  const cup = small.find(({ name }) => name === 'sugar');
+  const heapPart = both[1].table.parts.find(({ name }) => name === 'spillSugar');
+  if (!cup || !heapPart) { failures.push('The cup of sugar at the tea stall, or the heap that runs out of it, is not among the shapes. See sugar_tin and sugar_heap in assets/models/_source/home/play/teastall.py.'); return; }
+  const [stall, heap] = [new Object3D(), new Object3D()];
+  stall.add(heap);
+  const sugar = spilledSugar({ spillSugar: heap }, things.things, solid);
+  const [hx, hy, hz] = heapPart.at.slice(12, 15);
+  if (Math.abs((solid.floor(hx, hy + 0.2, hz, 0.4) ?? 9) - hy) > 0.004) failures.push('Cassie walks over the heap of sugar before it is there: it is solid. See LOOSE in assets/js/scene/home/play/solid.js.');
+  things.tidy();
+  sugar.rests();
+  if (heap.visible) failures.push('The heap of sugar lies at the tea stall before the cup has fallen. See spilledSugar in assets/js/scene/home/play/spills.js.');
+  const run = (seconds, does = () => {}) => { for (let t = 0; t < seconds; t += PLAY_FRAME) { does(t); things.update(PLAY_FRAME); sugar.update(PLAY_FRAME); } };
+  run(4, (t) => { if (t < 0.25) things.leanOn(cup, grip.set(0, cup.high - cup.mid - 0.05, 0).applyQuaternion(cup.turn).add(cup.at), speed.set(0, 0, 0.9)); });
+  const ground = solid.floor(heap.position.x, heap.position.y + 0.1, heap.position.z, 0.3);
+  if (fallen(cup) < 0.3 || !heap.visible || heap.scale.x < 0.9 || ground === null || Math.abs(ground - heap.position.y) > 0.01 || Math.hypot(heap.position.x - cup.at.x, heap.position.z - cup.at.z) > 0.6) failures.push(`The cup of sugar falls from the tea stall and no heap lies before it: ${heap.visible ? `it is at ${heap.position.toArray().map((v) => v.toFixed(2)).join(', ')} and the cup at ${cup.at.toArray().map((v) => v.toFixed(2)).join(', ')}` : 'there is none'}. See spilledSugar in assets/js/scene/home/play/spills.js.`);
+  things.hopsHome([5, 0, 11]);
+  run(2.5);
+  if (heap.visible || far(cup) > 0.01) failures.push('Everything is back in its place, and the sugar still lies on the ground. See spilledSugar in assets/js/scene/home/play/spills.js.');
+  // Its facets are smaller than a dot of the light. So they have the light of the sugar in the cup, and their shades are colours, or it would lie there like a sheet of paper.
+  const { table, lists: { light, what, ids } } = both[1];
+  const cornersOf = ({ start, count }) => [...ids.subarray(start, start + count)];
+  const white = table.palette.findIndex(([name]) => name === 'white');
+  const inCup = cornersOf(table.parts.find(({ name }) => /_sugar_/.test(name))).filter((i) => what[i * 4] === white);
+  const middleOf = [0, 1].map((k) => inCup.reduce((sum, i) => sum + light[i * 2 + k], 0) / inCup.length);
+  const heaped = cornersOf(heapPart);
+  if (!heaped.every((i) => middleOf.every((v, k) => Math.abs(light[i * 2 + k] - v) < 2)) || new Set(heaped.map((i) => what[i * 4])).size < 4) failures.push('The heap of sugar at the tea stall is a flat patch: its facets do not have the light of the sugar in the cup, or no shades of their own. See sugar_heap in assets/models/_source/home/play/teastall.py.');
+
+  // A tin out of a dark shelf gets light from the floor on which it lies, all others keep theirs, and once it is back it has its own again.
+  const probes = JSON.parse(await readFile(resolve(repoRoot, 'assets/models/home/play/probes.json'), 'utf8'));
+  const shared = { uEven: { value: new Vector4(0.1, 0.1, 0.1, 0.1) }, uThere: { value: new Vector4(1, 1, 1, 1) } };
+  const paint = new ShaderMaterial({ uniforms: { ...shared } });
+  for (const { mesh } of things.things) mesh.material = paint;
+  const lends = relit(things.things, probes);
+  const [dark, beside] = [shelf.find(({ home }) => home.z < 14), goods.find(({ name }) => name === 'jar')];
+  things.tidy();
+  lends.update();
+  things.leanOn(dark, grip.copy(dark.at), speed.set(0, 0, -0.1));
+  dark.at.set(dark.home.x, 0.24, 12.5);
+  lends.update();
+  const given = dark.mesh.material.uniforms;
+  if (dark.mesh.material === paint || beside.mesh.material !== paint || !(given.uThere.value.x < 0.6) || !(given.uEven.value.x > 0.02) || shared.uThere.value.x !== 1) failures.push('What Cassie has pulled out of a dark shelf lies in the dark on a bright floor, or takes the light of everything else along. See update in assets/js/scene/home/play/relit.js.');
+  things.tidy();
+  run(4, (t) => { if (t < 0.25) things.leanOn(cup, grip.set(0, cup.high - cup.mid - 0.05, 0).applyQuaternion(cup.turn).add(cup.at), speed.set(0, 0, 0.9)); lends.update(); });
+  if (cup.mesh.material === paint || heap.material !== cup.mesh.material) failures.push('The sugar on the ground is not lit like the cup it ran out of. See update in assets/js/scene/home/play/spills.js.');
+  things.tidy();
+  lends.update();
+  if (things.things.some(({ mesh }) => mesh.material !== paint)) failures.push('What is back in its place does not have its own light again. See givesBack in assets/js/scene/home/play/relit.js.');
+}
+
 // ---- what is built in and answers her paw ----
-const PLAY_ANSWERS = { least: 110, full: 12, spill: 0.06, tries: 160, paw: 0.05, leans: 0.2, top: 0.03, still: 2.5, knocks: 2, beside: 0.03, clinks: 0.025, across: 0.6, missed: 0.01, turns: 1.6, comes: [1, 1.8] }; // so many things: 121 as it is; triangles at least in the box of each; m that a triangle may reach out of it; from so many places round it she tries; m from her paw to where she hits it; radians it tips at the most: 0.17; m that its top moves in one picture of sixty: 0.012; s until it stands again: 0.8; so often it is heard: once when it is hit, then each time it comes down on its foot; m between two things that may not tip into each other, and m that the top of one may get towards the other; how much of its tipping goes across her way; how often she may find nothing right before a high thing: never as it is; radians she turns on her way to it, though she looks at it from the start: 0.9; and s from the click to her paw on it, on all fours and on her hind legs
+const PLAY_ANSWERS = { least: 172, full: 12, spill: 0.06, tries: 160, paw: 0.05, leans: 0.2, top: 0.03, still: 2.5, knocks: 2, beside: 0.03, clinks: 0.025, across: 0.6, missed: 0.01, turns: 1.6, comes: [1, 1.8] }; // so many things that do something when her paw hits them, 98 that rock and 84 that fall as it is; triangles at least in the box of each; m that a triangle may reach out of it; from so many places round it she tries; m from her paw to where she hits it; radians it tips at the most: 0.17; m that its top moves in one picture of sixty: 0.012; s until it stands again: 0.8; so often it is heard: once when it is hit, then each time it comes down on its foot; m between two things that may not tip into each other, and m that the top of one may get towards the other; how much of its tipping goes across her way; how often she may find nothing right before a high thing: never as it is; radians she turns on her way to it, though she looks at it from the start: 0.9; and s from the click to her paw on it, on all fours and on her hind legs
 async function checkCassieAnswers() {
   const [{ answering, ROCKS }, { roamer }, { swatter }, { reacher }] = await Promise.all(['play/answers.js', 'play/roam.js', 'play/swat.js', 'play/reach.js'].map(importHouseSums));
   const { both, solid } = await cassiesWorld();
   const { all } = answering({ me: { at: [0, 0, 0], turn: 0 } }, solid, { knock() {} });
   const named = ({ x, y, z }) => [x, y, z].map((v) => v.toFixed(2)).join(', ');
-  if (all.length < PLAY_ANSWERS.least) failures.push(`${all.length} things that are built in answer Cassie's paw, floor ${PLAY_ANSWERS.least}. See THINGS in assets/js/scene/home/play/answers.js.`);
+  const falls = both.flatMap(({ table }) => table.parts.filter(({ name }) => /^(loose|stands)\d/.test(name))).length;
+  if (all.length + falls < PLAY_ANSWERS.least) failures.push(`${all.length} things that are built in answer Cassie's paw and ${falls} fall, ${all.length + falls} in all, floor ${PLAY_ANSWERS.least}. See THINGS in assets/js/scene/home/play/answers.js.`);
 
   // Only the corners in the box round a thing move when it rocks. So the box has to be round the thing and nothing else: a wall with one corner in it would be torn. Leaves go along by themselves.
   const CELL = 0.5;
@@ -12502,7 +12777,7 @@ const CHECKS = [
     fault: [
       { breaks: 'her claws find nothing to hold on to', file: 'assets/js/scene/home/play/solid.js', find: 'holds: ({ what }) => [CLIMB, RUNGS, LADDER].includes(what)', replace: 'holds: () => false', says: 'does not get up the ladder' },
       { breaks: 'triangles without a surface are walls again', file: 'assets/js/scene/home/play/solid.js', find: 'if (bare(out, k - 9)) k -= 9;', replace: '', says: 'disappears beside a triangle' },
-      { breaks: 'loose things only feel a wall with their rim', file: 'assets/js/scene/home/play/things.js', find: 'wall = t.round ? null : solid.ray(', replace: 'wall = t.round || true ? null : solid.ray(', also: [{ file: 'assets/js/scene/home/play/things.js', find: 'goes(t, n, Math.min(deep, 0.02));', replace: 't.at.addScaledVector(n, Math.min(deep, 0.02));' }], says: 'presses against a wall at' },
+      { breaks: 'loose things only feel a wall with their rim', file: 'assets/js/scene/home/play/things.js', find: 'wall = t.round || long < 1e-3 ? null : solid.ray(', replace: 'wall = true ? null : solid.ray(', also: [{ file: 'assets/js/scene/home/play/things.js', find: 'goes(t, n, Math.min(deep, most));', replace: 't.at.addScaledVector(n, Math.min(deep, most));' }, { file: 'assets/js/scene/home/play/things.js', find: ' for (const y of t.core) { r.set(0, y, 0).applyQuaternion(t.turn); meets(t.wide); }', replace: '' }], says: 'presses against a wall at' },
       { breaks: 'bark is as smooth as a wall to her', file: 'assets/js/scene/home/play/solid.js', find: 'holds: ({ what }) => [CLIMB, RUNGS, LADDER].includes(what)', replace: 'holds: ({ what }) => [RUNGS, LADDER].includes(what)', says: 'gets up the tree in the yard from' },
       { breaks: 'she flies like a leaf', file: 'assets/js/scene/home/play/leap.js', find: 'const G = 11.4;', replace: 'const G = 2.2;', says: 'gets out of the place' },
       { breaks: 'in the air her paws are at once where a jump wants them', file: 'assets/js/scene/home/play/stride.js', find: 'const QUICK = 40;', replace: 'const QUICK = 4000;', says: 'sees her paws jump' },
@@ -12511,6 +12786,7 @@ const CHECKS = [
       { breaks: 'her paw stops short of everything', file: 'assets/js/scene/home/play/swat.js', find: 'const REACH = 0.43, PAW = 0.032;', replace: 'const REACH = 0.43, PAW = 0.4;', says: 'things with one click at each' },
       { breaks: 'she stands where she is, whatever is pressed', file: 'assets/js/scene/home/play/roam.js', find: 'let goes = wants ? Math.min(most, me.duck > 0.3 ? (told.stalks > 0.4 ? STALKS : CREEPS) : 9) : 0,', replace: 'let goes = 0,', also: [{ file: 'assets/js/scene/home/play/leap.js', find: 'function jump(way) {', replace: 'function jump(way) { return;' }], says: 'has her caught at' },
       { breaks: 'in a corner the camera swings back while the hand turns it', file: 'assets/js/scene/home/play/eye.js', find: 'if (still < 0.25) {', replace: 'if (false) {', also: [{ file: 'assets/js/scene/home/play/eye.js', find: '(lost ? still : quiet) > 0.25', replace: '(lost || quiet > 0.25)' }, { file: 'assets/js/scene/home/play/eye.js', find: 'if (pushed < 0.35 &&', replace: 'if (false &&' }], says: 'the camera turns back against the hand' },
+      { breaks: 'the camera climbs over her before she jumps down from 90 cm as well', file: 'assets/js/scene/home/play/eye.js', find: '(me.jump.rise ?? 0) < -1.0 &&', replace: '(me.jump.rise ?? 0) < -0.9 &&', says: 'it climbs behind the beam' },
       { breaks: 'the camera sees a column only when that stands before it', file: 'assets/js/scene/home/play/eye.js', find: 'turns = Math.abs(hand) > 0.2 && yaw === eye.yaw', replace: 'turns = false', also: [{ file: 'assets/js/scene/home/play/eye.js', find: 'if (Math.abs(hand) < 0.2 || next.cost < 1) return next;', replace: 'return next;' }, { file: 'assets/js/scene/home/play/eye.js', find: '(nears || solid.sees(...eye.at, ...aim()) || through(me, at))', replace: 'through(me, at)' }], says: 'sees the camera leap' },
       { breaks: 'on a stair she never comes to a stand', file: 'assets/js/scene/home/play/roam.js', find: 'if ((stand.t += h) < long) return;', replace: 'stand.t += h; return;', says: 'sees her shiver' },
       { breaks: 'whoever stands is held there even when the game puts her somewhere else', file: 'assets/js/scene/home/play/roam.js', find: 'braced = pivots = stand = null; Object.assign(me,', replace: 'braced = pivots = null; Object.assign(me,', says: 'she goes back to where she stood before' },
@@ -12610,7 +12886,7 @@ const CHECKS = [
     fault: [
       { breaks: 'what can be knocked over is no longer solid', file: 'assets/js/scene/home/play/solid.js', find: 'for (const one of movers) if (one.there) h = one.ray(', replace: 'for (const one of movers) if (false) h = one.ray(', says: 'is not felt by Cassie as it stands there' },
       { breaks: 'she pushes with a tenth of her strength', file: 'assets/js/scene/home/play/things.js', find: 'return 1.3 * high * Math.sqrt(', replace: 'return 0.13 * high * Math.sqrt(', says: 'it goes over' },
-      { breaks: 'what falls goes through her', file: 'assets/js/scene/home/play/things.js', find: 'if (t.large && me) roundHer(t, me, span / many);', replace: '', also: [{ file: 'assets/js/scene/home/play/things.js', find: 't.large.there = !me || !inHer(me,', replace: 't.large.there = true || !inHer(me,' }, { file: 'assets/js/scene/home/play/topple.js', find: 'if (!falls(t.high)) continue;', replace: '' }, { file: 'assets/js/scene/home/play/topple.js', find: 'high } = goal, x = Math.cos(way), z = -Math.sin(way), fast', replace: 'high } = goal, x = -Math.cos(way), z = Math.sin(way), fast' }], says: 'does not knock over a' },
+      { breaks: 'what falls goes through her', file: 'assets/js/scene/home/play/things.js', find: 'if ((t.large || t.feels > 0) && me) roundHer(t, me);', replace: '', also: [{ file: 'assets/js/scene/home/play/things.js', find: 't.large.there = !me || !inHer(me,', replace: 't.large.there = true || !inHer(me,' }, { file: 'assets/js/scene/home/play/topple.js', find: 'if (!falls(t.high)) continue;', replace: '' }, { file: 'assets/js/scene/home/play/topple.js', find: 'high } = goal, x = Math.cos(way), z = -Math.sin(way), fast', replace: 'high } = goal, x = -Math.cos(way), z = Math.sin(way), fast' }], says: 'does not knock over a' },
       { breaks: 'it never comes to rest', file: 'assets/js/scene/home/play/things.js', find: 't.still = quick < 0.0035 &&', replace: 't.still = false &&', says: 'it does not come to rest' },
       { breaks: 'the glass stays in the air when the stool falls', file: 'assets/js/scene/home/play/things.js', find: 'o.at.y < t.at.y + t.high) wake(o);', replace: 'o.at.y < t.at.y + t.high) {}', also: [{ file: 'assets/js/scene/home/play/things.js', find: 'o.dots.some((d) => t.large.touches(', replace: 'o.dots.some((d) => false && t.large.touches(' }], says: 'the glass of tea that stood on it' },
       { breaks: 'she still sits down on a stool that lies there', file: 'assets/js/scene/home/play/perches.js', find: 'place.gone = !t.asleep || Boolean(t.hops) || t.large.upset;', replace: 'place.gone = false;', says: 'still offered a place on the stool' },
@@ -12627,11 +12903,28 @@ const CHECKS = [
       { breaks: 'she comes down right where she stood up, with her head in the edge', file: 'assets/js/scene/home/play/upright.js', find: 'free: freeAgain(now.goal.before, now.goal.way) ?? now.stood', replace: 'free: now.goal.close', says: 'stands there bent' },
       { breaks: 'what she ducked under on the way keeps her low up there', file: 'assets/js/scene/home/play/roam.js', find: 'me.duck *= Math.exp(-9 * h);', replace: '', says: 'stands there bent' }
     ] },
-  { run: checkCassieAnswers, guarantees: "What looks loose and is built in answers Cassie's paw as well: jars, tins, shoes, pots, a kettle and some hundred things more. She gets her paw on each of them, it rocks on its foot without tearing what stands beside it, is heard, and stands still again.",
+  { run: checkCassieShelves, guarantees: "Whoever clicks before a shelf in the store sees Cassie stand up beside a tin, put a paw on its lid and hook it out: it falls past her and lies still. Tins and jars get out of each other's way and out of hers, she stays up there when one goes over the edge, and the cup of sugar spills its sugar until everything is put back.",
     fault: [
-      { breaks: 'a jar has moved and its numbers have not', file: 'assets/js/scene/home/play/answers.js', find: '["jar", -2.755, ', replace: '["jar", -2.255, ', says: 'are not where their numbers say' },
-      { breaks: 'the box of a jar reaches into the one beside it', file: 'assets/js/scene/home/play/answers.js', find: 'wide, high, deep, leans: rocks', replace: 'wide: wide + 0.05, high, deep, leans: rocks', says: 'would tear what stands beside them' },
-      { breaks: 'half of them are gone from the list', file: 'assets/js/scene/home/play/answers.js', find: 'const all = THINGS.map(', replace: 'const all = THINGS.slice(60).map(', says: 'answer Cassie\'s paw, floor' },
+      { breaks: 'small things go through each other', file: 'assets/js/scene/home/play/things.js', find: 'if (t.mates.length) meetsMate(t, r, thick); return;', replace: 'return;', says: 'go through each other' },
+      { breaks: 'what she walks into does not feel her', file: 'assets/js/scene/home/play/things.js', find: 'if (me) nudged(me, waits); ', replace: '', says: 'Cassie goes through tins and jars' },
+      { breaks: 'what stands in a shelf she pushes further in', file: 'assets/js/scene/home/play/things.js', find: 'inShelf = (t, me, dx, dz, dy) => dy > SHELVED && ', replace: 'inShelf = (t, me, dx, dz, dy) => false && ', says: 'stand in shelves where Cassie is played' },
+      { breaks: 'she pulls away the tin on which another one stands', file: 'assets/js/scene/home/play/things.js', find: ' || carries(t)) continue;', replace: ') continue;', says: 'although another one stands on it' },
+      { breaks: 'what stands higher than her paw gets she leaves alone', file: 'assets/js/scene/home/play/things.js', find: '(dy > REACHES || over(', replace: '(false || over(', says: 'gets at them from nowhere' },
+      { breaks: 'a tin feels the edge of a board only at its foot and its lid', file: 'assets/js/scene/home/play/things.js', find: ' for (const y of t.core) { r.set(0, y, 0).applyQuaternion(t.turn); meets(t.wide); }', replace: '', says: 'into shelves and floors' },
+      { breaks: 'she stands right before the tin that she hooks', file: 'assets/js/scene/home/play/reach.js', find: 'const aside = side * (t.wide + CLEAR + more)', replace: 'const aside = side * (0.01 + more)', says: 'when Cassie hooks things out of the shelves' },
+      { breaks: 'she walks over the edge after what she has pushed', file: 'assets/js/scene/home/play/swat.js', find: 'if (t.at.y < now.stood - FELL) {', replace: 'if (false) {', also: [{ file: 'assets/js/scene/home/play/roam.js', find: 'told.errand && (told.much < 0.1 || deep >= HOPS)', replace: 'told.errand && told.much < 0.1' }], says: 'walks over the edge herself' },
+      { breaks: 'what she is after does not wait for her paw', file: 'assets/js/scene/home/play/things.js', find: '(t === waits && t.asleep) || ', replace: '', says: 'with her chest before her paw' },
+      { breaks: 'the sugar on the ground is as dark as the place where it lies', file: 'assets/js/scene/home/play/spills.js', find: 'if (heap.visible) { heap.material = cup.mesh.material; heap.scale', replace: 'if (heap.visible) { heap.scale', says: 'not lit like the cup' },
+      { breaks: 'the sugar stays when everything is put back', file: 'assets/js/scene/home/play/spills.js', find: 'if (cup.hops) there = false; else if (!there', replace: 'if (!there', says: 'the sugar still lies on the ground' },
+      { breaks: 'what has been moved keeps the light of its old place', file: 'assets/js/scene/home/play/relit.js', find: 'const SHARE = 0.55', replace: 'const SHARE = 0', says: 'lies in the dark on a bright floor' },
+      { breaks: 'what is back keeps the light of where it was', file: 'assets/js/scene/home/play/relit.js', find: 'if (moved.has(t) && t.at', replace: 'if (false && t.at', says: 'does not have its own light again' },
+      { breaks: 'the heap of sugar is in her way before it is there', file: 'assets/js/scene/home/play/solid.js', find: '|lever|spill|', replace: '|lever|', says: 'it is solid' }
+    ] },
+  { run: checkCassieAnswers, guarantees: "What looks loose and is built in answers Cassie's paw as well: flower pots, shoes, boxes, a kettle and dozens of other things. She gets her paw on each of them, it rocks on its foot without tearing what stands beside it, is heard, and stands still again.",
+    fault: [
+      { breaks: 'a cup has moved and its numbers have not', file: 'assets/js/scene/home/play/answers.js', find: '["cup", -4.36, ', replace: '["cup", -3.86, ', says: 'are not where their numbers say' },
+      { breaks: 'the box of a thing reaches into the one beside it', file: 'assets/js/scene/home/play/answers.js', find: 'wide, high, deep, leans: rocks', replace: 'wide: wide + 0.05, high, deep, leans: rocks', says: 'would tear what stands beside them' },
+      { breaks: 'half of them are gone from the list', file: 'assets/js/scene/home/play/answers.js', find: 'const all = THINGS.map(', replace: 'const all = THINGS.slice(60).map(', says: 'in all, floor' },
       { breaks: 'what is hit leans and never comes back', file: 'assets/js/scene/home/play/answers.js', find: 'goes -= side * falls * (stands - Math.abs(lean)) * d;', replace: '', says: 'do not answer Cassie\'s paw as they should' },
       { breaks: 'it rocks for ever', file: 'assets/js/scene/home/play/answers.js', find: 'goes *= KEEPS;', replace: '', says: 'it does not stand still again' },
       { breaks: 'her paw goes right through, and nothing moves', file: 'assets/js/scene/home/play/answers.js', find: 'goes = Math.sqrt(Math.max(0, full ** 2 - speedFor(one, Math.abs(lean)) ** 2));', replace: 'goes = 0;', says: 'it leans 0.0 degrees' },
@@ -12692,8 +12985,9 @@ const CHECKS = [
     ] },
   { run: checkHomePlayed, served: true, guarantees: "On the home page, in a window and on a phone, nothing of Play as Cassie is fetched before the click, its button lies on no words, she goes where she is told, sits down in the tyres with her face to the camera, everything she has changed is put back from the pause, and afterwards the page has its camera, its colours and its house back.",
     fault: [
-      { breaks: 'a jar she has hit rocks everywhere but in the picture', file: 'assets/js/scene/home/house.js', find: 'if (uRockAt.w != 0.0) {', replace: 'if (uRockAt.w > 9.0) {', says: 'it stands still in the picture' },
-      { breaks: 'the shelf leans with the jar', file: 'assets/js/scene/home/house.js', find: 'bool inside = abs(o.x) < uRockBox.x && abs(o.z) < uRockBox.z', replace: 'bool inside = abs(o.x) < uRockBox.x + 1.0 && abs(o.z) < uRockBox.z', says: 'other things lean with it' },
+      { breaks: 'what she has hit rocks everywhere but in the picture', file: 'assets/js/scene/home/house.js', find: 'if (uRockAt.w != 0.0) {', replace: 'if (uRockAt.w > 9.0) {', says: 'nothing moves in the picture' },
+      { breaks: 'the wall leans with what she has hit', file: 'assets/js/scene/home/house.js', find: 'bool inside = abs(o.x) < uRockBox.x && abs(o.z) < uRockBox.z', replace: 'bool inside = abs(o.x) < uRockBox.x + 1.0 && abs(o.z) < uRockBox.z', says: 'other things lean with them' },
+      { breaks: 'before a shelf her paw only swipes at the air', file: 'assets/js/scene/home/play/play.js', find: 'if (shelf && shelf.cost <= first) {', replace: 'if (false) {', says: 'no tin comes down' },
       { breaks: 'E in the middle of a jump is forgotten', file: 'assets/js/scene/home/play/play.js', find: 'if (JUMPS.includes(me.doing)) wishes = AGAIN; else {', replace: 'if (!JUMPS.includes(me.doing)) {', says: 'presses E in the air' },
       { breaks: 'what she catches is not drawn on the wall', file: 'assets/js/scene/home/play/play.js', find: ' chalk.shows((left?.caught ?? 0) + hunt.caught);', replace: '', says: 'has caught two mice, and 0 paws' },
       { breaks: 'putting everything back wipes the chalk away', file: 'assets/js/scene/home/play/play.js', find: 'prints.dries(); water.rest(); told_ = true;', replace: 'prints.dries(); chalk.mesh.visible = false; water.rest(); told_ = true;', says: 'of the two chalk paws in the yard 0 are left' },

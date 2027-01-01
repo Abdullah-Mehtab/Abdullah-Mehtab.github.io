@@ -13,7 +13,7 @@ export const fetched = async (name) => { const answer = await fetch(`${files}${n
 // For what is asked for now and taken later: whether it came is told to whoever takes it, and not to the console before that.
 export const later = (promise) => { promise.catch(() => {}); return promise; };
 
-const SMALL = /^(loose|stands|hung|lever)/;
+const SMALL = /^(loose|stands|hung|lever|spill)/;
 const GLINTS = 16;          // so many lamps are seen in still water, the largest ones
 // A soft light round every bulb. It is drawn a little nearer than the bulb, so that the bulb does not cut it in two, and smaller the further off it is. fades: after so many metres a third of it is left; least: how many dots wide it is at the least. uPassed: a lamp across the road shines once the camera has passed it, as what it hangs on is only drawn then.
 function halos(list, shared, fades, least) {

@@ -98,9 +98,12 @@ once the camera has passed it.
   list is in `loosen.py`: search it for `AIRY, SLICK`.
 - What can be moved is a part of its own, and the beginning of its name says what it is: `loose` a small thing that falls,
   `stands` a larger one that carries her until she knocks it over (`loose()` and `stands()` in `loosen.py`), `hung` something
-  that swings (`swings.js` knows each by its name), `lever` something a paw presses (`press.js`). None of them throws a
-  shadow into the light sheets, because that would stay behind when the thing goes. It is seen from below once it lies on its
-  side, so it needs a bottom, and it needs room to fall, for what grows in it as well.
+  that swings (`swings.js` knows each by its name), `lever` something a paw presses (`press.js`), `spill` what runs out of
+  something and is hidden until then (`spills.js`). None of them throws a shadow into the light sheets, because that would
+  stay behind when the thing goes. It is seen from below once it lies on its side, so it needs a bottom, and it needs room to
+  fall, for what grows in it as well.
+- What has facets smaller than a dot of light gets one light for all of them and looks flat. It can be lit like the faces of
+  one colour in another part (`like`) and have its shades as colours: `sugar_heap` in `play/teastall.py`.
 - What only colours something (a stain, a line on the road, a painted word) lies a few millimetres before it and is numbered
   `THIN`. It throws no shadow and is shown in the light of what is behind it. Without that number it gets a light of its own,
   and one sees its border.

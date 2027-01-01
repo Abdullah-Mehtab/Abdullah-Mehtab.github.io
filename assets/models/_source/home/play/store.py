@@ -14,9 +14,9 @@ SOME_LIGHT = 0.7                                               # for goods on th
 
 # ---- many of one kind ----------------------------------------------------------------------------------------------------
 
-def many(line, spots, col, seg=12, sides=None, top=True, field=None):
+def many(line, spots, col, seg=12, sides=None, top=True, field=None, foot=False):
     """One turned shape in many places, as one body. line: (radius, height) from the foot up. spots: x, y, z, and where wanted size, turn, squash, lean. col: one colour, or one for each step of the line.
-    sides: how many of its sides are drawn, the middle one towards the street: nobody sees from behind what stands in a row on a shelf. field: which step has a label in front, how many sides wide it is, its colour."""
+    sides: how many of its sides are drawn, the middle one towards the street: nobody sees from behind what stands in a row on a shelf. field: which step has a label in front, how many sides wide it is, its colour. foot: it has an underside, for what may lie on its side one day."""
     v, f, cols, first_face = [], [], [], len(FACES); steps = [col] * len(line) if isinstance(col, str) else [*col, col[-1]]; n = sides or seg; corners = n if n == seg else n + 1
     for x, y, z, *more in spots:
         size, turn, squash, lean = (*more, *(1, 0, (1, 1, 1), 0)[len(more):]); m = T(x, y, z, ry=turn, rz=lean, s=tuple(size * q for q in squash)); rows = []
@@ -29,6 +29,7 @@ def many(line, spots, col, seg=12, sides=None, top=True, field=None):
             for k in range(n):
                 face = tuple(dict.fromkeys((a[k], a[k + 1], b[k + 1], b[k])))
                 if len(face) > 2: f.append(face); cols.append(field[2] if field and j == field[0] and abs(2 * k - n + 1) < field[1] else steps[j])
+        if foot: f.append(tuple(dict.fromkeys(reversed(rows[0])))); cols.append(steps[0])
         if top and line[-1][0] > 1e-6:          # its top is round all the same: one sees that from above
             first, (r, h) = len(v), line[-1]; behind = [2 * math.pi * (k - n / 2) / seg for k in range(n + 1, seg)]; v += [tuple(m @ Vector((r * math.sin(a), h, r * math.cos(a)))) for a in behind]; f.append((*dict.fromkeys(rows[-1]), *range(first, len(v)))); cols.append(steps[-1])
     add(v, f, steps[0], smooth=True, keep=True)
@@ -209,7 +210,7 @@ def stool():
 
 # ---- the counter ---------------------------------------------------------------------------------------------------------
 
-def counter():
+def counter(within_reach):
     """Three bays in two rows behind a wooden frame, open to the street. They have no panes: the page draws glass as solid as wood, and nobody would see the goods."""
     x0, x1, z0, z1 = COUNTER; w, mid, depth, r = x1 - x0, (x0 + x1) / 2, (z0 + z1) / 2, random.Random(31); bar, foot, under = 0.045, 0.08, TOP_OF_COUNTER - 0.035; posts = (x0 + bar / 2, x0 + w / 3 + 0.004, x1 - w / 3 - 0.004, x1 - bar / 2)
     box(w - 0.06, foot, z1 - z0 - 0.06, mid, 0, depth, 'woodDark', c=0.004, skip='tb'); box(w, 0.035, z1 - z0, mid, under, depth, 'metal', c=0.013)          # the plinth, and a board with zinc beaten over its edges
@@ -225,7 +226,7 @@ def counter():
         for x in posts[1:3]: panel((x - 0.007, foot, back), (0, 0, 1), (0, 1, 0), 0.30, under - foot, 'woodDark'); panel((x + 0.007, foot, back + 0.30), (0, 0, -1), (0, 1, 0), 0.30, under - foot, 'woodDark')
         for k, (col, *sweets) in enumerate((('boardRed', 'lentil', (4, 5, TOFFEE, ('amberGlass', 'ivory', 'steelGreen', 'chilli'))), ('steelGreen', 'ivory', (5, 6, SUGAR, ('ivory', 'pink', 'white', 'cloth'))), ('lentil', 'cork', (4, 5, TOFFEE, ('ivory', 'boardRed', 'cork', 'brass'))))): open_box(x0 + 0.137 + k * 0.183, up, face + 0.010, 0.168, col, *sweets, r)
         for k in range(4): pile(0.102, 0.15, 0.050, (5, 6, 4, 3)[k], 'boardRed', x0 + 0.70 + k * 0.110, up, face, r, ry=r.uniform(-2, 2), edge='cream')                          # matches, ten boxes in a paper
-        tins(x0 + 1.257, up, 0.066, 0.235, 3, [(0, 'boardGreen'), (0.20, 'cream'), (0.80, 'boardGreen')], 'metal', r, (LEAF, 'steelGreen'), front=face)
+        tins(x0 + 1.257, up, 0.066, 0.235, 3, [(0, 'boardGreen'), (0.20, 'cream'), (0.80, 'boardGreen')], 'metal', r, (LEAF, 'steelGreen'), front=face, stands=within_reach)
         [pile(0.215, 0.22, 0.044, n, col, x0 + x, low, face, r, out=0.012, cut=0.010, ry=turn) for x, n, col, turn in ((0.190, 4, 'clothCream', 1), (0.440, 3, 'clothGreen', -2))]; pile(0.38, 0.20, 0.028, 6, 'rope', 1.47, low, face, r, out=0.010, cut=0.006)                  # bags of cloth, bags of paper
         box(0.36, 0.13, 0.22, 0.90, low, face - 0.12, 'steelBlue', c=0.006); box(0.366, 0.045, 0.226, 0.90, low + 0.128, face - 0.12, 'steelBlue', c=0.008); tube([(0.84, low + 0.172, face - 0.12), (0.85, low + 0.20, face - 0.12), (0.95, low + 0.20, face - 0.12), (0.96, low + 0.172, face - 0.12)], 0.004, 'metal', 6)          # the cash tin
 
@@ -240,12 +241,12 @@ def open_box(x, y, z, w, col, inside, sweets, q):
 
 
 def jars():
-    """Three big jars of sweets: toffees in their papers, round biscuits, balls of sugar. They are too heavy for a paw."""
+    """Three big jars of sweets: toffees in their papers, round biscuits, balls of sugar. Each stands loose, a hand from the edge at the shopkeeper's side."""
     r, q = 0.0825, random.Random(52)
     for x, inside, sweets, lid in ((0.27, 'lentil', (11, 6, TOFFEE, ('chilli', 'amberGlass', 'ivory', 'green')), 'boardRed'), (0.455, 'cork', (11, 5, BISCUIT, ('cork', 'potato', 'lentil', 'rope')), 'boardRed'), (0.64, 'ivory', (13, 6, SUGAR, ('white', 'ivory', 'pink', 'cloth')), 'metal')):
-        with at(x, TOP_OF_COUNTER, -1.085):
+        with loose('jar', x, TOP_OF_COUNTER, -1.085, 0.283, r + 0.005):
             heap(lambda a, h: (r * math.sin(a / r), h, r * math.cos(a / r)), 2 * math.pi * r, 0.186, *sweets, q, closed=True); many([(r - 0.0042, 0), (r - 0.0042, 0.172)], [(0, 0, 0)], inside, 20, top=False)          # close behind the sweets, and the glass over and under them a little wider, so that they lie in the jar and not on it
-            many([(r - 0.0042, 0.172), (r + 0.005, 0.172), (r + 0.005, 0.215), (0.060, 0.243), (0.060, 0.254)], [(0, 0, 0)], 'pipe', 14, top=False); many([(r + 0.005, 0), (r + 0.005, 0.011), (r - 0.0042, 0.011)], [(0, 0, 0)], 'pipe', 14, top=False); many([(0.065, 0.250), (0.065, 0.283)], [(0, 0, 0)], lid, 14)
+            many([(r - 0.0042, 0.172), (r + 0.005, 0.172), (r + 0.005, 0.215), (0.060, 0.243), (0.060, 0.254)], [(0, 0, 0)], 'pipe', 14, top=False); many([(r + 0.005, 0), (r + 0.005, 0.011), (r - 0.0042, 0.011)], [(0, 0, 0)], 'pipe', 14, top=False, foot=True); many([(0.065, 0.250), (0.065, 0.283)], [(0, 0, 0)], lid, 14, foot=True)
 
 
 # The balance of the bazaar: how high its beam hangs over the counter, how far its two ends are from the middle, how long the chains of the pans are.
@@ -297,16 +298,25 @@ def shelves():
         panel((UPRIGHTS[0], 0.03, BACK + 0.16), (1, 0, 0), (0, 1, 0), wide - 0.03, BOARDS[-1] - 0.06, 'woodDark')          # so near behind the goods that nobody gets in there
 
 
-def tins(x, y, r, high, n, look, lid, q, picture=None, stacked=1, sold=(), front=ROW):
-    """Round tins from x on to the right, a finger of dark between them. look: the colours of its side, each with the part of its height at which it begins. picture: what is printed on it and in what colour. sold: which places are empty.
+def tins(x, y, r, high, n, look, lid, q, picture=None, stacked=1, sold=(), front=ROW, stands=None):
+    """Round tins from x on to the right, a finger of dark between them. look: the colours of its side, each with the part of its height at which it begins. picture: what is printed on it and in what colour. sold: which places are empty. stands: a list for those that stand loose, within reach of a paw; stand_loose() draws them, because each is a part of its own.
     Each is a body of its own: then the sheet of light lays its side out in one strip, and it is lighter in front than at its edges."""
     line = [(r, part * (high - 0.024)) for part, _ in look] + [(r, high - 0.024), (r * 1.035, high - 0.018), (r * 1.035, high - 0.001)]; low, up = line[1][1], line[2][1]
     for j in range(stacked):
         for k in range(n - j):
             spot = (x + r * 1.035 + k * (r * 2.07 + 0.013) + q.uniform(-0.002, 0.002), y + j * high, front - r - 0.004 - q.uniform(0, 0.012), 1, q.choice((-4, -2, 1, 3, 13)))
             if (j, k) in sold: continue
+            if stands is not None: stands.append((line, spot, [*(c for _, c in look), lid, lid], picture and (r, 14, (low + up) / 2, *picture))); continue
             many(line, [spot], [*(c for _, c in look), lid, lid], 14, 9)
             if picture: printed(spot, r, 14, (low + up) / 2, *picture)
+
+
+def stand_loose(those):
+    """Tins that a paw can hook out of their row. They are seen from all sides then, so each has a back and an underside, and what is printed on it is there twice."""
+    for line, (x, y, z, _, turn), look, picture in those:
+        with loose('tin', x, y, z, line[-1][1], line[-1][0], ry=turn):
+            many(line, [(0, 0, 0, 1, 180 / 14)], look, 14, foot=True)          # turned so that one of its sides looks forward, as in the row
+            if picture: [printed((0, 0, 0, 1, half), *picture) for half in (0, 180)]
 
 
 def bottles(x, y, r, high, n, glass, label, cap, q, picture, sold=()):
@@ -422,16 +432,16 @@ def radio():
         with numbered(AIRY): tube(bend([(-0.35, -0.052, 0.292), (-0.33, -0.094, 0.215), (-0.18, -0.096, 0.13), (-0.05, -0.094, 0.10), (0, -0.050, 0.075), (0, 0.030, 0.036)], 4), 0.0028, 'black', 5)
 
 
-def goods():
-    """One kind beside the other, shoulder to shoulder, each board with other outlines than the next."""
+def goods(within_reach):
+    """One kind beside the other, shoulder to shoulder, each board with other outlines than the next. within_reach: gets the tins on the board that she reaches standing up."""
     q = random.Random(77); a, b, c, d, e, top = BOARDS; left, right = UPRIGHTS[0] + 0.03, UPRIGHTS[1] + 0.03
     onion_net(left + 0.17, a, q); [square_tin(left + 0.50 + k * 0.255, a, ROW - 0.128, (1.5, -2)[k], ('metal', 'boardGreen')[k]) for k in range(2)]
     cartons(a, [(left + 1.08, 0.32, 0.31, 2, 'leather', (ARROW, ARROW)), (left + 1.43, 0.34, 0.27, -1.5, 'rust', (GOBLET, ARROW)), (right + 0.27, 0.50, 0.33, 1, 'steelGreen', (ARROW, ARROW, GOBLET)), (right + 0.77, 0.44, 0.27, -2, 'leather', ()), (right + 1.32, 0.56, 0.32, 1, 'rust', (ARROW, ARROW))])
     for k in range(5): pile(0.106, 0.19, 0.055, (5, 6, 6, 4, 5)[k], ('ochreFront', 'ochreFront', 'lime', 'ochreFront', 'lime')[k], left + 0.065 + k * 0.113, b, ROW, q)
-    tins(left + 0.60, b, 0.058, 0.15, 4, [(0, 'rust'), (0.24, 'cream'), (0.80, 'rust')], 'metal', q, (LEAF, 'steelGreen'), 2, sold=((1, 1),))
-    tins(left + 1.137, b, 0.075, 0.27, 3, [(0, 'boardGreen'), (0.25, 'ivory'), (0.75, 'boardGreen')], 'metal', q, (DROP, 'lentil'))
-    tins(right + 0.02, b, 0.078, 0.22, 3, [(0, 'windowGreen'), (0.24, 'ivory'), (0.44, 'leather'), (0.58, 'ivory'), (0.80, 'windowGreen')], 'boardGreen', q)
-    tins(right + 0.545, b, 0.082, 0.27, 6, [(0, 'wine'), (0.12, 'cream'), (0.78, 'wine')], 'brass', q, (LEAF, 'brass'), sold=((0, 4),))
+    tins(left + 0.60, b, 0.058, 0.15, 4, [(0, 'rust'), (0.24, 'cream'), (0.80, 'rust')], 'metal', q, (LEAF, 'steelGreen'), 2, sold=((1, 1),), stands=within_reach)
+    tins(left + 1.137, b, 0.075, 0.27, 3, [(0, 'boardGreen'), (0.25, 'ivory'), (0.75, 'boardGreen')], 'metal', q, (DROP, 'lentil'), stands=within_reach)
+    tins(right + 0.02, b, 0.078, 0.22, 3, [(0, 'windowGreen'), (0.24, 'ivory'), (0.44, 'leather'), (0.58, 'ivory'), (0.80, 'windowGreen')], 'boardGreen', q, stands=within_reach)
+    tins(right + 0.545, b, 0.082, 0.27, 6, [(0, 'wine'), (0.12, 'cream'), (0.78, 'wine')], 'brass', q, (LEAF, 'brass'), sold=((0, 4),), stands=within_reach)
     egg_trays(left + 0.16, c, q); pile(0.292, 0.28, 0.034, 6, 'greyPlaster', left + 0.475, c, ROW - 0.008, q, out=0.006, cut=0.005, ry=3)
     tins(left + 0.632, c, 0.075, 0.26, 3, [(0, 'lentil'), (0.28, 'leather'), (0.66, 'lentil')], 'brass', q); tins(left + 1.137, c, 0.075, 0.24, 3, [(0, 'leather'), (0.40, 'cream'), (0.58, 'lentil'), (0.68, 'leather')], 'metal', q)
     bags(right + 0.02, c, 5, 'cream', 'steelGreen', q); tins(right + 0.85, c, 0.070, 0.22, 5, [(0, 'chilli'), (0.26, 'cream'), (0.92, 'chilli')], 'metal', q, (ROUND, 'chilli'))
@@ -456,16 +466,17 @@ def full_crate(col, second, under, line, size, squash, lying, seed):
 
 
 def build():
-    x, y, z = STORE['at']
+    x, y, z = STORE['at']; within_reach = []
     with at(x, y, z, ry=180):
         with part('acrossStoreRoom', moves=False): bare_room(); on_the_ceiling(); on_the_walls()
         with part('acrossStoreShelves', moves=False):
             shelves()
-            with weight(SOME_LIGHT): goods()
+            with weight(SOME_LIGHT): goods(within_reach)
             radio()
-        with part('acrossStoreCounter', moves=False): counter(); jars(); balance_post(); stool(); [square_tin(2.20, y, z, turn, coat, (0, -90)) for y, z, turn, coat in ((0, -2.52, 4, 'metal'), (0.325, -2.52, -3, 'boardGreen'))]
+        with part('acrossStoreCounter', moves=False): counter(within_reach); balance_post(); stool(); [square_tin(2.20, y, z, turn, coat, (0, -90)) for y, z, turn, coat in ((0, -2.52, 4, 'metal'), (0.325, -2.52, -3, 'boardGreen'))]
         with part('acrossStoreSacks', moves=False): open_sacks(); bed_of_sacks()
-        loose_tin(); iron_weights(); balance_moves()
+        loose_tin(); iron_weights(); balance_moves(); jars()
+        with weight(SOME_LIGHT): stand_loose(within_reach)
         with part('hungNet', -0.600 + 0.014, CEILING - 0.082, -0.50): hanging_net()
     with part('acrossStoreCrates', moves=False):
         with seat('crateOne'): full_crate('potato', 'rope', 'soil', [(0, -0.90), (0.96, -0.22), (0.95, 0.30), (0.62, 0.78), (0, 1)], 0.047, (0.98, 1.13, 0.97), 80, 41)
