@@ -43,6 +43,16 @@ export function looseThings(lists, solid, sound) {
     const f = solid.floor(t.at.x, t.at.y + 0.01, t.at.z, 3), up = Math.abs(a.set(0, 1, 0).applyQuaternion(t.turn).y), over = f === null ? 9 : Math.max(0, t.at.y - f - (t.round ? t.wide : t.mid * up + t.wide * (1 - up))), wide = (t.round ? t.wide * 0.9 : Math.max(t.wide, t.high * 0.45 * (1 - up))) * 1.5 + over * 0.25; lies.makeScale(wide, (t.kind.shade ?? 0.6) * clamp(1 - over / 0.8), wide).setPosition(t.at.x, (f ?? -99) + 0.004, t.at.z); spots.setMatrixAt(things.indexOf(t), lies); spots.instanceMatrix.needsUpdate = true;
     if (t.large) t.feet.forEach((foot_, i) => { a.copy(foot_).applyQuaternion(t.turn).add(t.at); const g = solid.floor(a.x, a.y + 0.03, a.z, 0.06), r_ = g === null ? 0 : 0.055; lies.makeScale(r_, 0.5, r_).setPosition(a.x, (g ?? -99) + 0.005, a.z); spots.setMatrixAt(t.first + i, lies); });
   }
+  // The paw of another cat is on it (minds.js), which comes along that way (radians): it rocks on the edge of its foot, sounds, and stays where it stands. Only Cassie ever gets anything to fall. One that lies, moves, or is rocking already is left alone.
+  const TIPS = 0.17, AS_LARGE = 0.008, KEEPS = 0.66, STANDS_STILL = 0.004, rocking = new Set(), edge_ = v3(), lean_ = new THREE.Quaternion(); function wobbles(t, along) {
+    if (!t.asleep || t.hops || t.round || t.large || upright(t) < 0.95) return false; const most = clamp(TIPS * Math.cbrt(AS_LARGE / (4 * t.wide * t.wide * t.high)), 0.06, 0.21), stands = Math.max(0.3, Math.atan2(2 * t.wide, t.high)), falls_ = (1.5 * G) / Math.hypot(2 * t.wide, t.high), fast = Math.sqrt(falls_ * most * (2 * stands - most)); t.rocks = { lean: 0, goes: fast, fast, stands, falls: falls_, x: Math.cos(along), z: -Math.sin(along) }; rocking.add(t); sound.knock(t.kind, 0.6, t.at); return true;
+  }
+  function rocks(t, dt) {
+    const o = t.rocks, done = () => { t.rocks = null; rocking.delete(t); show(t); }; if (!t.asleep || t.hops) { done(); return; } const many = Math.ceil(Math.min(dt, 0.05) / STEP), h = Math.min(dt, 0.05) / many;
+    for (let i = 0; i < many; i += 1) { const side = Math.sign(o.lean || o.goes), was = o.lean; o.goes -= side * o.falls * (o.stands - Math.abs(o.lean)) * h; o.lean += o.goes * h; if (!was || was * o.lean >= 0) continue; o.goes *= KEEPS; o.lean = 0; if (Math.abs(o.goes) < o.fast * 0.16) { done(); return; } sound.knock(t.kind, 0.34 * Math.abs(o.goes / o.fast), t.at); }
+    // About the edge of its foot on the side to which it leans.
+    show(t); if (Math.abs(o.lean) < STANDS_STILL) return; const s = Math.sign(o.lean) * t.wide * 0.9; edge_.set(t.at.x + o.x * s, t.at.y - t.mid, t.at.z + o.z * s); lean_.setFromAxisAngle(a.set(o.z, 0, -o.x), o.lean); a.copy(t.at).addScaledVector(UP, -t.mid).sub(edge_).applyQuaternion(lean_).add(edge_); const { parent } = t.mesh; if (parent) { t.mesh.position.copy(parent.worldToLocal(a)); parent.getWorldQuaternion(q).invert(); t.mesh.quaternion.copy(q).multiply(lean_).multiply(t.turn); } else { t.mesh.position.copy(a); t.mesh.quaternion.copy(lean_).multiply(t.turn); }
+  }
   // What is round takes along the round ones that touch it: one of them may lie on it. And with whatever begins to move goes what stands on it.
   function wake(t) { t.propped = null; if (t.large && t.asleep) { t.large.there = false; for (const o of things) if (o !== t && o.asleep && !o.hops && Math.hypot(o.at.x - t.at.x, o.at.z - t.at.z) < t.wide && o.at.y > t.at.y && o.at.y < t.at.y + t.high) wake(o); } const slept = t.asleep; t.asleep = false; t.still = 0; if (slept && !t.large) for (const o of things) if (o !== t && !o.large && o.asleep && !o.hops && o.at.y > t.at.y && Math.hypot(o.at.x - t.at.x, o.at.z - t.at.z) < t.wide + o.wide * 0.5 && o.at.y - o.mid - t.at.y < t.size + 0.01) wake(o); if (t.round) for (const o of rounds) if (o.asleep && o.at.distanceTo(t.at) < o.wide + t.wide + 0.002) wake(o); }
 
@@ -151,7 +161,7 @@ export function looseThings(lists, solid, sound) {
   // me: her, where somebody plays her. waits: the thing she is about to put her paw on, if there is one.
   function update(dt, me = null, waits = null) {
     falls.length = 0; for (const t of larger) if (!t.asleep) { falls.push(t); for (const o of things) if (!o.large && o.asleep && !o.hops && o.at.distanceTo(t.at) < t.high + o.wide && o.dots.some((d) => t.large.touches(...a.copy(d).applyQuaternion(o.turn).add(o.at), o.knob))) wake(o); }
-    if (me) nudged(me, waits); const span = Math.min(dt, 0.05), many = Math.ceil(span / STEP), moves = []; for (const t of things) {
+    for (const t of rocking) rocks(t, dt); if (me) nudged(me, waits); const span = Math.min(dt, 0.05), many = Math.ceil(span / STEP), moves = []; for (const t of things) {
       t.quiet -= dt; t.feels -= dt; t.leans -= dt; if (t.hops) { hop(t, dt, me); continue; } if (t.asleep && t.large && !t.large.there) { if (t.propped && me && Math.hypot(...t.propped.map((v, k) => me.at[k] - v)) > 0.03) wake(t); else if (!t.propped) t.large.there = !me || !inHer(me, ({ x, y, z }, thick) => t.large.touches(x, y, z, thick)); } if (!t.asleep) moves.push(t);
     }
     // Step by step all together, or two of them would be in each other before they meet.
@@ -174,6 +184,6 @@ export function looseThings(lists, solid, sound) {
     if (t.hops.t <= 0 && waits(t, me)) return; const { from, turn } = t.hops, k = clamp((t.hops.t += dt) / HOP), e = soft(k); if (k <= 0) return; if (t.large) t.large.there = false; if (k === 1) { home(t); sound.knock(t.kind, 0.14, t.at); return; }
     stood.copy(t.home).addScaledVector(UP, t.mid); t.at.lerpVectors(from, stood, e); t.at.y += (0.16 + 0.10 * Math.min(4, from.distanceTo(stood))) * Math.sin(Math.PI * k); t.turn.slerpQuaternions(turn, t.rest, e); show(t);
   }
-  function home(t) { t.hops = t.propped = t.kept = null; t.feels = 0; t.at.copy(t.home).addScaledVector(UP, t.mid); t.turn.copy(t.rest); t.v.set(0, 0, 0); t.w.set(0, 0, 0); t.asleep = true; t.still = 0; show(t); }
-  things.forEach(show); return { things, larger, spots, near, shelved, over, leaning, touch, leanOn, pushFor, sideOf, without, shoves, hopsHome, away: () => things.filter(isAway).length, update, wake, tidy() { things.forEach(home); for (const { large } of larger) large.there = true; } };
+  function home(t) { t.hops = t.propped = t.kept = t.rocks = null; rocking.delete(t); t.feels = 0; t.at.copy(t.home).addScaledVector(UP, t.mid); t.turn.copy(t.rest); t.v.set(0, 0, 0); t.w.set(0, 0, 0); t.asleep = true; t.still = 0; show(t); }
+  things.forEach(show); return { things, larger, spots, near, wobbles, shelved, over, leaning, touch, leanOn, pushFor, sideOf, without, shoves, hopsHome, away: () => things.filter(isAway).length, update, wake, tidy() { things.forEach(home); for (const { large } of larger) large.there = true; } };
 }

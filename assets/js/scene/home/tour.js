@@ -222,7 +222,7 @@ export function startTour(canvas, giveUp, get) {
   // A machine that is too slow for the game gets the lightest picture of it, and the page's own pace is what it was before.
   let playing = null, played = null, offer = null, rests = false;
   const hands = {
-    scene, camera, renderer, shared, night, rooms, day: () => day, view: () => at, get size() { return [vw, vh, deep]; }, get house() { return house; }, get cat() { return cat; }, get life() { return life; }, get glow() { return glow; }, get vapour() { return vapour; },
+    scene, camera, renderer, shared, night, rooms, day: () => day, view: () => at, get size() { return [vw, vh, deep]; }, get hairs() { return hairs; }, get house() { return house; }, get cat() { return cat; }, get life() { return life; }, get glow() { return glow; }, get vapour() { return vapour; },
     // The page's house only has what one sees from the street, and the roofs behind it are painted. They make way for the ones the game has brought, and come back.
     shows(there) { for (const one of [house.group, house.leaves.mesh, glow.points, vapour.points, ...night.painted]) one.visible = there; },
     begin(game) { playing = game; played = keepPace(lighter, () => false, pace.beat); played.start(pace.level); laid = ""; fly = null; touching = false; document.body.classList.remove("home-flying", "home-hand"); },
@@ -247,7 +247,7 @@ export function startTour(canvas, giveUp, get) {
   canvas.addEventListener("webglcontextlost", () => { blank = true; playing?.holds(true); wait(); });
   canvas.addEventListener("webglcontextrestored", async () => {
     forget(); const lights = new Set(); scene.traverse(({ material }) => { for (const { value } of Object.values(material?.uniforms || {})) if (value?.isExternalTexture) lights.add(value); });
-    try { await Promise.all([shadersOf(renderer, camera, scene, scene), cat?.wakes()]); await picturesOf(renderer, scene); while ([...lights].some((light) => !light.sourceTexture) && !over && !renderer.getContext().isContextLost()) await nextFrame(); } catch (problem) { console.error("The house could not be handed to the graphics card again:", problem); }
+    try { await Promise.all([shadersOf(renderer, camera, scene, scene), cat?.wakes(), playing?.wakes()]); await picturesOf(renderer, scene); while ([...lights].some((light) => !light.sourceTexture) && !over && !renderer.getContext().isContextLost()) await nextFrame(); } catch (problem) { console.error("The house could not be handed to the graphics card again:", problem); }
     if (over || renderer.getContext().isContextLost()) return; clearTimeout(waiting); blank = false; (played || pace).rested(); last = performance.now(); playing?.holds(false);
   });
 

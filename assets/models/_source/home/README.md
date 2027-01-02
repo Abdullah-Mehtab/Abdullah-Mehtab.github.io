@@ -61,6 +61,7 @@ its roofs, about the yard behind it and one stretch of the street before it. For
 - `lamps.json`: every lamp, where it is, how strong, and where it points (`play/lamps.py`). The light sheets only know how bright a place is and
   not who lights it, and she throws her shadow away from one lamp, the one that lights the ground at her feet most.
 - `trails.json`: the holes of the mouse at the foot of the walls, and the trails between them on which it runs.
+- `rounds.json`: the ways of the four other cats, over floors, stairs and roofs, between the places where they have something to do.
 
 ```
 HOUSE_WORK=<a folder outside the repository> BLENDER=<path to blender> HOUSE_GPU=1 \
@@ -78,7 +79,9 @@ After a change of the shapes these two have to say that nothing was found, with 
 
 Then `node assets/models/_source/home/tools/trails.mjs` works the mouse's trails out again, in seven seconds: they follow the
 shapes near the floor. A hole wants a flat piece of wall, 20 cm wide, that stands on the floor; the list of them is at the
-top of that file. `npm test` plays Cassie as well, hunts the mouse, and says when a hole or a trail no longer fits.
+top of that file. And `node assets/models/_source/home/tools/rounds.mjs` does the same for the ways of the other cats, in twenty
+seconds, and then has each of them walk every one of its ways. `npm test` plays Cassie as well, hunts the mouse, lets the other
+cats live for some minutes, and says when a hole, a trail or a way no longer fits.
 
 To add a thing: give it a seat in `place.py` (where, and how much room), draw it round its own foot in a script with a
 `build()`, inside `with seat('its name'):` and a `with part('aNameUsedOnce', moves=False):`, and put the script's name into the
@@ -134,6 +137,20 @@ lighter than in the photos, because in the game it would look like a hole. The p
 this repository. The licence asks for the credit, so the line in the home page's footer has to stay as long as she does.
 
 Her voice is somebody else's: see `assets/sounds/cassie/README.md`.
+
+## The other cats
+
+The ginger tom, the tabby and the two kittens of the game have no files of their own. Each is made from Cassie in the visitor's
+browser while the game has begun already: `assets/js/scene/home/play/kin.js` says how large it is, where it is rounder or
+slimmer, which colours it has and where on its body. So her licence and her credit are theirs as well, and a change of her shape
+is a change of all five.
+
+- Where they go and what each does there is the list in `play/haunts.js`. To add a place, copy a line, then run `rounds.mjs`.
+- What they want, and what they do when Cassie comes, is in `play/minds.js`; how they do it (walk somewhere, lie down, tap at
+  something) in `play/errands.js`. What the ginger tom taps at only ever wobbles.
+- After a change of `kin.js` or of a pose, `WRITE=1 node assets/models/_source/home/tools/cuddles.mjs` works out again how close
+  two of them can lie without one being in the other.
+- Their voices are in `assets/sounds/cats/`, with where each comes from.
 
 ## The face made of dots
 

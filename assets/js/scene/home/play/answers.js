@@ -69,13 +69,13 @@ export function answering({ me }, solid, sound) {
   // How fast it has to be at its foot to tip so far.
   const speedFor = ({ stands, falls }, much) => Math.sqrt(falls * much * (2 * stands - much));
   // Which way it tips when she hits it from where she stands, as its shares along x and z: away from the paw that is on its side of her.
-  function tips(one) {
-    const far = Math.hypot(one.x - me.at[0], one.z - me.at[2]) || 1, ax = (one.x - me.at[0]) / far, az = (one.z - me.at[2]) / far, side = ax * Math.sin(me.turn) + az * Math.cos(me.turn) > 0 ? 1 : -1, way = [ax * Math.cos(ACROSS) + side * az * Math.sin(ACROSS), az * Math.cos(ACROSS) - side * ax * Math.sin(ACROSS)], most = Math.min(1, CLINKS / (one.high * one.leans));
+  function tips(one, who) {
+    const far = Math.hypot(one.x - who.at[0], one.z - who.at[2]) || 1, ax = (one.x - who.at[0]) / far, az = (one.z - who.at[2]) / far, side = ax * Math.sin(who.turn) + az * Math.cos(who.turn) > 0 ? 1 : -1, way = [ax * Math.cos(ACROSS) + side * az * Math.sin(ACROSS), az * Math.cos(ACROSS) - side * ax * Math.sin(ACROSS)], most = Math.min(1, CLINKS / (one.high * one.leans));
     for (const k of [0, 1]) if (!one.free[k] && Math.abs(way[k]) > most) { way[k] = Math.sign(way[k]) * most; way[1 - k] = (Math.sign(way[1 - k]) || 1) * Math.sqrt(1 - most * most); } return way;
   }
-  // Her paw is on it.
-  function hits(one) {
-    last = one; stood[0] = me.at[0]; stood[1] = me.at[2]; if (!one.leans) { sound.knock(one.sound, 0.75, spot.fromArray(one.hit)); return; } const full = speedFor(one, one.leans); if (now !== one) { rests(); now = one; const [dx, dz] = tips(one); at.set(one.x, one.y, one.z, 0); box.set(one.wide, one.high, one.deep, Math.atan2(-dz, dx)); leaves.value = Number(one.leafy); }
+  // Her paw is on it, or that of another cat (who: where it stands and which way it faces).
+  function hits(one, who = me) {
+    if (who === me) { last = one; stood[0] = me.at[0]; stood[1] = me.at[2]; } if (!one.leans) { sound.knock(one.sound, 0.75, spot.fromArray(one.hit)); return; } const full = speedFor(one, one.leans); if (now !== one) { rests(); now = one; const [dx, dz] = tips(one, who); at.set(one.x, one.y, one.z, 0); box.set(one.wide, one.high, one.deep, Math.atan2(-dz, dx)); leaves.value = Number(one.leafy); }
     // Hit again while it rocks it tips as far as the first time and never further, or it would go over.
     goes = Math.sqrt(Math.max(0, full ** 2 - speedFor(one, Math.abs(lean)) ** 2)); sound.knock(one.sound, 0.75, spot.fromArray(one.hit));
   }

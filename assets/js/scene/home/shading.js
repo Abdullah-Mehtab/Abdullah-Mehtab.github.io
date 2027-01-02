@@ -115,6 +115,22 @@ vec3 underCassie(vec3 at) {
   float under = uCatOver.w * exp(-high / 3.2) * (1.0 - smoothstep(0.08, 1.0, length(lies))) * smoothstep(0.28, 0.04, off.y);
   float held = 1.0 - 0.68 * smoothstep(0.04, 0.46, touch / 14.0) * there; return vec3((1.0 - 0.88 * kept * uCatKey.x * there) * held, (1.0 - kept * uCatKey.y * there) * held, (1.0 - 0.62 * touch / 14.0 * there) * (1.0 - 0.62 * over / 14.0 * there) * (1.0 - under * there));
 }
+// The other cats in the game (play/shades.js): the same sums with fewer looks, each in the quarter of the two pictures that is its own, and all lengths in its own measure.
+uniform sampler2D uKinShade; uniform sampler2D uKinUnder; uniform mat4 uKinShadeFrom[4]; uniform mat4 uKinUnderFrom[4]; uniform vec4 uKinSpot[4]; uniform vec4 uKinDeep[4]; uniform vec4 uKinKey[4];
+vec3 underOthers(vec3 at) {
+  vec3 light = vec3(1.0); for (int n = 0; n < 4; n++) {
+    vec4 spot = uKinSpot[n], deep = uKinDeep[n], key = uKinKey[n]; vec3 off = at - spot.xyz; float aside = length(off.xz), size = key.z; if (spot.w == 0.0 || aside > spot.w || off.y > 1.05 * size || at.y < key.w - 0.45 * size) continue;
+    vec2 low = vec2(float(n & 1), float(n >> 1)) * 0.5 + 0.001, top = low + 0.498; float there = smoothstep(spot.w, spot.w * 0.72, aside) * smoothstep(1.05, 0.85, off.y / size) * smoothstep(key.w - 0.45 * size, key.w - 0.15 * size, at.y), kept = 0.0, near = 0.0, many = 0.0, touch = 0.0, over = 0.0; vec3 p = (uKinShadeFrom[n] * vec4(at, 1.0)).xyz * 0.5 + 0.5, q = (uKinUnderFrom[n] * vec4(at, 1.0)).xyz * 0.5 + 0.5;
+    if (key.x + key.y > 0.01) for (int i = 0; i < 6; i++) { float its = textureLod(uKinShade, clamp(p.xy + spread(i, 6.0) * 0.035 * size / deep.y, low, top), 0.0).r, gap = (p.z - its) * deep.x; if (its < 1.0 && gap > 0.005 * size) { near += gap; many += 1.0; } }
+    if (many > 0.0) { near /= many * size; float soft = clamp(near * 0.16, 0.006, 0.11) * 0.5 * size / deep.y; for (int i = 0; i < 16; i++) { float its = textureLod(uKinShade, clamp(p.xy + spread(i, 16.0) * soft, low, top), 0.0).r; if (its < 1.0) kept += smoothstep(0.002 * size, 0.010 * size, (p.z - its) * deep.x); } kept *= mix(1.0, 0.55, smoothstep(0.05, 0.60, near)) * exp(-max(near - 0.60, 0.0) / 0.80) / 16.0; }
+    if (off.y > -0.60 * size) for (int i = 0; i < 10; i++) {
+      vec2 s = spread(i, 10.0); float its = textureLod(uKinUnder, clamp(q.xy + s * (0.25 + 0.75 * length(s)) * 0.023 * size / deep.w, low, top), 0.0).r, gap = (its - q.z) * deep.z / size; if (its < 1.0 && gap > -0.03) touch += exp(-max(gap, 0.0) / 0.020);
+      its = textureLod(uKinUnder, clamp(q.xy + s * 0.095 * size / deep.w, low, top), 0.0).r; gap = (its - q.z) * deep.z / size; if (its < 1.0 && gap > -0.03) over += exp(-max(gap, 0.0) / 0.15) * (1.0 - 0.45 * dot(s, s));
+    }
+    float high = max(-off.y, 0.0) / size, under = 0.50 * exp(-high / 3.2) * (1.0 - smoothstep(0.08, 1.0, aside / (0.30 * size * (1.0 + 0.45 * min(high, 2.0))))) * smoothstep(0.28, 0.04, off.y / size), held = 1.0 - 0.68 * smoothstep(0.04, 0.46, touch / 10.0) * there;          // and all of it, softly, as under Cassie
+    light *= vec3((1.0 - 0.88 * kept * key.x * there) * held, (1.0 - kept * key.y * there) * held, (1.0 - 0.62 * touch / 10.0 * there) * (1.0 - 0.62 * over / 10.0 * there) * (1.0 - under * there));
+  } return light;
+}
 #else
 vec3 underCassie(vec3 at) {
   vec3 off = at - uCatSpot.xyz; if (dot(off, off) >= uCatSpot.w * uCatSpot.w) return vec3(1.0);

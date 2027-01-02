@@ -134,7 +134,11 @@ void main() {
   // hollow(): what one sees through a hole of the mouse instead of the wall (play/holes.js puts it in).
   float deep = hollow(colour, 0.5 * (length(dFdx(vWorld)) + length(dFdy(vWorld))));
   #endif
-  vec3 cat = underCassie(vWorld); if (vWorld.z < uGlass.z + 0.004 && distance(vWorld.xy, uGlass.xy) < uGlass.w + 0.004) cat = vec3(1.0);          // no shadow lies on a mirror
+  vec3 cat = underCassie(vWorld);
+  #ifdef PLAYED
+  cat *= underOthers(vWorld);
+  #endif
+  if (vWorld.z < uGlass.z + 0.004 && distance(vWorld.xy, uGlass.xy) < uGlass.w + 0.004) cat = vec3(1.0);          // no shadow lies on a mirror
   #ifdef PLAYED
   // By day the lamps burn low, and whoever plays walks from the sun into rooms that the sky hardly reaches. One's eyes get used to that: the less sky, the more the lamps count, or the store would be darker at noon than at night.
   lamps.x *= 1.0 + 1.8 * min(uBetween.w, 1.0) * smoothstep(0.4, 1.0, uSkyTint.g) * (1.0 - smoothstep(0.05, 0.40, light.y + light.z));

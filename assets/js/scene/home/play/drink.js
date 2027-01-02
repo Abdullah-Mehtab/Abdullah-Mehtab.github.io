@@ -24,8 +24,8 @@ export function bent(over, rises) {
 }
 
 // all: the house and the city, with the places where she can drink among their marks (drinks). Of each it makes a place as play.js has them, and drinks says how high the water stands over the floor there. begins: called when she has come to the water.
-export function drinker({ me, told, spot, leaps }, all, sound, begins) {
-  const places = all.flatMap(({ table }) => table.marks).filter(({ what }) => what === "drinks").map(({ at, over }) => ({ says: "Drink", at, near: 1.0, lifts: 0.34, drinks: over })), water = new THREE.Vector3(); let now = null;
+export function drinker({ me, told, spot, leaps }, all, sound, begins, size = 1) {          // size: of another cat than Cassie, who lives in a measure of its own (sized.js)
+  const places = all.flatMap(({ table }) => table.marks).filter(({ what }) => what === "drinks").map(({ at, over }) => ({ says: "Drink", at: at.map((v) => v / size), near: 1.0, lifts: 0.34, drinks: over / size })), water = new THREE.Vector3(); let now = null;
   const far = () => Math.hypot(water.x - me.chest.at[0], water.z - me.chest.at[2]), faces = () => Math.atan2(me.at[2] - water.z, water.x - me.at[0]);
   function end() { now = null; me.atWater = told.errand = told.backs = false; if (me.watches === water) me.watches = null; }
   // Straight up to it from where she is, if there is room for her at the rim, or first round to the nearest side that has room. Then she turns to it and goes on until her shoulders are right before the rim, or steps back if she is too near.

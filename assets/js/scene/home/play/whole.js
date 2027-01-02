@@ -7,12 +7,13 @@ import { leavesOf } from "../leaves.js";
 import { shadersOf, turn } from "../warm.js";
 import { fetched, later } from "./city.js";
 import { ROCKS } from "./answers.js";
+import { SHADES } from "./shades.js";
 
 // The page's house was lit without the city round it, and what that changes is different in every room and on every wall. So in the first moments it still stands there and thins out dot by dot, and this house and the city show in the dots that it gives up
 // (HANDOVER in shading.js). What both have is in the same places, so one picture turns into the other. Its paints are the page's own, light and all, only told that they go.
 function goingPage({ house, night, shows }, between, comes) {
   const things = [...Object.values(house.parts), house.leaves.mesh], pages = things.map(({ material }) => material), [roofs, , stars] = night.painted, paints = new Map([...new Set(pages)].map((page) => {
-    const { vertexShader, fragmentShader, side, defines, uniforms, uniformsGroups } = page; return [page, Object.assign(new THREE.ShaderMaterial({ vertexShader, fragmentShader, side, defines: { ...defines, PLAYED: 1 }, uniforms: { ...uniforms, ...ROCKS, uBetween: between, uComes: comes, uGoes: { value: 1 } } }), { uniformsGroups })];
+    const { vertexShader, fragmentShader, side, defines, uniforms, uniformsGroups } = page; return [page, Object.assign(new THREE.ShaderMaterial({ vertexShader, fragmentShader, side, defines: { ...defines, PLAYED: 1 }, uniforms: { ...uniforms, ...ROCKS, ...SHADES, uBetween: between, uComes: comes, uGoes: { value: 1 } } }), { uniformsGroups })];
   }));
   // On its way to her the camera looks down before the place where the page's road ends. The last piece of the road once more, the other way round as in a mirror, goes on from there.
   const { attributes, triangles, table, low } = house, place = attributes.position.array, ids = triangles.array, { start, count } = house.parts.house.geometry.drawRange, [high, deep] = [1, 2].map((k) => (t) => [0, 1, 2].map((i) => place[ids[t + i] * 3 + k])), last = []; let end = 0;
@@ -28,7 +29,7 @@ function goingPage({ house, night, shows }, between, comes) {
 
 // between: the middle of the cat, and what may thin out before her (uBetween in house.js). comes: how much of the game is there (HANDOVER in shading.js). day: whether the page's colours make it day. clears: takes what has to be done when it cannot be finished.
 export async function wholeHouse(hands, between, comes, day, clears) {
-  const { shared, renderer, camera, scene, house, glow, vapour } = hands, own = { ...shared, ...ROCKS, uBetween: between, uComes: comes, uGoes: { value: 0 } }, asked = ["house.bin.gz", "house-leaves.bin.gz"].map((name) => later(fetched(name).then(unpacked))), table = JSON.parse(await (await fetched("house.json")).text()), whole = planHouse(table, own, { PLAYED: 1 }), { group, parts } = whole, lights = lightsOf(fetched, own, renderer, day), first = later(lights.first); clears.push(lights.end);
+  const { shared, renderer, camera, scene, house, glow, vapour } = hands, own = { ...shared, ...ROCKS, ...SHADES, uBetween: between, uComes: comes, uGoes: { value: 0 } }, asked = ["house.bin.gz", "house-leaves.bin.gz"].map((name) => later(fetched(name).then(unpacked))), table = JSON.parse(await (await fetched("house.json")).text()), whole = planHouse(table, own, { PLAYED: 1 }), { group, parts } = whole, lights = lightsOf(fetched, own, renderer, day), first = later(lights.first); clears.push(lights.end);
   const mine = Object.entries(house.parts).map(([name, page]) => ({ page, here: parts[name] })); if (mine.some(({ here }) => !here)) throw new Error("the house from all sides lacks a part of the page's house");
   for (const { page, here } of mine) if (page.userData.paint) here.material.uniforms.uPicture = page.material.uniforms.uPicture;
   const lamps = bulbs([...table.glows, ...table.marks.filter(({ what }) => what === "glow").map(({ at, size, room }) => [...at, size, room, 0])], own, ROUND), tea = steam(table.marks, own, PUFFS);          // as loud and as pale as the page has them

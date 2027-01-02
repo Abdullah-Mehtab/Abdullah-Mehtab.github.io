@@ -13,9 +13,9 @@ export function clatter() {
     noise = audio.createBuffer(1, audio.sampleRate * 3, audio.sampleRate); const data = noise.getChannelData(0); for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
   }
   // How loud and from which side something is heard: ear tells how far it is and how far to the right (-1 to 1). A place is a vector, or three numbers as a mark has them.
-  const NEAR = { far: 1, side: 0 }, placeOf = (at) => (Array.isArray(at) ? { x: at[0], y: at[1], z: at[2] } : at), heard = (at, much) => { const { far, side } = ear?.(placeOf(at)) ?? NEAR; return { loud: much / (1 + far * 0.6), aside: clamp(side, -0.8, 0.8) }; };
+  const NEAR = { far: 1, side: 0 }, placeOf = (at) => (Array.isArray(at) ? { x: at[0], y: at[1], z: at[2] } : at), heard = (at, much, carries = 1) => { const { far, side } = ear?.(placeOf(at)) ?? NEAR; return { loud: much / (1 + (far * 0.6) / carries), aside: clamp(side, -0.8, 0.8) }; };
   function toEar({ loud, aside }) { const gain = audio.createGain(), pan = audio.createStereoPanner?.(); gain.gain.value = loud; if (pan) { pan.pan.value = aside; gain.connect(pan); pan.connect(out); } else gain.connect(out); return { gain, pan }; }
-  const voice = (at, loud) => toEar(heard(at, loud)).gain;
+  const voice = (at, loud, carries) => toEar(heard(at, loud, carries)).gain;
   function burst(to, from, long, low, high, loud) { const s = audio.createBufferSource(), band = audio.createBiquadFilter(), g = audio.createGain(); s.buffer = noise; s.loop = true; band.type = "bandpass"; band.frequency.value = Math.sqrt(low * high); band.Q.value = band.frequency.value / (high - low); g.gain.setValueAtTime(loud, from); g.gain.exponentialRampToValueAtTime(0.0008, from + long); s.connect(band); band.connect(g); g.connect(to); s.start(from, Math.random() * 0.2); s.stop(from + long + 0.02); }
   function hit(to, t, kind, hard) {
     burst(to, t, 0.05 + 0.03 * kind.knock, 180, 900, 0.9 * kind.knock); kind.tones.forEach((hz, i) => { const o = audio.createOscillator(), g = audio.createGain(), long = kind.rings * (1 - i * 0.18) * (0.6 + 0.6 * hard); o.frequency.value = hz * (0.97 + 0.06 * Math.random()); g.gain.setValueAtTime(0.34 / (1 + i * 0.7), t); g.gain.exponentialRampToValueAtTime(0.0006, t + Math.max(0.03, long)); o.connect(g); g.connect(to); o.start(t); o.stop(t + long + 0.05); });
@@ -30,6 +30,8 @@ export function clatter() {
   return {
     ready, set ear(f) { ear = f; },
     knock(kind, hard, at) { if (audio) hit(voice(at, kind.loud * (0.25 + 0.75 * hard)), audio.currentTime + 0.004, kind, hard); },
+    // Something recorded, once, from a place. pace: how fast it is played, and so how high. carries: so many times as far as other sounds.
+    plays(take, at, loud, pace, carries = 1) { if (!audio) return; const from = audio.createBufferSource(); from.buffer = take; from.playbackRate.value = pace; from.connect(voice(at, loud, carries)); from.start(audio.currentTime + 0.05); },
     paper(at) { if (!audio) return; const t = audio.currentTime, to = voice(at, 0.10 + 0.05 * Math.random()); for (let i = 0; i < 3; i += 1) burst(to, t + i * (0.03 + 0.03 * Math.random()), 0.05, 2200, 7000, 0.6); },
     // Claws in bark or on bamboo.
     claws(at) { if (!audio) return; const to = voice(at, 0.11 + 0.05 * Math.random()); burst(to, audio.currentTime, 0.055, 1300, 5200, 0.6); burst(to, audio.currentTime + 0.012, 0.04, 200, 700, 0.5); },

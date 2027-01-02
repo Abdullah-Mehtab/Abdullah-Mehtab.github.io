@@ -8835,7 +8835,7 @@ async function whereCamera(goal, most) {
 // "Play as Cassie" is the other way round. Its scripts and models are nearly six megabytes, in folders called play, and whoever only reads the page must
 // not fetch any of them: they are for a click on the button (handover.js).
 const HOUSE_SCRIPTS = 'assets/js/scene/home';
-const GAME_FILES = ['house.json', 'house.bin.gz', 'house-leaves.bin.gz', 'light-lamps.webp', 'light-sky.webp', 'light-sun.webp', 'light-screens.webp', 'city.json', 'city.bin.gz', 'city-lamps.webp', 'city-sky.webp', 'city-sun.webp', 'lamps.json', 'probes.json', 'trails.json'];
+const GAME_FILES = ['house.json', 'house.bin.gz', 'house-leaves.bin.gz', 'light-lamps.webp', 'light-sky.webp', 'light-sun.webp', 'light-screens.webp', 'city.json', 'city.bin.gz', 'city-lamps.webp', 'city-sky.webp', 'city-sun.webp', 'lamps.json', 'probes.json', 'rounds.json', 'trails.json'];
 async function checkHomeAsksForAll() {
   const readText = (path) => readFile(resolve(repoRoot, path), 'utf8');
   const home = await readText('assets/js/scene/home.js');
@@ -9466,6 +9466,59 @@ async function findOverGame() {
   return found;
 }
 
+// The other cats go where they like, and one of them may sit wherever she is put next. So they are sent away as soon as they are there, and stand still until they are asked for.
+function keepOthersAway() {
+  const friends = window.homeHouse.playing?.friends;
+  if (!friends) { if (window.homeHouse.playing) requestAnimationFrame(keepOthersAway); return; }
+  const { update } = friends.minds;
+  friends.minds.update = () => {};
+  window.othersLive = () => { friends.minds.update = update; };
+  for (const cat of Object.values(friends.cats)) { cat.here = false; cat.place([40, 0, 40], 0); }
+}
+// Waits until the other cats are there. With a cat at either side she looks at the small ball in the yard, and then at the kitten, and each time somebody clicks. Then the ginger one and the gray kitten stand before her, where one looks. Tells what is wrong with any of that.
+async function amongOthers(patience, frames) {
+  const { playing } = window.homeHouse;
+  const frame = async (many = 1) => { for (let i = 0; i < many; i++) await new Promise((done) => requestAnimationFrame(done)); };
+  const until = performance.now() + patience;
+  while (!window.othersLive && performance.now() < until) await frame();
+  if (!playing.friends) return 'never meets the other cats';
+  const { friends: { cats, minds }, walker: { me, place, spot }, eye, things } = playing;
+  for (const mind of Object.values(minds.minds)) mind.greeted = 1e9; // nobody walks up to her meanwhile
+  const beside = (cat, way, far) => {
+    const at = [me.at[0] + Math.cos(way) * far, me.at[1], me.at[2] - Math.sin(way) * far].map((v) => v / cat.size);
+    cat.here = true;
+    cat.place((cat.walker.spot(...at, way, 1) ?? at).map((v) => v * cat.size), way);
+  };
+  const click = async () => { for (const type of ['keydown', 'keyup']) { window.dispatchEvent(new KeyboardEvent(type, { code: 'KeyF', bubbles: true, cancelable: true })); await frame(2); } };
+  const ball = things.things.find(({ name, home }) => name === 'ball' && home.z < -9);
+  const { x, z } = ball.at;
+  playing.swat.end();
+  place(spot(x - 0.38, 0, z, 0, 0.3), 0);
+  eye.start(me);
+  beside(cats.gray, 0.55, 0.55);
+  beside(cats.tabby, -0.55, 0.55);
+  await frame(24);
+  if (!playing.friends.before()) return 'has a cat at either side right before her, and neither counts as being there';
+  await click();
+  const meant = playing.swat.thing === ball;
+  let moved = false;
+  for (let i = 0; i < frames && !moved; i++) { await frame(); moved = Math.hypot(ball.at.x - x, ball.at.z - z) > 0.04; }
+  if (!meant || !moved) return 'looks at the ball in the yard with a cat at either side of it, and her paw goes somewhere else';
+  playing.swat.end();
+  place(spot(0.6, 0, 1.4, 0, 0.5), 0);
+  eye.start(me);
+  beside(cats.gray, 0, 0.45);
+  await frame(12);
+  await click();
+  if (minds.stories.kittens.what !== 'plays') return 'clicks at the kitten right before her, and it does not notice';
+  window.othersLive();
+  const { yaw } = eye.eye;
+  const two = [cats.ginger, cats.gray];
+  for (const [i, cat] of two.entries()) beside(cat, yaw + (i ? 0.4 : -0.4), 1.1);
+  await frame(20);
+  const hidden = two.filter((cat) => !cat.shown).map((cat) => cat.name);
+  return hidden.length ? `has the ${hidden.join(' and the ')} cat right before her, and it is not drawn` : null;
+}
 async function checkHomePlayed(baseUrl) {
   const browser = await launchTestBrowser('scene');
   try {
@@ -9476,7 +9529,7 @@ async function checkHomePlayed(baseUrl) {
         const errors = [];
         const asked = [];
         page.on('pageerror', (error) => errors.push(String(error.message || error).slice(0, 160)));
-        page.on('console', (message) => { if (message.type() === 'error' && !message.text().includes('ERR_BLOCKED_BY_CLIENT')) errors.push(message.text().slice(0, 160)); });
+        page.on('console', (message) => { if ((message.type() === 'error' && !message.text().includes('ERR_BLOCKED_BY_CLIENT')) || message.text().includes('GL_INVALID_')) errors.push(message.text().slice(0, 160)); }); // what the graphics card refuses to draw is only a warning to the browser
         page.on('request', (request) => asked.push(new URL(request.url()).pathname));
         if (theme) await page.evaluateOnNewDocument((value) => localStorage.setItem('abdullah-portfolio-theme', value), theme);
         await page.setViewport({ width, height, deviceScaleFactor: 1, ...(phone && { isMobile: true, hasTouch: true }) });
@@ -9512,6 +9565,7 @@ async function checkHomePlayed(baseUrl) {
           failures.push(`A click on "Play as Cassie" ${name} does not hand her over${errors.length ? `; the page says "${errors[0]}"` : ''}. See assets/js/scene/home/handover.js.`);
           continue;
         }
+        await page.evaluate(keepOthersAway);
         const told = phone ? await page.touchscreen.touchStart(90, height - 160) : await page.keyboard.down('KeyW');
         if (phone) await told.move(90, height - 230);
         const other = phone && await page.touchscreen.touchStart(130, height - 120); // the ball of the hand beside the thumb changes nothing
@@ -9549,6 +9603,9 @@ async function checkHomePlayed(baseUrl) {
           if (early) failures.push(`Whoever pauses Cassie ${name} while more hairs grow for a closer look sees her without any until the game goes on. See thick in assets/js/scene/home/cat.js.`);
           else if (!later) failures.push(`Cassie's coat does not get any thicker ${name} within ${PAGE_PATIENCE_MS / 1000} s, so whether she puts it on in a pause was not measured. See thicken in assets/js/scene/home/cat.js.`);
 
+          // The other cats are there some seconds after her. Two of them stand before her when the card goes, so whether they come back as they were is in the comparison.
+          const others = await page.evaluate(amongOthers, PAGE_PATIENCE_MS, 420);
+          if (others) failures.push(`Whoever plays Cassie ${name} ${others}. See paw in assets/js/scene/home/play/play.js, and company.js beside it.`);
           await page.evaluate(paints, true);
           await page.evaluate(morePictures, 12); // several belong to one picture of the page: her shade and her hairs are pictures of their own
 
@@ -9623,6 +9680,7 @@ async function importHouseSums(name) {
     if (file.includes('/vendor/')) return pathToFileURL(file).href;
     let code = await readFile(file, 'utf8');
     for (const other of new Set([...code.matchAll(/from "(\.\.?\/[\w./-]+\.js)"/g)].map(([, found]) => found))) code = code.replaceAll(`"${other}"`, JSON.stringify(await address(resolve(dirname(file), other).replaceAll('\\', '/'))));
+    code = code.replaceAll('import.meta.url', JSON.stringify(pathToFileURL(file).href)); // from where it asks for its files
     addresses.set(file, `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
     return addresses.get(file);
   };
@@ -11105,6 +11163,27 @@ async function checkCassieComfort() {
   if (thrown < 30) failures.push(`Only ${thrown} loose things could be thrown about where Cassie is played, floor 30, so whether they come back was not measured.`);
   else if (lost()) failures.push(`Two seconds after everything was to be put back, ${lost()} of ${thrown} things are not back where they stood. See hopsHome in assets/js/scene/home/play/things.js.`);
 
+  // Up from each of these places by the key, in eight directions. Where she comes down nothing may be between there and where she lay: until 2027-01-02 she went through the stairs from their landing, and through a desk and two roofs.
+  const through = [];
+  for (const place of PERCHES) for (let k = 0; k < 8; k++) {
+    const roam = roamer(solid);
+    roam.place(place.spot, place.turn, 1);
+    roam.told.stays = { turn: place.turn, at: place.spot };
+    for (let i = 0; i < 60; i++) roam.move(PLAY_FRAME);
+    const high = roam.me.at[1];
+    roam.told.stays = null;
+    let flies = false;
+    for (let i = 0; i < 150; i++) {
+      Object.assign(roam.told, { way: (k * Math.PI) / 4, much: 1 });
+      roam.move(PLAY_FRAME);
+      if (roam.me.doing === 'fly') flies = true;
+      else if (flies && roam.me.doing === 'walk') break;
+    }
+    const deep = high - roam.me.at[1];
+    if (flies && deep > 0.25 && solid.over(roam.me.at[0], roam.me.at[1] + 0.3, roam.me.at[2], deep) < deep - 0.25) through.push(`from ${at(place.spot)} to ${at(roam.me.at)}`);
+  }
+  if (through.length) failures.push(`Whoever gets Cassie up from a place where she lies sees her go through something solid, ${through.length} times of ${PERCHES.length * 8}, first ${through[0]}. See hopsOff in assets/js/scene/home/play/roam.js.`);
+
   // On the robot: it drives on under her, and she stays on it.
   const robot = Object.assign(new Object3D(), { userData: {} });
   const drives = ridden(robot);
@@ -11919,6 +11998,373 @@ async function checkCassieHunts() {
   if (tried < 4) failures.push(`Cassie had the mouse only ${tried} times when somebody was to press another key, floor 4, so whether she lets go was not measured.`);
   else if (freed < tried) failures.push(`Somebody presses another key while Cassie holds the mouse, and ${tried - freed} of ${tried} times she holds on to it.`);
   for (const fault of faults) failures.push(`In the hunt for the mouse, ${fault}. See assets/js/scene/home/play/hunt.js.`);
+}
+// The four other cats of "Play as Cassie", played here without a browser: their bodies made from hers, their minds, and the real shapes of the house and the city. Only the graphics card and the loudspeakers are missing.
+const FRIENDS = {
+  day: 300, // seconds they are left to themselves
+  places: 8, // to so many different places the ginger tom goes in that time: 12 to 17 as it is
+  naps: 0.5, // the share of it that the tabby spends lying down: 0.79 to 0.88
+  apart: [1.2, 0.15], // from how many metres on the kittens count as apart, and for what share of the time they may be: 0.02 to 0.08
+  high: 1.2, // only the ginger tom goes higher than that, and only he goes into the street (m)
+  held: 2.5, // for so many seconds somebody may want to go on without getting anywhere: 1.1
+  step: 0.16, // so far nobody gets from one picture to the next, in metres
+  noses: [0.02, 0.12], // how close two noses come to each other in a greeting, in metres: 0.04 to 0.09
+  past: 0.05, // and by so much one may be behind the other (m)
+  through: [0.14, 0.18], // so near Cassie's shoulders and hips may come to the middle of a kitten and of a grown one when she runs at it (m): 0.16 and 0.23
+  door: 6, // after so many seconds she is through a door in which one of them stands: 2.5
+  leans: [0.06, 0.25] // how far something rocks that the ginger tom has tapped at, in radians
+};
+async function cassiesFriends(chance) {
+  const three = await import(pathToFileURL(resolve(repoRoot, 'assets/vendor/three/three.module.min.js')).href);
+  const [{ growCoat }, { KIN, kinOf }, { buildCoat }, { keepCompany }, { addPoses }, { withCats }, { roamer }, { looseThings }, { strider }, { mover }, { quiet }] = await Promise.all(['grow.js', 'play/kin.js', 'coat.js', 'play/company.js', 'play/poses.js', 'play/bodies.js', 'play/roam.js', 'play/things.js', 'play/stride.js', 'gait.js', 'acts.js'].map(importHouseSums));
+  const readTable = async (name) => JSON.parse(await readFile(resolve(repoRoot, `assets/models/home/${name}.json`), 'utf8'));
+  const { both, solid } = await cassiesWorld();
+  const table = await readTable('cat');
+  const packed = new Uint8Array(gunzipSync(await readFile(resolve(repoRoot, 'assets/models/home/cat.bin.gz')))).buffer;
+  const made = {};
+  const uniforms = new Proxy({}, { get: (_, name) => (typeof name === 'string' ? (made[name] ??= { value: Object.assign(new three.Color(1, 1, 1), { x: 1, y: 1, z: 1, w: 1 }) }) : undefined) });
+  const dressed = async (remakes, looks) => {
+    let own = table;
+    const hairs = await growCoat(table, packed.slice(0), 0.002, async () => {}, remakes && ((...hers) => { const kin = remakes(...hers); own = kin.table; return kin; }));
+    const coat = buildCoat(own, { code: '', uniforms }, looks);
+    coat.fill(hairs);
+    coat.comb = () => {};
+    addPoses(coat.bones);
+    return coat;
+  };
+  const coats = {};
+  for (const name of ['ginger', 'tabby', 'gray', 'white']) coats[name] = await dressed(kinOf(name), KIN[name].looks);
+  const hers = await dressed(null, null);
+  const mesh = hers.group;
+  mesh.scale.setScalar(0.38);
+  mesh.rotation.order = 'YZX';
+  const things = looseThings(both.map(({ table: { parts } }) => Object.fromEntries(parts.filter((part) => part.at && /^(loose|stands)/.test(part.name)).map((part) => {
+    const one = new three.Object3D();
+    new three.Matrix4().fromArray(part.at).decompose(one.position, one.quaternion, one.scale);
+    one.updateMatrixWorld(true);
+    return [part.name, one];
+  }))), solid, { knock() {} });
+  const world = { tapped: 0, met: 0, said: [] };
+  let friends = null;
+  const her = roamer(withCats(solid, () => friends?.around() ?? []));
+  const { me, told } = her;
+  const legs = strider(hers, 0.38, solid);
+  const move = mover(hers);
+  const here = { pose: 'sit' };
+  const middle = new three.Vector3();
+  const camera = new three.PerspectiveCamera(52, 16 / 9, 0.05, 200);
+  const ball = things.things.find(({ name, home }) => name === 'ball' && home.z < -9);
+  const real = Math.random;
+  Math.random = chance; // where they are at first is chance as well
+  friends = keepCompany({ coats, voices: { says: (name) => { world.said.push(name); return 0.5; }, purrs() {}, rests() {} }, shades: { of: () => ({ key: new three.Vector2(), films() {}, hides() {} }), none() {} } }, {
+    scene: new three.Scene(), renderer: {}, camera, solid, shared: uniforms, probes: await readTable('play/probes'), lamps: await readTable('play/lamps'), night: false, rooms: Array.from({ length: 120 }, () => ({ level: 1, lamp: 1, screen: 0, gone: 0 })), her, cassie: { coat: hers, mesh, here, middle }, all: both, sound: { lap() {}, scratches() {} },
+    world: { rounds: await readTable('play/rounds'), hunt: null, things, ball, bell: [-0.8, 0.45, -2.3], pigeons: () => [0, 7, -5], tapped() { world.tapped += 1; }, meets() { world.met += 1; }, rolls(one, way, fast) { things.wake(one); one.v.set(Math.cos(way) * fast, 0.25 * fast, -Math.sin(way) * fast); }, wobbly: () => null }
+  });
+  Math.random = real;
+  let time = 0;
+  // Goes on for so many seconds. each: asked before every picture, and ends it with false. seen: whether they are in the picture, so that their bones move as well.
+  const run = (seconds, each = null, seen = false) => {
+    const real = Math.random;
+    Math.random = chance;
+    try {
+      for (let i = 0; i < seconds * 60; i++) {
+        time += 1 / 60;
+        if (each?.(time) === false) return;
+        her.move(1 / 60);
+        mesh.position.set(...me.at);
+        mesh.rotation.set(0, me.turn, 0);
+        mesh.updateMatrixWorld();
+        middle.set(me.at[0] + Math.cos(me.turn) * 0.2, me.at[1] + 0.33, me.at[2] - Math.sin(me.turn) * 0.2);
+        camera.position.set(me.at[0] - Math.cos(me.turn) * 1.9, me.at[1] + 0.8, me.at[2] + Math.sin(me.turn) * 1.9);
+        camera.lookAt(middle);
+        camera.updateMatrixWorld();
+        if (seen) {
+          Object.assign(here, { turn: me.turn, speed: me.speed, seated: me.seated, turning: 0, fresh: false, side: 1, bend: 0, lean: 0, air: 0, airFore: 0, airHind: 0, leap: 1, through: 0, crouch: 0, hang: 0, size: 0.38, world: mesh.matrixWorld, onto: null, place: mesh.position, beat: 0, wag: 0, high: 0, head: [0, 0, 0], ears: [0, 0], fold: 0, paw: 0, raise: 0, aside: 0, hangs: 1, play: quiet(), time, dt: 1 / 60, moves: true, pace: me.speed / 0.38, body: (bent) => legs.stride(me, 1 / 60, bent, { paw: null, rears: null }) });
+          move(here);
+          mesh.updateMatrixWorld();
+          friends.update(1 / 60, time, { near: 1000, hairs: 1, past: true });
+        } else {
+          friends.minds.update(1 / 60);
+          for (const cat of Object.values(friends.cats)) cat.update(1 / 60, time, false);
+        }
+        things.update(1 / 60, me);
+      }
+    } finally {
+      Math.random = real;
+    }
+  };
+  const begins = (...args) => { const real = Math.random; Math.random = chance; try { return args[0](...args.slice(1)); } finally { Math.random = real; } };
+  return { KIN, solid, things, her, me, told, friends, minds: friends.minds, cats: friends.cats, run, begins, world, here };
+}
+async function checkCassieFriends() {
+  let seed = 60220;
+  const chance = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+  const [{ PLACES }, { roamer }, { goesAlong, roundsNet, wayOf }, { haste, sizedFor }] = await Promise.all(['play/haunts.js', 'play/roam.js', 'play/rounds.js', 'play/sized.js'].map(importHouseSums));
+  const all = await cassiesFriends(chance);
+  const { KIN, solid, things, her, me, told, friends, minds, cats, run, begins, world } = all;
+  const spot = (cat) => cat.spot.toArray();
+  const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+  const at = (point) => point.map((v) => v.toFixed(1)).join(', ');
+  const wayTo = (a, b) => Math.atan2(a[2] - b[2], b[0] - a[0]);
+  const MINDS = 'assets/js/scene/home/play/minds.js';
+
+  // Their ways first. Every place has its crossing, with nothing over it where somebody hops up from there, and every trail is walked both ways by the largest cat that uses it.
+  const rounds = JSON.parse(await readFile(resolve(repoRoot, 'assets/models/home/play/rounds.json'), 'utf8'));
+  const lame = [];
+  for (const [kind, who] of [['grown', 'ginger'], ['small', 'gray']]) {
+    const { knots, lines, places } = rounds[kind];
+    const net = roundsNet({ knots: knots.map((knot) => knot.map((v) => v / 1000)), lines });
+    const { size } = KIN[who];
+    for (const place of PLACES[kind]) {
+      const knot = net.knots[places[place.name]];
+      if (!knot) { lame.push(`"${place.name}" has no crossing`); continue; }
+      const top = (place.sits ?? place.at)[1] - knot[1];
+      if (place.does !== 'hides' && top > 0.2 && solid.over(knot[0], knot[1] + 0.15, knot[2], 1.5) < Math.min(1.3, top + 0.2 * size)) lame.push(`before "${place.name}" something hangs over whoever hops up`);
+    }
+    const walker = roamer(sizedFor(solid, size));
+    walker.leaps.look = () => {};
+    const dt = (1 / 60) * haste(size);
+    for (const { at: points, many } of net.lines) for (const back of [false, true]) {
+      const list = Array.from({ length: many }, (_, i) => [0, 1, 2].map((k) => points[(back ? many - 1 - i : i) * 3 + k]));
+      const way = wayOf(list);
+      const turn = wayTo(list[0], list[Math.min(many - 1, 2)]);
+      const from = list[0].map((v) => v / size);
+      walker.place(walker.spot(...from, turn, 0.5) ?? from, turn);
+      let left = 9;
+      for (let t = 0; t < way.long / (0.5 * size) + 5 && left > 0.12 * size && !way.lost; t += dt) { left = goesAlong(way, walker, size, dt); walker.move(dt); }
+      if (left > 0.25 * size) lame.push(`from ${at(list[0])} to ${at(list.at(-1))} the ${who} one gets stuck ${left.toFixed(1)} m before the end`);
+    }
+  }
+  if (lame.length) failures.push(`The ways of the other cats do not fit the shapes any more: ${lame.slice(0, 3).join('; ')}${lame.length > 3 ? ` and ${lame.length - 3} more` : ''}. Run assets/models/_source/home/tools/rounds.mjs again.`);
+
+  // A few minutes by themselves, while Cassie is far away.
+  her.place([30, 0, 30], 0);
+  const odd = new Map();
+  const note = (what, where) => odd.set(what, [...(odd.get(what) ?? []), where]);
+  const been = new Set();
+  const last = {};
+  const held = {};
+  const hops = {};
+  let [pictures, naps, apart, longest] = [0, 0, 0, 0];
+  run(FRIENDS.day, () => {
+    pictures += 1;
+    for (const cat of Object.values(cats)) {
+      const p = spot(cat);
+      const gone = Math.hypot(...p.map((v, i) => v - (last[cat.name] ?? p)[i]));
+      last[cat.name] = p;
+      if (!Number.isFinite(gone)) note(`the ${cat.name} one is nowhere`, '');
+      if (gone > FRIENDS.step) note(`the ${cat.name} one is suddenly somewhere else`, at(p));
+      held[cat.name] = cat.told.much > 0.3 && cat.me.doing === 'walk' && cat.me.speed < 0.05 ? (held[cat.name] ?? 0) + 1 / 60 : 0;
+      longest = Math.max(longest, held[cat.name]);
+      // Where a hop ends nothing may be between there and where it began: the floor under the bed is a floor as well.
+      const hop = (hops[cat.name] ??= { high: p[1], flies: false });
+      if (cat.me.doing === 'fly') hop.flies = true;
+      else {
+        const deep = hop.high - p[1];
+        if (hop.flies && deep > 0.25 * cat.size && solid.over(p[0], p[1] + 0.3 * cat.size, p[2], deep) < deep - 0.25 * cat.size) note(`the ${cat.name} one comes down through something`, at(p));
+        Object.assign(hop, { high: p[1], flies: false });
+      }
+      if (pictures % 30 || cat.me.doing !== 'walk') continue;
+      if (cat.name !== 'ginger' && (p[2] > 0.6 || p[1] > FRIENDS.high)) note(`the ${cat.name} one is in the street or high up, where it never goes`, at(p));
+      if ([cat.me.chest, cat.me.hips].some((end) => solid.touches(...[end.at[0], end.at[1] + 0.275, end.at[2], 0.04].map((v) => v * cat.size)))) note(`the ${cat.name} one is in a wall`, at(p));
+    }
+    if (minds.minds.ginger.goal) been.add(minds.minds.ginger.goal);
+    if (minds.minds.tabby.lies) naps += 1;
+    if (flat(spot(cats.gray), spot(cats.white)) > FRIENDS.apart[0]) apart += 1;
+    if (pictures % 30 === 0) {
+      const lying = Object.values(cats).filter((cat) => cat.me.seated > 0.9);
+      for (const [i, a] of lying.entries()) for (const b of lying.slice(i + 1)) if (Math.hypot(...spot(a).map((v, k) => v - spot(b)[k])) < 0.13) note(`the ${a.name} and the ${b.name} one lie in each other`, at(spot(a)));
+    }
+  });
+  if (longest > FRIENDS.held) note('somebody wants to go on and gets nowhere', `${longest.toFixed(1)} s`);
+  if (been.size < FRIENDS.places) note('the ginger one hardly gets about', `${been.size} places`);
+  if (naps / pictures < FRIENDS.naps) note('the tabby hardly naps', `${Math.round((naps / pictures) * 100)}% of the time`);
+  if (apart / pictures > FRIENDS.apart[1]) note('the kittens are not together', `${Math.round((apart / pictures) * 100)}% of the time`);
+  if (odd.size) failures.push(`In ${FRIENDS.day / 60} minutes with the other cats ${[...odd].slice(0, 4).map(([what, where]) => `${what} (${where.length > 1 ? `${where.length} times, first ` : ''}${where[0]})`).join(', and ')}. See ${MINDS} and errands.js beside it.`);
+
+  // What the ginger one taps at only ever wobbles: it leans, comes back, and then stands where it stood to a hair. Never does one of them fall.
+  for (const place of PLACES.grown.filter(({ does }) => does === 'taps')) {
+    const thing = things.things.find((one) => one.asleep && !one.large && !one.round && Math.hypot(one.home.x - place.at[0], one.home.z - place.at[2]) < 0.5 && Math.abs(one.home.y - place.at[1]) < 0.2);
+    if (!thing) continue; // what is built in rocks by itself (checkCassieAnswers)
+    const before = [thing.mesh.position.clone(), thing.mesh.quaternion.clone()];
+    const hit = things.wobbles(thing, 0.7);
+    let most = 0;
+    for (let i = 0; i < 240; i++) { things.update(1 / 60, null); most = Math.max(most, thing.mesh.quaternion.angleTo(before[1])); }
+    const off = Math.max(thing.mesh.position.distanceTo(before[0]), thing.mesh.quaternion.angleTo(before[1]));
+    if (!hit || most < FRIENDS.leans[0] || most > FRIENDS.leans[1] || off > 1e-3 || !thing.asleep) failures.push(`When the ginger cat taps at "${place.name}" it leans by ${most.toFixed(2)} rad, which should be between ${FRIENDS.leans.join(' and ')}, and then stands ${off.toFixed(3)} from where it stood. It wobbles and nothing more. See wobbles in assets/js/scene/home/play/things.js.`);
+  }
+
+  // From here on with Cassie. Everybody else is out of the way and waits.
+  const AWAY = { ginger: [6, 0, 1.4], tabby: [-6, 0, -2], gray: [9, 0, -13], white: [9.4, 0, -13] };
+  const story = (name) => (name === 'gray' || name === 'white' ? 'kittens' : name);
+  const waits = function* () { for (;;) yield; };
+  const clears = () => {
+    friends.liesDown(null);
+    for (const [name, place] of Object.entries(AWAY)) { minds.scenes.begins(story(name), 'hides', waits()); cats[name].place(place, 1); minds.minds[name].greeted = 1e9; }
+    told.much = 0; told.runs = false; told.stays = null;
+  };
+  const puts = (x, z, turn) => her.place(her.spot(x, 0, z, turn, 0.5) ?? [x, 0, z], turn);
+  const wrong = [];
+
+  // She walks up to one of them slowly: noses meet, and nobody's head is in the other one's.
+  for (const who of ['ginger', 'tabby', 'gray']) {
+    clears();
+    cats[who].place([1.9, 0, 1.4], 3);
+    if (who === 'gray') cats.white.place([2.25, 0, 1.4], 3);
+    for (const name of who === 'gray' ? ['gray', 'white'] : [who]) minds.minds[name].greeted = -99;
+    minds.scenes.begins(story(who), 'day', waits());
+    puts(-0.3, 1.4, 0);
+    let [nearest, past, stood, met] = [9, 0, 0, world.met];
+    run(8, () => {
+      const far = flat(spot(cats[who]), me.at);
+      if (far > 1.1 && !stood) { told.way = wayTo(me.at, spot(cats[who])); told.much = 0.5; } else { told.much = 0; stood += 1 / 60; }
+      if (stood < 1 || minds.stories[story(who)].what !== 'greets') return;
+      const { x, z } = minds.world.nose(null);
+      const other = minds.world.nose(cats[who]);
+      nearest = Math.min(nearest, Math.hypot(x - other.x, z - other.z));
+      past = Math.max(past, (x - other.x) * Math.cos(me.turn) - (z - other.z) * Math.sin(me.turn));
+    }, true);
+    met = world.met - met;
+    if (!met || !(nearest >= FRIENDS.noses[0] && nearest <= FRIENDS.noses[1])) wrong.push(`walks up to the ${who} cat slowly, and their noses come ${(nearest * 100).toFixed(0)} cm close, which should be ${FRIENDS.noses.map((v) => v * 100).join(' to ')}`);
+    else if (past > FRIENDS.past) wrong.push(`walks up to the ${who} cat slowly, and its nose goes past hers by ${(past * 100).toFixed(0)} cm, ceiling ${FRIENDS.past * 100}: one head is in the other`);
+  }
+
+  // Her paw on the tabby: twice that is given back, the third time the tabby walks off.
+  clears();
+  cats.tabby.place([1.9, 0, 1.4], 3);
+  puts(1.4, 1.4, 0);
+  run(0.5);
+  for (const n of [1, 2, 3]) {
+    const [hits, from] = [world.tapped, spot(cats.tabby)];
+    minds.pats(cats.tabby);
+    run(n < 3 ? 5 : 8, null, true);
+    if (n < 3 && world.tapped === hits) wrong.push(`puts her paw on the tabby, and it is not given back (time ${n})`);
+    if (n === 3 && flat(from, spot(cats.tabby)) < 2) wrong.push('puts her paw on the tabby for the third time, and the tabby stays where it is');
+  }
+
+  // On the ginger one: he runs, and whoever is caught runs after the other.
+  clears();
+  cats.ginger.place([1.9, 0, 1.4], 3);
+  puts(1.4, 1.4, 0);
+  run(0.5);
+  const tapped = world.tapped;
+  minds.pats(cats.ginger);
+  let [ran, turns] = [0, 0];
+  run(60, () => {
+    const { tag } = minds;
+    if (!tag) return;
+    turns = Math.max(turns, tag.turns);
+    told.runs = told.much = 0;
+    if (tag.it !== 'she') return;
+    ran = Math.max(ran, flat(spot(cats.ginger), me.at));
+    told.way = wayTo(me.at, spot(cats.ginger)); told.much = 1; told.runs = true;
+  });
+  if (ran < 2 || turns < 2 || world.tapped === tapped) wrong.push(`plays tag with the ginger cat, and he gets ${ran.toFixed(1)} m away from her, is caught ${turns} times and catches her ${world.tapped - tapped} times`);
+
+  // On a kitten: both hop aside and run.
+  clears();
+  cats.gray.place([1.9, 0, 1.4], 3);
+  cats.white.place([2.2, 0, 1.0], 3);
+  puts(1.4, 1.4, 0);
+  run(0.5);
+  const sat = spot(cats.gray);
+  minds.pats(cats.gray);
+  const hopped = new Set();
+  let fled = 0;
+  run(6, () => { for (const kitten of [cats.gray, cats.white]) if (kitten.me.doing === 'fly') hopped.add(kitten.name); fled = Math.max(fled, flat(sat, spot(cats.gray))); told.way = wayTo(me.at, spot(cats.gray)); told.much = 0.6; });
+  if (hopped.size < 2 || fled < 1) wrong.push(`puts her paw on a kitten, and ${hopped.size} of two hop aside and run ${fled.toFixed(1)} m`);
+
+  // The bell brings everybody, each to a place of its own and none before the camera.
+  clears();
+  cats.tabby.place([0.9, 0, -6.8], 1);
+  cats.gray.place([-5.5, 0, -2.1], 1);
+  cats.white.place([-5.2, 0, -2.0], 1);
+  puts(-1.3, -1.6, 1.57);
+  run(0.5);
+  minds.rings();
+  const came = new Set();
+  run(11, () => { for (const cat of Object.values(cats)) if (cat.me.doing === 'rest' && flat(spot(cat), [-0.8, 0, -2.3]) < 2.6) came.add(cat.name); });
+  const absent = Object.keys(cats).filter((name) => !came.has(name));
+  if (absent.length) wrong.push(`rings the bell, and the ${absent.join(' and the ')} one do not come`);
+
+  // A crash sends the kittens under the bed in the yard.
+  clears();
+  cats.gray.place([8.6, 0, -12.9], 1);
+  cats.white.place([8.9, 0, -12.6], 1);
+  minds.scenes.begins('kittens', 'day', waits());
+  puts(9.6, -11, 1.5);
+  run(0.5);
+  minds.hears({ x: 9, y: 0, z: -12 }, 0.5);
+  run(7);
+  const under = [cats.gray, cats.white].filter((kitten) => solid.over(kitten.spot.x, 0.1, kitten.spot.z, 1) < 0.5).length;
+  if (under < 2) wrong.push(`makes something crash beside the kittens, and ${under} of them are under the bed`);
+
+  // Somebody lies there: she can lie down with it, and nobody of Cassie's own places is offered where it lies.
+  let together = 0;
+  const beds = PLACES.grown.filter(({ does, pose }) => does === 'naps' || (does === 'lies' && pose !== 'edge'));
+  for (const place of beds) {
+    const who = place.who === 't' ? 'tabby' : 'ginger';
+    clears();
+    const m = minds.minds[who];
+    const from = m.net.knots[m.knots[place.name]];
+    cats[who].place(from, 0);
+    her.place([30, 0, 30], 0);
+    minds.scenes.begins(who, 'day', begins(minds.scenes.visits, who, place.name));
+    run(7);
+    her.place(from, 0);
+    run(1 / 60);
+    if (!m.lies || Math.hypot(...spot(cats[who]).map((v, i) => v - place.at[i])) > 0.05) { wrong.push(`finds the ${who} cat not lying at "${place.name}"`); continue; }
+    if (!friends.taken(place.at)) wrong.push(`may lie down right on top of the ${who} cat at "${place.name}"`);
+    if (friends.beds().length) together += 1;
+  }
+  if (together < beds.length * 0.7) wrong.push(`can lie down with somebody at only ${together} of ${beds.length} places where one of them naps`);
+
+  // The same with the two kittens, who sleep curled up together and go on sleeping as long as she lies with them.
+  clears();
+  cats.gray.place([6.6, 0, -12.9], 1);
+  cats.white.place([6.9, 0, -12.8], 1);
+  minds.scenes.begins('kittens', 'day', minds.scenes.sleepsBoth('stringBed'));
+  her.place([30, 0, 30], 0);
+  run(8);
+  her.place([6.6, 0, -12.7], 0);
+  run(1 / 60);
+  const bed = friends.beds()[0];
+  if (!bed) wrong.push('finds the kittens asleep in the yard, and cannot lie down with them');
+  else {
+    friends.liesDown(bed.with);
+    const up = new Set();
+    run(45, () => { for (const kitten of [cats.gray, cats.white]) if (kitten.me.seated < 0.9) up.add(kitten.name); });
+    if (up.size) wrong.push(`lies with the kittens, and after a while the ${[...up].join(' and the ')} one gets up`);
+  }
+
+  // Nobody is run through, however small it is and whether it stands, sits or lies.
+  for (const cat of Object.values(cats)) for (const how of ['stands', 'sits', 'lies']) {
+    clears();
+    cat.place([1.5, 0, 1.4], 1.57);
+    if (how !== 'stands') cat.settles(null, 1.57, how === 'sits' ? 'sit' : 'loaf', false);
+    puts(-0.6, 1.4, 0);
+    run(1.5);
+    let nearest = 9;
+    run(1.6, () => {
+      told.way = 0; told.much = 1; told.runs = true;
+      const body = cat.me.seated > 0.6 ? [spot(cat)] : [cat.me.chest.at, cat.me.hips.at].map((end) => end.map((v) => v * cat.size));
+      for (const own of [me.chest.at, me.hips.at]) for (const other of body) if (me.at[1] < 0.15) nearest = Math.min(nearest, flat(own, other));
+    });
+    const least = FRIENDS.through[cat.size < 0.7 ? 0 : 1];
+    if (nearest < least) wrong.push(`runs at the ${cat.name} cat, who ${how} there, and comes ${(nearest * 100).toFixed(0)} cm near its middle, floor ${least * 100}: she runs through it`);
+  }
+
+  // And nobody is in her way in a door.
+  for (const name of ['ginger', 'tabby', 'gray']) {
+    clears();
+    cats[name].place([0.45, 0, -9.4], 1.57);
+    puts(0.45, -7.9, 1.57);
+    run(1);
+    let took = 0;
+    run(FRIENDS.door, () => { took += 1 / 60; told.way = wayTo(me.at, [0.45, 0, -11.2]); told.much = 1; return me.at[2] > -10.8; });
+    if (me.at[2] > -10.8) wrong.push(`wants to go through the door in which the ${name} cat stands, and is not through after ${took.toFixed(0)} s`);
+  }
+  if (wrong.length) failures.push(`Whoever plays Cassie ${wrong.slice(0, 4).join(', and ')}${wrong.length > 4 ? `, and ${wrong.length - 4} more` : ''}. See ${MINDS}, company.js and bodies.js beside it.`);
 }
 
 // Machines that do not exist: how long the best picture takes on them (full, ms), how many pictures a second their screen shows (hz), and how many
@@ -12866,8 +13312,9 @@ const CHECKS = [
       { breaks: 'her tongue stays in', file: 'assets/js/scene/home/play/drink.js', find: 'p.tongue = Math.max(', replace: 'p.tongue = 0 * Math.max(', says: 'does not drink as she should' },
       { breaks: 'she never has enough', file: 'assets/js/scene/home/play/drink.js', find: 'if (t > DONE + RISES + LICKS) end(); return;', replace: 'return;', says: 'she is still at it' }
     ] },
-  { run: checkCassieComfort, guarantees: "Whoever plays Cassie finds places all over the house, the yard, the street and the roofs where she makes herself comfortable: she lies on the thing and neither in it nor over it, exactly there, with nothing standing in her, lies down without a jump, gets away again, and is awake with open eyes or asleep with shut ones. She stands up at a trunk, a bed and a sack and pulls her claws down them, turns lamps, headlamps and the radio off and on, leaves wet prints behind a puddle and none before it, rides on the robot without sliding off, and everything she has knocked over is back within two seconds when somebody wants it back.",
+  { run: checkCassieComfort, guarantees: "Whoever plays Cassie finds places all over the house, the yard, the street and the roofs where she makes herself comfortable: she lies on the thing and neither in it nor over it, exactly there, with nothing standing in her, lies down without a jump, gets away again and through nothing, and is awake with open eyes or asleep with shut ones. She stands up at a trunk, a bed and a sack and pulls her claws down them, turns lamps, headlamps and the radio off and on, leaves wet prints behind a puddle and none before it, rides on the robot without sliding off, and everything she has knocked over is back within two seconds when somebody wants it back.",
     fault: [
+      { breaks: 'she gets up from the landing and goes through the stairs', file: 'assets/js/scene/home/play/roam.js', find: ' && solid.over(to[0], to[1] + 0.2, to[2], y - to[1]) > y - to[1] - 0.02) { asked = 0;', replace: ') { asked = 0;', says: 'go through something solid' },
       { breaks: 'the place on top of the fridge lies seven centimetres too low', file: 'assets/js/scene/home/play/perches.js', find: '["loaf", -4.34, 1.870, -3.57, 3.14]', replace: '["loaf", -4.34, 1.800, -3.57, 3.14]', says: 'does not lie as she should' },
       { breaks: 'tucked in she hovers', file: 'assets/js/scene/home/play/poses.js', find: 'stands: [0.47, 0, 0.020]', replace: 'stands: [0.47, 0, 0.180]', says: 'hovers over it' },
       { breaks: 'she makes herself comfortable where a can stands', file: 'assets/js/scene/home/play/perches.js', find: '["loaf", -10.96, 0.993, -1.35, -0.52]', replace: '["ring", -8.95, 0.880, -2.70, -0.78]', says: 'cm in her' },
@@ -12907,7 +13354,7 @@ const CHECKS = [
       { breaks: 'the bell rings and nothing happens', file: 'assets/js/scene/home/play/press.js', find: 'levers.find(({ one }) => one.bell)?.presses(); putsBack(); return;', replace: 'return;', says: 'does not put everything back' },
       { breaks: 'the light switches are painted on', file: 'assets/js/scene/home/play/press.js', find: 'FLIPS * l.much', replace: '0 * l.much', says: 'does not move when Cassie presses it' },
       { breaks: 'behind the plants she stays for ever', file: 'assets/js/scene/home/play/roam.js', find: 'const JAMMED = 0.5,', replace: 'const JAMMED = 500,', says: 'waits for nothing' },
-      { breaks: 'on a phone the camera stands as near as in a wide window', file: 'assets/js/scene/home/play/eye.js', find: ' close = Math.max(close, Math.min(2.6, BOTH / (Math.tan((LENS * Math.PI) / 360) * aspect)));', replace: '', says: 'one of them is beside the picture' },
+      { breaks: 'on a phone the camera stands as near as in a wide window', file: 'assets/js/scene/home/play/eye.js', find: ' close = Math.max(close, Math.min(2.6, wide / (Math.tan((LENS * Math.PI) / 360) * aspect)));', replace: '', says: 'one of them is beside the picture' },
       { breaks: 'a press counts only in a picture that falls just before her paw is down', file: 'assets/js/scene/home/play/swat.js', find: 'if (!now.down && s > down * 0.85) {', replace: 'if (!now.down && s > down * 0.85 && s < down) {', says: 'three times in a row' },
       { breaks: 'she comes down right where she stood up, with her head in the edge', file: 'assets/js/scene/home/play/upright.js', find: 'free: freeAgain(now.goal.before, now.goal.way) ?? now.stood', replace: 'free: now.goal.close', says: 'stands there bent' },
       { breaks: 'what she ducked under on the way keeps her low up there', file: 'assets/js/scene/home/play/roam.js', find: 'me.duck *= Math.exp(-9 * h);', replace: '', says: 'stands there bent' }
@@ -12971,6 +13418,26 @@ const CHECKS = [
       { breaks: 'a hole is where no wall is', file: 'assets/models/home/play/trails.json', find: '"holes":[[-13200,0,-1200,0]', replace: '"holes":[[-12200,0,-1200,0]', says: 'is not in a flat wall' },
       { breaks: 'some of the holes are only a place on the map, and the wall there is whole', file: 'assets/js/scene/home/play/holes.js', find: 'near = dug.filter(', replace: 'near = dug.slice(0, 28).filter(', says: 'are not open in their wall' }
     ] },
+  { run: checkCassieFriends, guarantees: "Four other cats live where Cassie is played, each in its own way: a big ginger tom who is everywhere and at whose paw things only wobble, a small tabby who sleeps, and two kittens who stay together. They get about by ways that fit the shapes, nobody gets stuck, is in a wall or lies in another, and the street and the roofs are the tom's alone. Whoever walks up to one slowly is greeted nose to nose; a paw is given back by the tabby, begins a game of tag with the tom, and makes the kittens hop aside; the bell brings all of them, a crash sends the kittens under the bed, and where one of them sleeps Cassie can lie down beside it. Nobody is run through, and nobody is in the way in a door.",
+    fault: [
+      { breaks: 'a trail of the grown ones leads through a shop', file: 'assets/models/home/play/rounds.json', find: '[39,9,[7150,-100,10150,', replace: '[39,9,[7150,-100,10150,7150,-100,14000,', says: 'do not fit the shapes any more' },
+      { breaks: 'what the ginger one has tapped at never comes to rest', file: 'assets/js/scene/home/play/things.js', find: 'o.goes *= KEEPS; o.lean = 0;', replace: 'o.lean = 0;', says: 'It wobbles and nothing more' },
+      { breaks: 'the white kitten goes after the gray one from far off', file: 'assets/js/scene/home/play/minds.js', find: 'function* follows(m, lead, far = 0.42) {', replace: 'function* follows(m, lead, far = 1.5) {', says: 'the kittens are not together' },
+      { breaks: 'noses go past each other', file: 'assets/js/scene/home/play/minds.js', find: 'NOSES = 0.03,', replace: 'NOSES = -0.12,', says: 'their noses come' },
+      { breaks: 'whoever gets down from a bed goes through it', file: 'assets/js/scene/home/play/errands.js', find: 'if (spot && cat.world.over(spot[0], spot[1] + 0.2, spot[2], deep) > deep - 0.02) {', replace: 'if (spot) {', says: 'comes down through something' },
+      { breaks: 'the tabby never has enough', file: 'assets/js/scene/home/play/minds.js', find: 'if (m.pokes > 2) {', replace: 'if (m.pokes > 99) {', says: 'the tabby stays where it is' },
+      { breaks: 'the tabby does not give it back', file: 'assets/js/scene/home/play/minds.js', find: '2, () => world.tapped(0.4));', replace: '2, () => {});', says: 'it is not given back' },
+      { breaks: 'the ginger one never catches anybody', file: 'assets/js/scene/home/play/minds.js', find: 'near = d < 0.66 && ginger.level;', replace: 'near = false;', says: 'plays tag with the ginger cat' },
+      { breaks: 'the kittens stay where they are when a paw comes', file: 'assets/js/scene/home/play/minds.js', find: 'if (spot) cat.hops(', replace: 'if (false) cat.hops(', says: 'hop aside' },
+      { breaks: 'the tabby does not hear the bell', file: 'assets/js/scene/home/play/minds.js', find: 'begins(stories.tabby, "comes", comes(tabby, 0.9, long)); ', replace: '', says: 'rings the bell, and the tabby' },
+      { breaks: 'a crash frightens nobody', file: 'assets/js/scene/home/play/minds.js', find: 'if (d < 9 && !["hides", "comes"]', replace: 'if (d < 0 && !["hides", "comes"]', says: 'of them are under the bed' },
+      { breaks: 'a bed on which somebody sleeps is offered to Cassie', file: 'assets/js/scene/home/play/company.js', find: 'taken: ([x, y, z]) => cats.some(', replace: 'taken: ([x, y, z]) => false && cats.some(', says: 'may lie down right on top of' },
+      { breaks: 'nobody has room beside anybody', file: 'assets/js/scene/home/play/company.js', find: 'if (room) list.push({ at, turn: faces, pose: lies });', replace: '', says: 'can lie down with somebody at only 0' },
+      { breaks: 'the kittens get up although Cassie sleeps with them', file: 'assets/js/scene/home/play/minds.js', find: 'while (beside === gray) yield* m.e.dozes("ring", 4);', replace: '', says: 'lies with the kittens, and after a while' },
+      { breaks: 'the other cats are air', file: 'assets/js/scene/home/play/bodies.js', find: 'reach = r + q; if (l < reach)', replace: 'reach = r + q; if (false)', says: 'she runs through it' },
+      { breaks: 'whoever lies there is only as high as it looks', file: 'assets/js/scene/home/play/bodies.js', find: 'at[1] - FEET * size > by + q - 0.03', replace: 'at[1] - 0.13 > by + q - 0.03', says: 'who lies there, and comes' },
+      { breaks: 'the ginger one has lost his curiosity', file: 'assets/js/scene/home/play/minds.js', find: 'else yield* visits(m, chooses(m),', replace: 'else yield* visits(m, m.places[0],', says: 'hardly gets about' }
+    ] },
   { run: checkHousePace, guarantees: "The house on the home page draws the best picture on a strong computer, a lighter and even one on a weak one, and is given up where nothing helps.",
     fault: [
       { breaks: 'no picture is ever lighter than the best', file: 'assets/js/scene/home/pace.js', find: 'level = Math.max(0, Math.min(last, next));', replace: 'level = 0;', says: 'an ordinary office laptop' },
@@ -12994,6 +13461,9 @@ const CHECKS = [
     ] },
   { run: checkHomePlayed, served: true, guarantees: "On the home page, in a window and on a phone, nothing of Play as Cassie is fetched before the click, its button lies on no words, she goes where she is told, sits down in the tyres with her face to the camera, everything she has changed is put back from the pause, and afterwards the page has its camera, its colours and its house back.",
     fault: [
+      { breaks: 'the other cats never come', file: 'assets/js/scene/home/play/company.js', find: '  for (const name of NAMES) { const { table: its, coat: hairs }', replace: '  await new Promise(() => {}); for (const name of NAMES) { const { table: its, coat: hairs }', says: 'never meets the other cats' },
+      { breaks: 'whoever stands beside her gets the paw that was meant for something else', file: 'assets/js/scene/home/play/play.js', find: 'if (friend && cost({ x: friend.at[0], z: friend.at[2] }) < Math.min(', replace: 'if (friend && 0 < Math.min(', says: 'and her paw goes somewhere else' },
+      { breaks: 'a card that forgets everything keeps the coats of the other cats', file: 'assets/js/scene/home/tour.js', find: ', playing?.wakes()]', replace: ']', says: 'GL_INVALID_' },
       { breaks: 'what she has hit rocks everywhere but in the picture', file: 'assets/js/scene/home/house.js', find: 'if (uRockAt.w != 0.0) {', replace: 'if (uRockAt.w > 9.0) {', says: 'nothing moves in the picture' },
       { breaks: 'the wall leans with what she has hit', file: 'assets/js/scene/home/house.js', find: 'bool inside = abs(o.x) < uRockBox.x && abs(o.z) < uRockBox.z', replace: 'bool inside = abs(o.x) < uRockBox.x + 1.0 && abs(o.z) < uRockBox.z', says: 'other things lean with them' },
       { breaks: 'the sugar lies before the tea stall while its cup still stands there', file: 'assets/js/scene/home/play/city.js', find: ' && !name.startsWith("spill")', replace: '', says: 'sugar lies before the tea stall' },
@@ -13015,7 +13485,7 @@ const CHECKS = [
       { breaks: 'the game begins on a page that rests', file: 'assets/js/scene/home/handover.js', find: 'return over || button.hidden;', replace: 'return over;', says: 'begins although the phone was turned' },
       { breaks: 'a second finger takes the stick away from the first', file: 'assets/js/scene/home/play/play.js', find: 'if (!stick.on) Object.assign(stick,', replace: 'Object.assign(stick,', says: 'and she does not go' },
       { breaks: 'nobody is offered the places she could lie in', file: 'assets/js/scene/home/play/play.js', find: '...PERCHES], robot', replace: '], robot', also: [{ file: 'assets/js/scene/home/play/play.js', find: 'naps.push(robot.place);', replace: 'naps.push(robot.place, { ...PERCHES.find(({ pose }) => pose === "tyre"), near: 0 });' }], says: 'nothing says that she can get in' },
-      { breaks: 'the camera stays behind her when she has sat down', file: 'assets/js/scene/home/play/play.js', find: 'if (!settled) eye.toFace(me, faceOf(nap), partsOf(nap), partsOf(nap, ["tail5"])[0]); ', replace: '', says: 'does not see her face' },
+      { breaks: 'the camera stays behind her when she has sat down', file: 'assets/js/scene/home/play/play.js', find: 'eye.toFace(me, faceOf(nap), partsOf(nap), partsOf(nap, ["tail5"])[0], crowd.sees); ', replace: '', says: 'does not see her face' },
       { breaks: 'a click beside the chair is a click in the air', file: 'assets/js/scene/home/play/play.js', find: 'known.over += 1; topple.begin(large); return;', replace: 'return;', says: 'it stays on its feet' },
       { breaks: 'the net of onions is only looked at', file: 'assets/js/scene/home/play/play.js', find: 'if (hung.net) swings.bats();', replace: 'if (hung.net) return;', says: 'it hangs still' },
       { breaks: 'her paw stops over the balance', file: 'assets/js/scene/home/play/play.js', find: 'hit() { swings.presses(hung.pan); }', replace: 'hit() {}', says: 'it does not move' },
